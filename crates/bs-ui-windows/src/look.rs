@@ -158,6 +158,15 @@ pub fn lines(title: TextBlock, detail: TextBlock) -> StackPanel {
         ))
 }
 
+/// Content that can be longer than its place. A scrolling area cuts off whatever leaves it, so this one is a bit
+/// larger on every side. Highlights and focus rings stay whole, and the scrollbar stands beside the content.
+pub fn scroll(content: StackPanel) -> ScrollViewer {
+    const ROOM: Thickness = Thickness::new(14.0, 4.0, 14.0, 4.0);
+    ScrollViewer::new()
+        .margin(Thickness::new(-ROOM.left, -ROOM.top, -ROOM.right, -ROOM.bottom))
+        .content(content.margin(ROOM))
+}
+
 impl Look {
     pub fn title(&self, value: impl AsRef<str>) -> TextBlock {
         text(value, 28.0, DISPLAY, self.text)
@@ -259,7 +268,11 @@ impl Look {
             .columns([GridLength::Auto, GridLength::STAR, GridLength::Auto])
             .column_spacing(14.0)
             .children((
-                start.into(),
+                // Some icons are narrower, but the words after them stay in line.
+                Border::new()
+                    .min_width(18.0)
+                    .vertical_alignment(VerticalAlignment::Center)
+                    .content(start),
                 middle.grid_column(1),
                 Border::new()
                     .grid_column(2)
@@ -280,6 +293,51 @@ impl Look {
             .automation_name(name)
             .on_click(click)
             .content(content)
+    }
+
+    /// A small button with its icon above the word. Several stand side by side.
+    pub fn tile(&self, glyph: &str, label: &str, click: Callback<()>) -> Button {
+        let content = StackPanel::new().spacing(8.0).children((
+            icon(glyph, 18.0, self.secondary).horizontal_alignment(HorizontalAlignment::Center),
+            text(label, 13.0, MEDIUM, self.text).horizontal_alignment(HorizontalAlignment::Center),
+        ));
+        Button::new()
+            .height(72.0)
+            .padding(0.0)
+            .horizontal_alignment(HorizontalAlignment::Stretch)
+            .resource_overrides(paint(self.surface, self.muted, self.pressed, self.border, CONTROL))
+            .automation_name(label)
+            .on_click(click)
+            .content(content)
+    }
+
+    /// Always dark on white, because not every phone reads the opposite.
+    pub fn qr(&self, address: &str, size: f64) -> Border {
+        const EMPTY: i32 = 4;
+        let plate = Border::new()
+            .corner_radius(PANEL)
+            .background(hex(0xFFFFFF))
+            .border_brush(self.border)
+            .border_thickness(1.0)
+            .horizontal_alignment(HorizontalAlignment::Center);
+        let Ok(code) = qrcodegen::QrCode::encode_text(address, qrcodegen::QrCodeEcc::Medium) else {
+            return plate;
+        };
+        let (count, mut path) = (code.size(), String::new());
+        for y in 0..count {
+            for x in (0..count).filter(|x| code.get_module(*x, y)) {
+                path += &format!("M{} {}h1v1h-1z", x + EMPTY, y + EMPTY);
+            }
+        }
+        let all = count + 2 * EMPTY;
+        // Whole pixels per square keep the edges sharp.
+        let size = f64::from(all) * (size / f64::from(all)).floor().max(1.0);
+        let svg = format!(
+            "<svg xmlns='http://www.w3.org/2000/svg' width='{size}' height='{size}' viewBox='0 0 {all} {all}' \
+             shape-rendering='crispEdges'><path fill='#000' d='{path}'/></svg>"
+        );
+        let image = Image::new().source_svg(EncodedImage::new(svg.into_bytes()));
+        plate.content(image.width(size).height(size).automation_name("QR code"))
     }
 
     /// A row that leads to another screen.

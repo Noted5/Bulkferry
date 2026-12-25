@@ -4,7 +4,7 @@ What gets built, in which order, and how we know a step is finished. The full sp
 
 ## Where we are
 
-**The core of M2 is built and tested on Windows 11 and Windows 10**: agent, window, right-click entry, notifications, sounds and settings. Transfers with the Mac work in both directions. See the [results of M2](m2-results.md). The extra features of M2 (rest of F29 to F32, F34, F35, F36, F38, F39, F42, F43) come next.
+**The core of M2 is built and tested on Windows 11 and Windows 10**: agent, window, right-click entry, notifications, sounds and settings. Transfers with the Mac work in both directions. See the [results of M2](m2-results.md). Its extra features are built too: texts, history, speed limit and several receivers (F29 to F32), guests with a browser (F34), waiting files (F35), the shortcut (F36), rules for folders (F38), quiet mode (F39), the connection check (F42) and waking (F43). M3 comes next.
 
 **M1 is built and tested on Windows, Linux and macOS**, also between the PC and the Mac. A speed test with a cable on the Mac is still open. See the [results of M1](m1-results.md).
 

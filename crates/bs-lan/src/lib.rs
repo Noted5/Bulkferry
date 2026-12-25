@@ -1,10 +1,13 @@
 //! Local network protocol "BS-LAN v1", described in `docs/protocol-lan.md`.
 
+mod adapters;
 mod blocks;
+mod check;
 mod control;
 mod data;
 pub mod discovery;
 mod error;
+mod guest;
 pub mod identity;
 mod incoming;
 mod journal;
@@ -15,8 +18,11 @@ mod outgoing;
 mod platform;
 mod tls;
 
+pub use adapters::{Link, Medium};
 pub use blocks::BLOCK;
+pub use check::Check;
 pub use error::Error;
+pub use guest::{GuestNews, Invitation};
 pub use node::{Answer, Config, Event, Listen, Node, Offered, OfferedFile, Peer, Received, Target};
 pub use outgoing::{Outgoing, Phase, Progress, Report, What};
 

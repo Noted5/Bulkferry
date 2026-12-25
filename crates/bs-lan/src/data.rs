@@ -14,6 +14,7 @@ pub const ANSWER_PROBE: u8 = 2;
 /// First byte on every connection.
 pub const KIND_CONTROL: u8 = 1;
 pub const KIND_DATA: u8 = 2;
+pub const KIND_SPEED: u8 = 3;
 
 /// Stands in front of every block.
 #[derive(Clone, Copy, PartialEq, Eq)]

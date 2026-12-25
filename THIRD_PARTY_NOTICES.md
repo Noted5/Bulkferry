@@ -11,6 +11,8 @@ The libraries that BulkShare uses directly:
 | blake3 | Checksums | CC0-1.0 or Apache-2.0 |
 | mdns-sd | Finding devices | Apache-2.0 or MIT |
 | if-addrs | Addresses of this device | MIT or BSD-3-Clause |
+| hyper, hyper-util | The page for guests with a browser | MIT |
+| qrcodegen | QR code | MIT |
 | serde, serde_json | Messages and settings | MIT or Apache-2.0 |
 | zip, flate2, zlib-rs | Zip files | MIT, Apache-2.0 and Zlib |
 | jiff | Local time | MIT or Unlicense |

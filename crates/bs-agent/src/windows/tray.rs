@@ -1,7 +1,7 @@
 //! The icon next to the clock and its menu.
 
 use crate::agent::Handle;
-use bs_ipc::{Command, Place, Show, State};
+use bs_ipc::{Command, Place, Show, Stage, State};
 use logo::{BLUE, Mark};
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
@@ -19,17 +19,21 @@ pub struct View {
     waiting: usize,
     /// IDs of the transfers that are not over.
     running: Vec<String>,
+    /// How many of them wait for a device that is not there.
+    asleep: usize,
 }
 
 impl View {
     pub fn new(state: &State) -> Self {
-        let running = state.transfers.iter().filter(|transfer| !transfer.stage.is_over());
+        let open = state.transfers.iter().filter(|transfer| !transfer.stage.is_over());
+        let (asleep, running): (Vec<_>, Vec<_>) = open.partition(|transfer| transfer.stage == Stage::Waiting);
         Self {
             online: state.online,
             wants_online: state.settings.online,
             problem: state.problem.clone(),
             waiting: state.offers.len(),
-            running: running.map(|transfer| transfer.id.clone()).collect(),
+            running: running.into_iter().map(|transfer| transfer.id.clone()).collect(),
+            asleep: asleep.len(),
         }
     }
 
@@ -41,6 +45,7 @@ impl View {
             Self {
                 problem: Some(problem), ..
             } => problem.clone(),
+            Self { asleep: 1.., .. } => "Files wait for another device".into(),
             Self { online: true, .. } => "Online".into(),
             _ => "Offline".into(),
         };

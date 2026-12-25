@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="color-scheme" content="light dark">
+<title>BulkShare</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <h1 id="title">One moment</h1>
+  <p id="note" class="note" role="status"></p>
+  <section id="get" hidden>
+    <h2>For you</h2>
+    <ul id="files"></ul>
+    <a id="all" class="button strong" href="all" download hidden>Download all as zip</a>
+  </section>
+  <section id="give" hidden>
+    <h2 id="give-title">Send files back</h2>
+    <label class="button" id="pick" for="input">Choose files</label>
+    <input id="input" type="file" multiple>
+    <p id="result" class="note" role="status"></p>
+    <div id="progress" hidden>
+      <p id="doing" role="status"></p>
+      <div class="track" id="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="Sent"><div id="fill"></div></div>
+      <button id="cancel" class="button" type="button">Cancel</button>
+    </div>
+  </section>
+  <p id="plain" class="small" hidden>This page comes straight from that computer, and nothing is stored on the internet. The connection inside this network is not encrypted.</p>
+</main>
+<noscript><main><p>Please switch on JavaScript for this page.</p></main></noscript>
+<script src="page.js"></script>
+</body>
+</html>

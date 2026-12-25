@@ -34,9 +34,53 @@ pub fn time_left(seconds: u64) -> String {
     }
 }
 
+/// A moment in the past, as short as possible.
+pub fn when(ms: i64) -> String {
+    let zone = jiff::tz::TimeZone::system();
+    let Ok(time) = jiff::Timestamp::from_millisecond(ms) else {
+        return String::new();
+    };
+    ago(&time.to_zoned(zone), &jiff::Zoned::now())
+}
+
+fn ago(time: &jiff::Zoned, now: &jiff::Zoned) -> String {
+    let day = time.date();
+    if day == now.date() {
+        time.strftime("Today, %H:%M").to_string()
+    } else if now.date().yesterday().is_ok_and(|yesterday| yesterday == day) {
+        time.strftime("Yesterday, %H:%M").to_string()
+    } else if time.year() == now.year() {
+        time.strftime("%-d %B, %H:%M").to_string()
+    } else {
+        time.strftime("%-d %B %Y").to_string()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dates_are_short() {
+        let time = |text: &str| -> jiff::Zoned { text.parse().unwrap() };
+        let now = time("2026-03-01T09:00[UTC]");
+        let shown = [
+            "2026-03-01T08:05[UTC]",
+            "2026-02-28T23:59[UTC]",
+            "2026-01-07T10:00[UTC]",
+            "2025-12-24T10:00[UTC]",
+        ]
+        .map(|text| ago(&time(text), &now));
+        assert_eq!(
+            shown,
+            [
+                "Today, 08:05",
+                "Yesterday, 23:59",
+                "7 January, 10:00",
+                "24 December 2025"
+            ]
+        );
+    }
 
     #[test]
     fn numbers_are_easy_to_read() {

@@ -4,6 +4,7 @@
 //! every stored block: file, block and hash. A cut-off last note is ignored.
 
 use crate::message::{Offer, TransferId};
+use bs_core::kind::Kind;
 use bs_core::store;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -23,9 +24,9 @@ pub struct Plan {
     pub folder: PathBuf,
     /// Where each folder at the top of the offer went.
     pub tops: BTreeMap<String, PathBuf>,
-    /// Single files go to a folder for their type.
+    /// Where single files of some kinds go.
     #[serde(default)]
-    pub by_type: bool,
+    pub kinds: BTreeMap<Kind, PathBuf>,
     /// Existing files are replaced instead of getting a number.
     #[serde(default)]
     pub replace: bool,

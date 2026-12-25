@@ -19,12 +19,24 @@ pub enum Command {
     Viewing(Option<String>),
     /// Look for a device at an address. The reply has its ID.
     Find(String),
-    /// Send to a device from the list. The reply has the ID of the transfer.
+    /// Send to devices from the lists. For a known one that is not there, the files wait.
+    /// The reply has the ID of the first transfer.
     Send {
-        to: String,
+        to: Vec<String>,
         paths: Vec<PathBuf>,
         zip: bool,
     },
+    /// The reply comes when everybody has it.
+    Text {
+        to: Vec<String>,
+        body: String,
+    },
+    /// Send a failed transfer when the device is there again.
+    Wait(String),
+    /// Open the page for a browser, with files for it. `None` closes it.
+    Invite(Option<Vec<PathBuf>>),
+    /// Measure the speed to a device from the list.
+    Check(String),
     Accept {
         offer: String,
         /// `None` for all files.
@@ -44,6 +56,9 @@ pub enum Command {
     Dismiss(String),
     /// Show received files in the file manager.
     Reveal(String),
+    /// The same for a place from the history.
+    Locate(PathBuf),
+    ClearHistory,
     Save(Box<Settings>),
     Online(bool),
     /// The file `picture.jpg` in the data folder has changed.
@@ -55,6 +70,11 @@ pub enum Command {
     Rename {
         device: String,
         name: String,
+    },
+    /// A folder for everything from this device. `None` for the normal one.
+    Keep {
+        device: String,
+        folder: Option<PathBuf>,
     },
     Forget(String),
     Play(Happening),
@@ -75,6 +95,8 @@ pub struct Reply {
 pub enum Show {
     Home,
     Send(Vec<PathBuf>),
+    /// A text to send, such as a copied link.
+    Text(String),
     Offer(String),
     Transfer(Option<String>),
     Settings,
@@ -116,6 +138,52 @@ pub struct State {
     pub devices: Vec<Known>,
     pub autostart: bool,
     pub menu: bool,
+    /// Why the shortcut for copied files does not work.
+    pub shortcut_problem: Option<String>,
+    pub guest: Option<Guest>,
+    pub check: Option<Check>,
+}
+
+/// The page that is open for a browser.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Guest {
+    pub address: String,
+    /// Files that wait for the guest, and how many it has.
+    pub files: usize,
+    pub downloaded: usize,
+    pub busy: bool,
+    /// Such as `iPhone`, once the code was used.
+    pub browser: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Check {
+    pub device: String,
+    /// `None` while it is running.
+    pub result: Option<Result<Speed, String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Speed {
+    /// Bytes per second to the device, and back.
+    pub there: u64,
+    pub back: u64,
+    pub here: Link,
+    pub other: Link,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Link {
+    pub medium: Medium,
+    /// Bits per second that the network card reports. 0 if nobody knows.
+    pub speed: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Medium {
+    Cable,
+    Wifi,
+    Other,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -129,6 +197,8 @@ pub struct Person {
     /// Uses the name of another known device.
     pub name_taken: bool,
     pub picture: Option<PathBuf>,
+    /// Somebody with a browser instead of BulkShare.
+    pub guest: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -152,6 +222,8 @@ pub struct Offer {
     pub free: Option<u64>,
     /// Items with a name that is taken in the folder.
     pub taken: usize,
+    /// Files that go to a folder of their own, because of their kind.
+    pub elsewhere: usize,
 }
 
 /// Longer lists only say how many more there are.
@@ -159,6 +231,8 @@ pub const MAX_SHOWN: usize = 200;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Stage {
+    /// The device is not there. It starts by itself when it comes.
+    Waiting,
     Connecting,
     /// The other person has to accept.
     Asking,
@@ -210,4 +284,10 @@ pub struct Known {
     pub name: String,
     pub trust: Trust,
     pub last_seen: i64,
+    /// Its files go here instead of the normal folder.
+    pub folder: Option<PathBuf>,
+    /// It is on the network right now.
+    pub near: bool,
+    /// It has told how to wake it.
+    pub wakes: bool,
 }

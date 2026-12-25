@@ -32,6 +32,7 @@ impl Device {
         let mut config = Config::new(home.join("data"), settings);
         config.listen = Listen::Only(HERE);
         config.retry_for = Duration::from_secs(20);
+        config.answer_for = Duration::from_secs(4);
         // A port can take a moment to become free after a restart.
         for _ in 0..50 {
             match Node::start(Config {

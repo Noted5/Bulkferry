@@ -3,6 +3,7 @@
 use crate::store;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::net::SocketAddr;
 use std::path::PathBuf;
 
 /// SHA-256 fingerprint of the device certificate.
@@ -78,6 +79,15 @@ pub struct Device {
     pub first_seen: i64,
     #[serde(default)]
     pub last_seen: i64,
+    /// Its files go here instead of the normal folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<PathBuf>,
+    /// Where it was last, to reach it without a search.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub addresses: Vec<SocketAddr>,
+    /// Hardware addresses of its network cards, if it lets this device wake it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wake: Vec<String>,
 }
 
 impl Device {
@@ -139,6 +149,9 @@ impl Devices {
             trust: Trust::Ask,
             first_seen: now,
             last_seen: now,
+            folder: None,
+            addresses: Vec::new(),
+            wake: Vec::new(),
         });
         device.name = name.to_owned();
         device.last_seen = now;
@@ -164,6 +177,32 @@ impl Devices {
         device.own_name = (!name.is_empty()).then(|| name.to_owned());
         store::save(&self.path, &self.list)?;
         Ok(true)
+    }
+
+    /// `None` means the normal folder.
+    pub fn set_folder(&mut self, id: DeviceId, folder: Option<PathBuf>) -> std::io::Result<bool> {
+        let Some(device) = self.list.get_mut(&id.to_string()) else {
+            return Ok(false);
+        };
+        device.folder = folder;
+        store::save(&self.path, &self.list)?;
+        Ok(true)
+    }
+
+    pub fn get(&self, id: DeviceId) -> Option<&Device> {
+        self.list.get(&id.to_string())
+    }
+
+    /// Notes how to reach a known device. Most of the time nothing is new and nothing is written.
+    pub fn met(&mut self, id: DeviceId, addresses: &[SocketAddr], wake: &[String]) -> std::io::Result<()> {
+        let Some(device) = self.list.get_mut(&id.to_string()) else {
+            return Ok(());
+        };
+        if device.addresses == addresses && device.wake == wake {
+            return Ok(());
+        }
+        (device.addresses, device.wake) = (addresses.to_vec(), wake.to_vec());
+        store::save(&self.path, &self.list)
     }
 
     pub fn forget(&mut self, id: DeviceId) -> std::io::Result<bool> {

@@ -30,9 +30,9 @@ The announcement carries no name and no picture. They are read over TLS afterwar
 - TLS 1.3 only, with certificates on both sides and ALPN `bulkshare/1`. No session resumption and no early data.
 - Certificates are not checked against an authority. The TLS handshake proves that the other side owns its key, and BulkShare then looks at the device ID.
 - The TLS handshake and the first message must be finished within 10 seconds.
-- The first byte inside TLS says what the connection is for: `1` control, `2` data.
+- The first byte inside TLS says what the connection is for: `1` control, `2` data, `3` connection check.
 
-A device accepts at most 64 unfinished connections. Each device ID can have 8 control and 40 data connections. The first message on a control connection is at most 128 KiB, whatever its type.
+A device accepts at most 64 unfinished connections. Each device ID can have 8 control, 40 data and 24 check connections. The first message on a control connection is at most 128 KiB, whatever its type.
 
 ## 4. Control messages
 
@@ -40,7 +40,7 @@ One message is a 4-byte length (big endian) and a JSON object. Every object has 
 
 | Message | Direction | Fields |
 | --- | --- | --- |
-| `hello` | both, first | `name`, `os`, `app` (version), `port`, `addresses`, `picture` (optional: JPEG or PNG of up to 64 KB, as Base64) |
+| `hello` | both, first | `name`, `os`, `app` (version), `port`, `addresses`, `picture` (optional: JPEG or PNG of up to 64 KB, as Base64), `wake` (optional: up to 8 hardware addresses, only for trusted devices) |
 | `offer` | sender | `transfer` (32 hex characters), `files` |
 | `text` | sender | `body` |
 | `accept` | receiver | `token` (64 hex characters), `files`, `have` |
@@ -78,7 +78,7 @@ The type of a file is not sent. The receiver shows the real extension, because a
 | `body` of `text` | 64 KiB |
 | Device name | 64 characters. Longer ones are cut |
 | Open offers | 3 per device, 20 in total |
-| Time to answer an offer | 2 minutes |
+| Time to answer an offer | 2 minutes. The clock stands still during a full-screen program, for 3 hours at most |
 
 **Reasons and codes:** `declined`, `expired`, `busy`, `no_space`, `invalid`, `version`, `failed`. A blocked device gets `declined`, so it cannot find out that it is blocked.
 
@@ -143,8 +143,30 @@ If a file changes while it is being sent, the sender reports it with `skip`, and
 
 ## 9. Several receivers and text
 
-Several receivers are separate transfers that run at the same time. `text` is shown to the person and never opened, run or copied automatically. Blocked devices get `declined`. A device can send 10 texts per minute, and all devices together 30. More are answered with `busy`.
+Several receivers are separate transfers that run at the same time.
+
+**Files that wait.** If a known device is not there, the sender keeps a list of the files and tries again when the device appears in discovery, and at its last known addresses after 5, 10, 20, 40 and then every 60 seconds. Nothing is copied. Before sending, it compares names, sizes and times with those from the moment of choosing. If anything changed, it asks the person instead of sending.
+
+**Text.** `text` is shown to the person and never opened, run or copied automatically. Blocked devices get `declined`. A device can send 10 texts per minute, and all devices together 30. More are answered with `busy`.
 
 ## 10. What a stranger on the network can do
 
 They can see that a BulkShare device exists, its short ID and its system. They can connect, read the name and make an offer, which the owner sees as coming from a new device. They cannot read transfers between other devices, write anything without a yes, or pretend to be a known device.
+
+They cannot use the connection check, see how to wake a device, or open the page for guests without its code.
+
+## 11. Connection check and waking
+
+**Check.** After the byte `3`, the asking device sends one byte for the direction (`1` from it, `2` to it) and the time in milliseconds as two bytes. The other one answers with what it uses (`0` cable, `1` Wi-Fi, `2` other) and the speed of its network card in bits per second as eight bytes, and waits for one more byte to start. Then pieces of up to 256 KiB follow, each with a 4-byte length, until a length of 0. For direction `1` the receiver answers with one byte at the end. BulkShare uses 4 connections and 1.5 seconds per direction, after a short look at which address is the fastest. A device answers only devices that it knows and has not blocked, for 5 seconds at most.
+
+**Waking.** A device sends its hardware addresses in `hello` only to devices that it trusts. They can send the usual "magic packet" for Wake-on-LAN: six bytes `FF` and 16 times the hardware address, by UDP broadcast to port 9 on every network of the sender. This works only inside one network, and only if the sleeping computer allows it.
+
+## 12. Guests with a browser
+
+For somebody without BulkShare, a device can open one small web page. It is there only while the person has it open, on port 16980 or another free one.
+
+- The address holds a random code of 128 bits. The page itself can be loaded with the code, so a preview in a messenger does no harm. The first browser that runs it sends `join` and gets a random ticket as a cookie (`HttpOnly`, `SameSite=Strict`). Every other browser gets status 410.
+- Only requests with the right `Host` are answered, so another website cannot reach the page through a trick with names.
+- The guest sees only the files that were chosen for the page. Files from the guest go through the same offer, the same checks and the same code as those of any other device. Folders in a name are not possible. A guest cannot become a trusted or known device.
+- Content rules allow no code or connections from elsewhere.
+- **The connection is plain HTTP.** Browsers refuse certificates that no authority has signed, and a warning page would teach people to ignore warnings. Somebody who can listen in this network could read the files and the code. The window says so.

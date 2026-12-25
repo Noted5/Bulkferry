@@ -44,6 +44,9 @@ pub struct Hello {
     /// JPEG or PNG as Base64.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub picture: Option<String>,
+    /// Hardware addresses. Only trusted devices get them, to wake this one.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub wake: Vec<String>,
 }
 
 /// Only pictures of the two expected types and sizes get through.

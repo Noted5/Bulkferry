@@ -1,9 +1,11 @@
 //! What the window knows, and what happens when somebody does something.
 
 use crate::look::{HEIGHT, Look, WIDTH};
+use crate::settings::LIMITS;
 use crate::system::{self, Pick};
+use bs_core::history::{Entry, History};
 use bs_core::kind::Kind;
-use bs_core::settings::{Happening, Settings, Theme};
+use bs_core::settings::{Happening, Settings, Shortcut, Theme, parse_limit, show_limit};
 use bs_ipc::{Command, Offer, Place, Push, Show, State, Transfer, Watch};
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -17,12 +19,21 @@ pub enum Screen {
     Send,
     Nearby,
     Address,
+    /// A text to send.
+    Write,
+    /// The QR code for a phone.
+    Guest,
+    History,
+    /// One entry of the history.
+    Past(usize),
     Offer(String),
     Transfer(String),
     Text(String),
     Settings,
     Profile,
     Receiving,
+    Kinds,
+    Sending,
     Sounds,
     Notifications,
     Devices,
@@ -40,6 +51,15 @@ pub enum After {
     /// The offer was declined.
     Declined,
     Say(&'static str),
+    /// The text has arrived.
+    Told,
+}
+
+/// What gets a folder of its own.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Own {
+    Kind(Kind),
+    Device(String),
 }
 
 #[derive(Clone)]
@@ -59,6 +79,27 @@ pub enum Message {
     Picked(Pick, Vec<PathBuf>),
     /// Somebody from the first screen gets the next files.
     To(String),
+    /// Choose several people, or one of them.
+    Several,
+    Choose(String),
+    /// Go on with the text that was written.
+    Words,
+    Paste,
+    /// Open the page for a phone, with the chosen files.
+    Invite,
+    Past(Vec<Entry>),
+    /// Put the files of an old transfer into the list.
+    Again(usize),
+    PickOwn(Own),
+    /// One of the fixed speed limits, or none.
+    FixedLimit(Option<u64>),
+    /// An own speed limit, what is typed for it, and the end of typing.
+    OwnLimit,
+    Limit(String),
+    SaveLimit,
+    /// Wait for new keys, and the keys.
+    Record(bool),
+    Keys(Shortcut),
     Measured(PathBuf, u64, usize),
     Remove(usize),
     Zip(bool),
@@ -100,6 +141,18 @@ pub struct Window {
     pub items: Vec<Item>,
     pub zip: bool,
     pub to: Option<String>,
+    /// The text to send, instead of files.
+    pub words: Option<String>,
+    /// People who all get it. `None` while a click on one is enough.
+    pub several: Option<Vec<String>>,
+    /// Newest first.
+    pub past: Vec<Entry>,
+    own: Option<Own>,
+    pub recording: bool,
+    /// The field for an own speed limit is open.
+    pub own_limit: bool,
+    /// It gets the keyboard as soon as it is there.
+    pub limit_field: ElementRef,
     pub hover: bool,
     pub field: String,
     /// What went wrong or worked last, in words.
@@ -182,6 +235,13 @@ impl Component for Window {
             items: Vec::new(),
             zip: false,
             to: None,
+            words: None,
+            several: None,
+            past: Vec::new(),
+            own: None,
+            recording: false,
+            own_limit: false,
+            limit_field: ElementRef::new(),
             hover: false,
             field: String::new(),
             notice: None,
@@ -246,18 +306,29 @@ impl Component for Window {
                     (Ok(_), After::Say(words)) => self.notice = Some(words.into()),
                     (Ok(_), After::Go(screen)) => self.go(screen, context),
                     (Ok(_), After::Declined) => self.next(context),
-                    (Ok(id), After::Sent) => {
+                    (Ok(_), After::Told) => {
                         self.clear();
-                        self.go(id.map_or(Screen::Home, Screen::Transfer), context);
+                        self.go(Screen::Home, context);
+                        self.notice = Some("The text was sent".into());
+                    }
+                    (Ok(id), After::Sent) => {
+                        let one = self.several.as_ref().is_none_or(|several| several.len() == 1);
+                        self.clear();
+                        self.go(id.filter(|_| one).map_or(Screen::Home, Screen::Transfer), context);
                     }
                 }
             }
             Message::Go(screen) => self.go(screen, context),
             Message::Back => {
                 if let Some(screen) = self.back() {
+                    // The page is only there while somebody can see its code.
+                    if self.screen == Screen::Guest {
+                        ask(context, Command::Invite(None), After::Nothing);
+                    }
                     if screen == Screen::Home {
                         self.clear();
                     }
+                    self.several = None;
                     self.go(screen, context);
                 }
             }
@@ -274,12 +345,87 @@ impl Component for Window {
                     && self.screen != Screen::Welcome
                 {
                     let paths = files.into_iter().map(|file| PathBuf::from(&*file.path)).collect();
-                    self.add(paths, context);
+                    self.add_here(paths, context);
                 }
             }
             Message::To(person) => {
                 self.to = Some(person);
                 self.pick(Pick::Files, context);
+            }
+            Message::Several => self.several = self.several.is_none().then(Vec::new),
+            Message::Choose(person) => {
+                let several = self.several.get_or_insert_default();
+                match several.iter().position(|other| *other == person) {
+                    Some(at) => _ = several.remove(at),
+                    None => several.push(person),
+                }
+            }
+            Message::Words => {
+                let words = self.field.trim_end().to_owned();
+                self.go(Screen::Nearby, context);
+                self.words = Some(words);
+            }
+            Message::Paste => {
+                if let Some(text) = system::copied_text(self.handle) {
+                    self.field.push_str(&text);
+                }
+            }
+            Message::Invite => {
+                let paths = self.items.iter().map(|item| item.path.clone()).collect();
+                self.invite(paths, context);
+            }
+            Message::Past(entries) => self.past = entries,
+            Message::Again(index) => {
+                if let Some(entry) = self.past.get(index) {
+                    let paths = entry.sources.clone();
+                    self.clear();
+                    self.add(paths, context);
+                }
+            }
+            Message::PickOwn(own) => {
+                self.own = Some(own);
+                self.pick(Pick::Own, context);
+            }
+            Message::FixedLimit(limit) => {
+                (self.own_limit, self.timer) = (false, None);
+                self.state.settings.speed_limit = limit;
+                self.save(context);
+            }
+            Message::OwnLimit => {
+                self.own_limit = true;
+                self.field = self.state.settings.speed_limit.map(show_limit).unwrap_or_default();
+            }
+            Message::Limit(text) => {
+                self.field = text;
+                self.timer = Some(context.set_timeout(Duration::from_millis(900), Message::SaveLimit));
+            }
+            Message::SaveLimit => {
+                self.timer = None;
+                if self.screen != Screen::Sending || !self.own_limit || self.field.trim().is_empty() {
+                    return;
+                }
+                match parse_limit(&self.field) {
+                    Some(limit) if self.state.settings.speed_limit == Some(limit) => self.notice = None,
+                    Some(limit) => {
+                        self.state.settings.speed_limit = Some(limit);
+                        self.save(context);
+                    }
+                    None => self.notice = Some("Enter a number between 0.1 and 10,000".into()),
+                }
+            }
+            Message::Record(on) => (self.recording, self.notice) = (on, None),
+            Message::Keys(keys) => {
+                self.recording = false;
+                // The agent answers whether the keys are free, and its news bring the new ones.
+                let settings = Settings {
+                    shortcut: Some(keys),
+                    ..self.state.settings.clone()
+                };
+                ask(
+                    context,
+                    Command::Save(Box::new(settings)),
+                    After::Say("The new keys work everywhere now"),
+                );
             }
             Message::Pick(what) => self.pick(what, context),
             Message::Picked(what, paths) => self.picked(what, paths, context),
@@ -333,11 +479,14 @@ impl Component for Window {
                 self.save(context);
                 self.theme();
             }
+            // A second click while the first one is still at work.
+            Message::Do(Command::Send { .. } | Command::Text { .. }, _) if self.busy => {}
             Message::Do(command, after) => {
                 self.busy = after != After::Nothing;
                 self.notice = None;
                 match &command {
-                    Command::Reveal(_) => system::let_others_to_front(),
+                    Command::Reveal(_) | Command::Locate(_) => system::let_others_to_front(),
+                    Command::ClearHistory => self.past.clear(),
                     Command::Decline(offer) => {
                         self.answered = Some(offer.clone());
                         self.on_top = false;
@@ -384,6 +533,16 @@ impl Component for Window {
             _ = first.request_notification(AutomationNotification::new(title));
             None
         });
+        let (field, open) = (
+            self.limit_field.clone(),
+            self.own_limit && self.screen == Screen::Sending,
+        );
+        context.use_effect("limit", open, move || {
+            if open {
+                _ = field.request_focus();
+            }
+            None
+        });
         self.frame(context)
     }
 }
@@ -418,7 +577,11 @@ impl Window {
         Some(match self.screen {
             Screen::Welcome | Screen::Home | Screen::Offer(_) => return None,
             Screen::Send | Screen::Transfer(_) | Screen::Text(_) | Screen::Settings => Screen::Home,
+            Screen::Write | Screen::Guest | Screen::History => Screen::Home,
+            Screen::Past(_) => Screen::History,
+            Screen::Nearby if self.words.is_some() => Screen::Write,
             Screen::Nearby => Screen::Send,
+            Screen::Kinds => Screen::Receiving,
             Screen::Address => Screen::Nearby,
             Screen::Device(_) => Screen::Devices,
             _ => Screen::Settings,
@@ -429,6 +592,7 @@ impl Window {
     fn clear(&mut self) {
         self.items.clear();
         (self.zip, self.to) = (false, None);
+        (self.words, self.several) = (None, None);
     }
 
     fn go(&mut self, screen: Screen, context: &ComponentContext<Self>) {
@@ -438,8 +602,24 @@ impl Window {
                 let known = self.state.devices.iter().find(|known| known.id == *id);
                 known.map(|known| known.name.clone()).unwrap_or_default()
             }
+            // Back from the list of people, the text is still there.
+            Screen::Write => self.words.take().unwrap_or_default(),
+            Screen::Sending => {
+                let limit = self.state.settings.speed_limit;
+                self.own_limit = limit.is_some_and(|limit| !LIMITS.contains(&limit));
+                limit.map(show_limit).unwrap_or_default()
+            }
             _ => String::new(),
         };
+        if screen == Screen::History {
+            context.spawn_background(|_| {
+                let history = bs_core::dirs::data_dir().map(|dir| History::new(dir.join("history.json")));
+                let mut entries = history.and_then(|history| history.entries().ok()).unwrap_or_default();
+                entries.reverse();
+                Message::Past(entries)
+            });
+        }
+        self.recording = false;
         if let Screen::Offer(_) = screen {
             (self.replace, self.answered) = (false, None);
             self.without.clear();
@@ -472,6 +652,11 @@ impl Window {
                     self.clear();
                 }
                 self.add(paths, context);
+            }
+            Show::Text(text) => {
+                self.clear();
+                self.words = Some(text);
+                self.go(Screen::Write, context);
             }
             // A click meant for one offer must not answer another. The new one waits as a notification.
             Show::Offer(_) if place == Place::Quiet && self.offer().is_some() => {}
@@ -515,8 +700,21 @@ impl Window {
         self.go(next, context);
     }
 
+    /// Files chosen while the code is on screen are for the phone. A new page would throw out one that is connected.
+    fn add_here(&mut self, paths: Vec<PathBuf>, context: &ComponentContext<Self>) {
+        let unused = self.state.guest.as_ref().is_some_and(|guest| guest.browser.is_none());
+        if self.screen == Screen::Guest && unused {
+            self.invite(paths, context);
+        } else {
+            self.add(paths, context);
+        }
+    }
+
     /// Adds files and goes to the list.
     fn add(&mut self, paths: Vec<PathBuf>, context: &ComponentContext<Self>) {
+        if self.words.is_some() || self.screen == Screen::Write {
+            self.clear();
+        }
         self.collect(paths, context);
         if !self.items.is_empty() && self.screen != Screen::Send {
             self.go(Screen::Send, context);
@@ -557,6 +755,11 @@ impl Window {
         }
     }
 
+    fn invite(&mut self, paths: Vec<PathBuf>, context: &ComponentContext<Self>) {
+        (self.busy, self.notice) = (true, None);
+        ask(context, Command::Invite(Some(paths)), After::Go(Screen::Guest));
+    }
+
     fn pick(&mut self, what: Pick, context: &ComponentContext<Self>) {
         let owner = self.handle;
         context.spawn_background(move |_| Message::Picked(what, system::pick(owner, what)));
@@ -570,7 +773,7 @@ impl Window {
             return;
         }
         match what {
-            Pick::Files | Pick::Folders => self.add(paths, context),
+            Pick::Files | Pick::Folders => self.add_here(paths, context),
             Pick::Picture => {
                 let Some(to) = bs_core::dirs::data_dir().map(|dir| dir.join("picture.jpg")) else {
                     return;
@@ -579,6 +782,20 @@ impl Window {
                     let saved = system::save_picture(paths.remove(0), to).and_then(|()| send(Command::Picture));
                     Message::Answer(After::Nothing, saved)
                 });
+            }
+            Pick::Own => {
+                let folder = paths.remove(0);
+                match self.own.take() {
+                    Some(Own::Kind(kind)) => {
+                        self.state.settings.kind_folders.insert(kind, folder);
+                        self.save(context);
+                    }
+                    Some(Own::Device(device)) => {
+                        let folder = Some(folder);
+                        ask(context, Command::Keep { device, folder }, After::Nothing);
+                    }
+                    None => {}
+                }
             }
             Pick::Target => {
                 let folder = paths.remove(0);

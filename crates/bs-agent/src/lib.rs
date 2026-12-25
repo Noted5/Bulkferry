@@ -4,12 +4,13 @@
 mod agent;
 mod server;
 mod transfers;
+mod waiting;
 #[cfg(windows)]
 pub mod windows;
 
 pub use agent::{Handle, Options, Problem, start};
 
-use bs_core::settings::Happening;
+use bs_core::settings::{Happening, Shortcut};
 use bs_ipc::State;
 use std::path::Path;
 
@@ -49,6 +50,10 @@ pub trait Host: Send + 'static {
     }
     fn set_menu(&mut self, _on: bool) -> Result<(), String> {
         Err("This does not work on this system yet".into())
+    }
+    /// Keys that open the window with what was copied. Nothing if they are switched off.
+    fn set_shortcut(&mut self, _keys: Option<Shortcut>) -> Result<(), String> {
+        Ok(())
     }
     /// Everything has stopped.
     fn quit(&mut self) {}

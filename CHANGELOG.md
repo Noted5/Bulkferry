@@ -15,15 +15,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `bs-cli` with `receive`, `send`, `text`, `nearby`, `history`, `bench` and more.
 - Fuzzers for messages, block headers and file names, and checks of all dependencies for security problems and licences.
 - **Windows app:** a tray program and a window in the style of Arc, light and dark. Send, receive, accept only some files, zip, cancel, try again, "Open folder", received texts.
-- Notifications with buttons, five original sounds with volume, and an icon in the tray that shows what is going on.
+- Notifications with buttons, five original sounds with volume, made like a soft mallet on wood, and an icon in the tray that shows what is going on.
 - Right-click entry for any mix of files and folders, under "Show more options".
 - Settings for profile, receiving, sounds, notifications, known devices, start with Windows and theme.
 - Setup and complete removal for the current user, and the Windows App Runtime from Microsoft if it is missing.
+- Send texts and links from the window, and send files or a text to several people at once.
+- Files wait for a device that is not there and go out by themselves when it comes. A device that trusts this one can be woken up first.
+- A QR code for phones: any browser in the network can get files and send some back, without BulkShare.
+- A shortcut that opens the window with copied files or a copied text, Ctrl+Shift+F9 at first.
+- History with "Send again" and "Open folder", and a speed limit for sending, also one of your own.
+- Own folders for pictures, videos and other types, and for a device.
+- Quiet mode: during games, films and presentations everything waits, also the time to answer.
+- A connection check that shows the real speed to a device, and whether both ends use cable or Wi-Fi. Also as `bs-cli check`.
 - Windows 10, with a script that fetches the small loader from Microsoft that it needs.
 - Results of the seven M0 experiments, eight decision notes and the plan.
 
 ### Fixed
 
+- Speed limits above about 4 MB per second sent much slower than the limit.
+- A device that does not answer any more stayed in the list of people nearby.
+- Somebody still counted as new right after the first transfer.
+- Highlights, focus rings and long names at the left and right edge were cut off, and the scrollbar lay on top of the content.
 - On Windows 10, headings and buttons had the wrong font.
 - "Open folder" opened the folder behind the window.
 - Installing the Windows App Runtime showed an empty black window, and after a "No" the question came twice.

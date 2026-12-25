@@ -1,6 +1,7 @@
 //! The agent on Windows: a hidden window with a message loop, and the tray icon.
 #![allow(unsafe_code)]
 
+mod copied;
 mod notify;
 mod registry;
 mod setup;
@@ -9,7 +10,7 @@ mod tray;
 
 use crate::agent::Handle;
 use crate::{Host, Note, Options, Problem};
-use bs_core::settings::Happening;
+use bs_core::settings::{Happening, Shortcut};
 use bs_ipc::{Command, Place, Show, State};
 use bs_lan::Listen;
 use std::path::{Path, PathBuf};
@@ -18,6 +19,7 @@ use tray::{Tray, View};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, w};
@@ -25,6 +27,8 @@ use windows::core::{HSTRING, w};
 /// Something new for the tray icon.
 const NEWS: u32 = WM_APP + 1;
 const END: u32 = WM_APP + 2;
+/// New keys for copied files. Only the thread of the window can change them.
+const SHORTCUT: u32 = WM_APP + 3;
 
 pub fn run() -> i32 {
     let arguments: Vec<_> = std::env::args().skip(1).collect();
@@ -117,7 +121,7 @@ fn start(data_dir: PathBuf, first: Option<Command>) -> Result<(), String> {
     };
     _ = handle.set(agent.clone());
     first.into_iter().for_each(|command| agent.send(command));
-    let mut tray = Tray::new(agent).map_err(|error| format!("The tray icon does not work ({error})"))?;
+    let mut tray = Tray::new(agent.clone()).map_err(|error| format!("The tray icon does not work ({error})"))?;
     tray.show(&shared.view.lock().unwrap());
 
     let mut message = MSG::default();
@@ -128,6 +132,7 @@ fn start(data_dir: PathBuf, first: Option<Command>) -> Result<(), String> {
                 match message.message {
                     NEWS => tray.show(&shared.view.lock().unwrap()),
                     END => break,
+                    WM_HOTKEY => agent.send(Command::Open(copied::show(window), Place::Centre)),
                     _ => {}
                 }
             }
@@ -146,6 +151,9 @@ fn hidden_window() -> windows::core::Result<HWND> {
     unsafe extern "system" fn handle(window: HWND, message: u32, first: WPARAM, second: LPARAM) -> LRESULT {
         // SAFETY: passes on what Windows sent.
         unsafe {
+            if message == SHORTCUT {
+                return LRESULT(use_keys(window, first.0 as u32).into());
+            }
             if message == WM_SETTINGCHANGE {
                 _ = PostMessageW(Some(window), NEWS, WPARAM(0), LPARAM(0));
             }
@@ -176,6 +184,16 @@ fn hidden_window() -> windows::core::Result<HWND> {
             Some(program),
             None,
         )
+    }
+}
+
+/// `keys` holds the modifiers in the upper half and the key in the lower one. 0 only removes the old shortcut.
+fn use_keys(window: HWND, keys: u32) -> bool {
+    // SAFETY: the window belongs to this thread.
+    unsafe {
+        _ = UnregisterHotKey(Some(window), 1);
+        let modifiers = HOT_KEY_MODIFIERS(keys >> 16) | MOD_NOREPEAT;
+        keys == 0 || RegisterHotKey(Some(window), 1, modifiers, keys & 0xFFFF).is_ok()
     }
 }
 
@@ -290,6 +308,26 @@ impl Host for Windows {
         let result = registry::set_menu(on);
         self.menu = registry::menu();
         result.map_err(|error| format!("Windows does not allow this change ({error})"))
+    }
+
+    fn set_shortcut(&mut self, keys: Option<Shortcut>) -> Result<(), String> {
+        let packed = keys.map_or(0, |keys| {
+            let on = |on: bool, modifier: HOT_KEY_MODIFIERS| if on { modifier.0 } else { 0 };
+            let modifiers = on(keys.control, MOD_CONTROL) | on(keys.alt, MOD_ALT) | on(keys.shift, MOD_SHIFT);
+            modifiers << 16 | u32::from(keys.key)
+        });
+        let window = HWND(self.shared.window.get().copied().unwrap_or_default() as _);
+        let mut done = 0;
+        // SAFETY: only numbers go in, and `done` lives until the call returns.
+        unsafe {
+            let (keys, none) = (WPARAM(packed as usize), LPARAM(0));
+            SendMessageTimeoutW(window, SHORTCUT, keys, none, SMTO_NORMAL, 5000, Some(&mut done));
+        }
+        if done == 1 {
+            return Ok(());
+        }
+        let name = keys.map(|keys| keys.to_string()).unwrap_or_default();
+        Err(format!("Another program uses {name} already"))
     }
 
     fn quit(&mut self) {

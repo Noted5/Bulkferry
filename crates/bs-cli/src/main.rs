@@ -66,6 +66,11 @@ enum Command {
     Settings(NewSettings),
     /// Create test files, send them and show the speed
     Bench(bench::Options),
+    /// Measure the speed to a known device without files
+    Check {
+        #[command(flatten)]
+        to: To,
+    },
 }
 
 #[derive(Args)]
@@ -109,6 +114,15 @@ async fn run(command: Command) -> Result<bool, Problem> {
         Command::Text { body, to } => return send::text(body, to).await,
         Command::Bench(options) => return bench::run(options).await,
         Command::Nearby { seconds } => nearby(Duration::from_secs(seconds)).await?,
+        Command::Check { to } => {
+            let node = offline().await?;
+            for target in send::targets(&node, &to.to).await? {
+                let check = node.check(target).await?;
+                let (there, back) = (show::size(check.there), show::size(check.back));
+                println!("{}: {there}/s there, {back}/s back", check.peer.name);
+                println!("  here {:?}, other end {:?}", check.here, check.other);
+            }
+        }
         Command::Id => println!("{}", offline().await?.id()),
         Command::Devices => {
             let node = offline().await?;

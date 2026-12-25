@@ -2,14 +2,17 @@
 
 use crate::server::{self, Window};
 use crate::transfers::{Job, Running, Source, file};
+use crate::waiting::{self, Waiting};
 use crate::{Buttons, Host, Note};
 use bs_core::devices::{DeviceId, Trust};
 use bs_core::settings::{self, Existing, Happening, Settings};
 use bs_core::sources::{self, Selection};
 use bs_core::text::files;
-use bs_ipc::{Command, Known, MAX_SHOWN, Offer, Person, Place, Push, Reply, Show, Stage, State, Text};
+use bs_ipc::{Check, Command, Guest, Known, Link, MAX_SHOWN, Medium, Offer, Person, Place, Push, Reply, Show};
+use bs_ipc::{Speed, Stage, State, Text};
 use bs_lan::discovery::{Change, Discovery};
-use bs_lan::{Answer, Config, Error, Event, Listen, Node, Offered, OfferedFile, Peer, Report, Target, What};
+use bs_lan::{Answer, Config, Error, Event, Invitation, Listen, Node, Offered, OfferedFile, Peer};
+use bs_lan::{Report, Target, What};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -26,6 +29,10 @@ const TRIES: u8 = 2;
 /// A window that has not connected after this time does not come any more.
 const START_TIME: Duration = Duration::from_secs(8);
 const MAX_NAME: usize = 64;
+/// How often it looks whether a game or film is over.
+const QUIET_STEP: Duration = Duration::from_secs(3);
+/// Between two tries to reach a device that files wait for. The first ones come faster.
+const LONGEST_PAUSE: Duration = Duration::from_secs(60);
 
 pub struct Options {
     pub data_dir: PathBuf,
@@ -52,6 +59,9 @@ pub(crate) enum Input {
     /// The answer to [`Command::Find`].
     Asked(Result<Peer, String>, oneshot::Sender<Reply>),
     Collected(String, Selection),
+    /// The files for a guest are listed.
+    Invited(Vec<PathBuf>, Selection, oneshot::Sender<Reply>),
+    Checked(String, Result<bs_lan::Check, Error>),
     Sent(String, Result<Report, Error>),
 }
 
@@ -68,6 +78,12 @@ impl Handle {
 struct Near {
     person: Person,
     target: Target,
+}
+
+/// Something to say as soon as it is not quiet any more.
+struct Held {
+    what: Happening,
+    note: Note,
 }
 
 struct Agent<H> {
@@ -90,6 +106,16 @@ struct Agent<H> {
     offers: Vec<(Offer, Offered)>,
     transfers: Vec<Running>,
     texts: Vec<Text>,
+    /// The list on the disk, so waiting files survive a restart.
+    waiting: Vec<Waiting>,
+    next_try: tokio::time::Instant,
+    pause: Duration,
+    /// A game or film is running.
+    hushed: bool,
+    held: Vec<Held>,
+    guest: Option<(Invitation, Guest)>,
+    check: Option<Check>,
+    shortcut_problem: Option<String>,
     /// Counts sent transfers and texts, for their IDs.
     count: u64,
     last: State,
@@ -132,6 +158,14 @@ pub async fn start(options: Options, host: impl Host) -> Result<Handle, Problem>
         offers: Vec::new(),
         transfers: Vec::new(),
         texts: Vec::new(),
+        waiting: Vec::new(),
+        next_try: tokio::time::Instant::now(),
+        pause: LONGEST_PAUSE,
+        hushed: false,
+        held: Vec::new(),
+        guest: None,
+        check: None,
+        shortcut_problem: None,
         count: 0,
         last: State::default(),
         inputs: inputs.clone(),
@@ -145,9 +179,14 @@ pub async fn start(options: Options, host: impl Host) -> Result<Handle, Problem>
 
 impl<H: Host> Agent<H> {
     async fn run(mut self, mut inputs: mpsc::UnboundedReceiver<Input>, mut events: mpsc::UnboundedReceiver<Event>) {
+        // Not in `start`: on Windows this needs the message loop, which begins after it.
+        self.shortcut_problem = self.host.set_shortcut(self.settings.shortcut).err();
+        self.restore_waiting();
         loop {
+            self.tidy();
             self.publish();
-            let running = self.transfers.iter().any(|transfer| !transfer.shown.stage.is_over());
+            let still = |stage: &Stage| stage.is_over() || *stage == Stage::Waiting;
+            let running = self.transfers.iter().any(|transfer| !still(&transfer.shown.stage));
             tokio::select! {
                 Some(input) = inputs.recv() => {
                     if !self.input(input).await {
@@ -156,6 +195,8 @@ impl<H: Host> Agent<H> {
                 }
                 Some(event) = events.recv() => self.event(event),
                 () = tokio::time::sleep(TICK), if running => {}
+                () = tokio::time::sleep_until(self.next_try), if !self.waiting.is_empty() => self.try_waiting(),
+                () = tokio::time::sleep(QUIET_STEP), if self.hushed => self.listen_again(),
             }
         }
         self.server.abort();
@@ -197,6 +238,22 @@ impl<H: Host> Agent<H> {
             Input::Asked(result, reply) => {
                 let result = result.map(|peer| Some(self.met(&peer)));
                 _ = reply.send(answer(result));
+            }
+            Input::Do(Command::Text { to, body }, reply) => self.send_text(&to, body, reply),
+            Input::Do(Command::Invite(Some(paths)), reply) => {
+                let inputs = self.inputs.clone();
+                tokio::task::spawn_blocking(move || {
+                    let selection = sources::collect(&paths);
+                    _ = inputs.send(Input::Invited(paths, selection, reply));
+                });
+            }
+            Input::Invited(paths, selection, reply) => {
+                let result = self.invite(paths, selection).map(|()| None);
+                _ = reply.send(answer(result));
+            }
+            Input::Checked(device, result) => {
+                let result = Some(result.map(|check| speed(&check)).map_err(text));
+                self.check = Some(Check { device, result });
             }
             Input::Do(command, reply) => {
                 let result = self.act(command).await;
@@ -241,7 +298,31 @@ impl<H: Host> Agent<H> {
                 }
                 self.viewing = id;
             }
-            Command::Send { to, paths, zip } => return self.send(&to, paths, zip).map(Some),
+            Command::Send { to, paths, zip } => return self.send(&to, &paths, zip),
+            Command::Wait(id) => {
+                self.host.withdraw(&id);
+                let transfer = self.transfer(&id)?;
+                let job = transfer.job.as_mut().ok_or("Ask the sender to send again")?;
+                (job.waits, job.made) = (true, None);
+                let paths = job.paths.clone();
+                (transfer.shown.stage, transfer.shown.bytes) = (Stage::Waiting, 0);
+                transfer.shown.failed.clear();
+                self.collect(id, paths);
+            }
+            Command::Check(device) => {
+                let target = self
+                    .nearby
+                    .get(&device)
+                    .ok_or("This device is not there any more")?
+                    .target
+                    .clone();
+                self.check = Some(Check {
+                    device: device.clone(),
+                    result: None,
+                });
+                let (check, inputs) = (self.node.check(target), self.inputs.clone());
+                tokio::spawn(async move { inputs.send(Input::Checked(device, check.await)) });
+            }
             Command::Accept { offer, files, replace } => {
                 let (shown, offered) = self.take_offer(&offer)?;
                 let standard = self.settings.existing == Existing::Replace;
@@ -260,6 +341,7 @@ impl<H: Host> Agent<H> {
                     .ok_or("This offer is gone")?;
                 offered.choose_folder(folder);
                 (shown.folder, shown.free, shown.taken) = (offered.folder.clone(), offered.free, offered.taken);
+                shown.elsewhere = 0;
             }
             Command::Cancel(id) => {
                 let transfer = self.transfer(&id)?;
@@ -270,7 +352,11 @@ impl<H: Host> Agent<H> {
                 }
             }
             Command::Retry(id) => {
-                let job = self.transfer(&id)?.job.clone().ok_or("Ask the sender to send again")?;
+                let transfer = self.transfer(&id)?;
+                let job = transfer.job.as_mut().ok_or("Ask the sender to send again")?;
+                // Whatever the files look like now, somebody wants them sent.
+                job.made = None;
+                let job = job.clone();
                 self.host.withdraw(&id);
                 if self.transfer(&id)?.shown.stage.is_over() {
                     let shown = &mut self.transfer(&id)?.shown;
@@ -291,10 +377,13 @@ impl<H: Host> Agent<H> {
                     .saved
                     .clone()
                     .ok_or("These files were sent, not received")?;
-                // The person may have moved the files. The folder is the next best thing.
-                let there = path.ancestors().find(|path| path.exists());
-                self.host.reveal(there.ok_or("This folder is gone")?)?;
+                self.reveal(&path)?;
                 self.host.withdraw(&id);
+            }
+            Command::Locate(path) => self.reveal(&path)?,
+            Command::ClearHistory => {
+                let cleared = self.node.history(|history| history.clear());
+                cleared.map_err(|error| format!("The history cannot be deleted ({error})"))?;
             }
             Command::Save(settings) => self.save(*settings).await?,
             Command::Online(online) => {
@@ -311,12 +400,16 @@ impl<H: Host> Agent<H> {
             Command::Rename { device, name } => {
                 self.known(&device, |devices, id| devices.rename(id, &name))?;
             }
+            Command::Keep { device, folder } => {
+                self.known(&device, |devices, id| devices.set_folder(id, folder))?;
+            }
             Command::Forget(device) => self.known(&device, |devices, id| devices.forget(id))?,
             Command::Play(what) => self.host.play(what, self.settings.volume),
             Command::Autostart(on) => self.host.set_autostart(on)?,
             Command::Menu(on) => self.host.set_menu(on)?,
+            Command::Invite(_) => self.guest = None,
             // Handled before.
-            Command::Quit | Command::Find(_) => {}
+            Command::Quit | Command::Find(_) | Command::Text { .. } => {}
         }
         Ok(None)
     }
@@ -380,9 +473,9 @@ impl<H: Host> Agent<H> {
         self.discovery.as_ref()
     }
 
-    /// Searches for devices, but only while a window can show them.
+    /// Searches for devices, but only while a window can show them or files wait for one.
     fn look_around(&mut self) {
-        if self.windows.is_empty() {
+        if self.windows.is_empty() && self.waiting.is_empty() {
             self.search = None;
             return;
         }
@@ -442,6 +535,7 @@ impl<H: Host> Agent<H> {
                     target: peer.target(),
                 },
             );
+            self.start_waiting(&id);
         }
         id
     }
@@ -459,6 +553,7 @@ impl<H: Host> Agent<H> {
             trusted: peer.standing.trust == Trust::Trusted,
             name_taken: peer.standing.name_taken,
             picture: peer.picture.as_deref().and_then(|picture| self.keep_picture(picture)),
+            guest: peer.guest,
         }
     }
 
@@ -489,6 +584,16 @@ impl<H: Host> Agent<H> {
         if new.name.is_empty() {
             return Err("Enter a name, or use BulkShare anonymously".into());
         }
+        if new.shortcut != self.settings.shortcut {
+            if new.shortcut.is_some_and(|keys| !keys.is_allowed()) {
+                return Err("Use Ctrl or Alt together with a letter, a digit, or F1 to F11".into());
+            }
+            if let Err(problem) = self.host.set_shortcut(new.shortcut) {
+                self.shortcut_problem = self.host.set_shortcut(self.settings.shortcut).err();
+                return Err(problem);
+            }
+            self.shortcut_problem = None;
+        }
         settings::save(&self.data_dir, &new).map_err(|error| format!("The settings cannot be saved ({error})"))?;
         let old = std::mem::replace(&mut self.settings, new.clone());
         let network = |settings: &Settings| (settings.online, settings.welcomed, settings.port);
@@ -516,7 +621,12 @@ impl<H: Host> Agent<H> {
             Some(Err(error)) => return Err(error.to_string()),
             _ => return Err("This device is not in the list any more".into()),
         }
-        // Names and marks in the list come from the change that was just made.
+        self.refresh();
+        Ok(())
+    }
+
+    /// Brings names and marks in the list in line with the known devices.
+    fn refresh(&mut self) {
         let devices = self.node.devices(|devices| {
             devices
                 .iter()
@@ -533,7 +643,6 @@ impl<H: Host> Agent<H> {
         }
         let blocked = |id: &str| devices.get(id).is_some_and(|device| device.trust == Trust::Blocked);
         self.nearby.retain(|id, _| !blocked(id));
-        Ok(())
     }
 
     fn transfer(&mut self, id: &str) -> Result<&mut Running, String> {
@@ -547,22 +656,214 @@ impl<H: Host> Agent<H> {
         Ok(self.offers.remove(at.ok_or("This offer is gone")?))
     }
 
-    fn send(&mut self, to: &str, paths: Vec<PathBuf>, zip: bool) -> Result<String, String> {
-        let near = self.nearby.get(to).ok_or("This device is not there any more")?;
+    /// One transfer per person. They run at the same time and do not wait for each other.
+    fn send(&mut self, to: &[String], paths: &[PathBuf], zip: bool) -> Result<Option<String>, String> {
         if paths.is_empty() {
             return Err("Choose files first".into());
         }
-        self.count += 1;
-        let id = format!("sent-{}", self.count);
-        let mut transfer = Running::new(id.clone(), false, near.person.clone());
-        transfer.job = Some(Job {
-            target: near.target.clone(),
-            paths: paths.clone(),
-            zip,
+        // Either everybody can be reached somehow, or nothing starts.
+        let found = to.iter().map(|to| self.receiver(to));
+        let found = found.collect::<Result<Vec<_>, _>>()?;
+        let mut first = None;
+        for (person, target, waits) in found {
+            self.count += 1;
+            let id = format!("sent-{}", self.count);
+            let mut transfer = Running::new(id.clone(), false, person);
+            if waits {
+                transfer.shown.stage = Stage::Waiting;
+            }
+            transfer.job = Some(Job {
+                target,
+                paths: paths.to_vec(),
+                zip,
+                waits,
+                made: None,
+            });
+            self.add(transfer);
+            self.collect(id.clone(), paths.to_vec());
+            first.get_or_insert(id);
+        }
+        Ok(first)
+    }
+
+    /// A device by its short ID, and whether files have to wait for it.
+    fn receiver(&self, short: &str) -> Result<(Person, Target, bool), String> {
+        if let Some(near) = self.nearby.get(short) {
+            return Ok((near.person.clone(), near.target.clone(), false));
+        }
+        let known = self.node.devices(|devices| {
+            let known = devices.iter().find(|(id, _)| id.short() == short);
+            known.map(|(id, device)| (id, device.clone()))
         });
-        self.add(transfer);
-        self.collect(id.clone(), paths);
-        Ok(id)
+        let (id, device) = known.ok_or("This device is not there any more")?;
+        if device.trust == Trust::Blocked {
+            return Err("You have blocked this device".into());
+        }
+        let person = Person {
+            id: short.to_owned(),
+            name: device.shown_name().to_owned(),
+            known: true,
+            trusted: device.trust == Trust::Trusted,
+            ..Person::default()
+        };
+        let target = Target {
+            addresses: device.addresses,
+            id: Some(id.to_string()),
+        };
+        Ok((person, target, true))
+    }
+
+    fn send_text(&mut self, to: &[String], body: String, reply: oneshot::Sender<Reply>) {
+        let mut running = Vec::new();
+        for to in to {
+            let Some(near) = self.nearby.get(to) else {
+                _ = reply.send(answer(Err("This device is not there any more".into())));
+                return;
+            };
+            running.push((near.person.name.clone(), near.target.clone()));
+        }
+        let running: Vec<_> = running
+            .into_iter()
+            .map(|(name, target)| (name, self.node.send(target, What::Text(body.clone()), Vec::new())))
+            .collect();
+        tokio::spawn(async move {
+            let mut problems = Vec::new();
+            for (name, outgoing) in running {
+                match outgoing.result.await {
+                    Ok(Ok(_)) => {}
+                    Ok(Err(error)) => problems.push(format!("Not sent to {name}. {error}")),
+                    Err(error) => problems.push(error.to_string()),
+                }
+            }
+            let result = if problems.is_empty() {
+                Ok(None)
+            } else {
+                Err(problems.join("\n"))
+            };
+            _ = reply.send(answer(result));
+        });
+    }
+
+    fn invite(&mut self, paths: Vec<PathBuf>, selection: Selection) -> Result<(), String> {
+        let files = selection.files.iter().filter(|file| !file.dir).count();
+        if files == 0 && !paths.is_empty() {
+            return Err("None of these files can be read".into());
+        }
+        // The old page closes first, so the new one can have its port.
+        self.guest = None;
+        let at = match self.options.listen {
+            Listen::Only(address) => Some(address),
+            _ => None,
+        };
+        let invitation = self.node.invite(at, selection.files, paths).map_err(text)?;
+        let guest = Guest {
+            address: invitation.address.clone(),
+            files,
+            ..Guest::default()
+        };
+        self.guest = Some((invitation, guest));
+        Ok(())
+    }
+
+    fn reveal(&mut self, path: &Path) -> Result<(), String> {
+        // The person may have moved the files. The folder is the next best thing.
+        let there = path.ancestors().find(|path| path.exists());
+        self.host.reveal(there.ok_or("This folder is gone")?)
+    }
+
+    // Files that wait for a device
+
+    fn restore_waiting(&mut self) {
+        for waiting in waiting::load(&self.data_dir) {
+            let Ok((person, target, _)) = self.receiver(waiting.short()) else {
+                continue;
+            };
+            self.count += 1;
+            let mut transfer = Running::new(format!("sent-{}", self.count), false, person);
+            transfer.shown.stage = Stage::Waiting;
+            transfer.job = Some(waiting.job(target));
+            self.add(transfer);
+        }
+    }
+
+    /// Keeps the list on the disk, the search and the page for guests in line with everything else.
+    fn tidy(&mut self) {
+        let jobs = self.transfers.iter().filter(|transfer| !transfer.shown.stage.is_over());
+        let now: Vec<_> = jobs
+            .filter_map(|transfer| Waiting::new(transfer.job.as_ref()?))
+            .collect();
+        if now != self.waiting {
+            let more = now.len() > self.waiting.len();
+            waiting::save(&self.data_dir, &now);
+            self.waiting = now;
+            if more {
+                (self.next_try, self.pause) = (tokio::time::Instant::now(), Duration::from_secs(5));
+            }
+            self.look_around();
+        }
+        let from_guest = |transfer: &Running| transfer.shown.other.guest && !transfer.shown.stage.is_over();
+        let busy = self.guest.as_ref().is_some_and(|(_, guest)| guest.busy)
+            || self.offers.iter().any(|(offer, _)| offer.from.guest)
+            || self.transfers.iter().any(from_guest);
+        // Without a window, nobody can see that the page is open.
+        if self.windows.is_empty() && !busy {
+            self.guest = None;
+        }
+    }
+
+    /// Wakes the devices and knocks at the addresses where they were last. Discovery finds them too,
+    /// but not in every network.
+    fn try_waiting(&mut self) {
+        self.next_try = tokio::time::Instant::now() + self.pause;
+        self.pause = (self.pause * 2).min(LONGEST_PAUSE);
+        let waits = |transfer: &&Running| transfer.shown.stage == Stage::Waiting;
+        let ids: std::collections::BTreeSet<_> = self
+            .transfers
+            .iter()
+            .filter(waits)
+            .map(|transfer| transfer.shown.other.id.clone())
+            .collect();
+        for id in ids {
+            let device = self.node.devices(|devices| {
+                let found = devices.iter().find(|(device, _)| device.short() == id);
+                found.map(|(_, device)| device.clone())
+            });
+            if let Some(device) = &device {
+                self.node.wake(&device.wake);
+            }
+            let Ok((_, target, _)) = self.receiver(&id) else {
+                continue;
+            };
+            let (look, inputs) = (self.node.finder(), self.inputs.clone());
+            tokio::spawn(async move {
+                if let Ok(peer) = look(target).await {
+                    _ = inputs.send(Input::Met(peer));
+                }
+            });
+        }
+    }
+
+    /// The device is there. The files are listed again, because they may have changed.
+    fn start_waiting(&mut self, device: &str) {
+        let Some(near) = self.nearby.get(device) else { return };
+        let mut ready = Vec::new();
+        for transfer in &mut self.transfers {
+            let Running {
+                shown, job: Some(job), ..
+            } = transfer
+            else {
+                continue;
+            };
+            if shown.stage == Stage::Waiting && shown.other.id == device && job.made.is_some() {
+                shown.stage = Stage::Connecting;
+                shown.other = near.person.clone();
+                job.target = near.target.clone();
+                ready.push((shown.id.clone(), job.paths.clone()));
+            }
+        }
+        for (id, paths) in ready {
+            self.collect(id, paths);
+        }
     }
 
     /// Lists the files on another thread, because a large folder takes a while.
@@ -579,6 +880,25 @@ impl<H: Host> Agent<H> {
         let Some(job) = transfer.job.clone().filter(|_| !transfer.shown.stage.is_over()) else {
             return;
         };
+        if job.waits && !selection.files.is_empty() {
+            let now = waiting::fingerprint(&selection);
+            if transfer.shown.stage == Stage::Waiting {
+                transfer.shown.total = total;
+                if let Some(job) = &mut transfer.job {
+                    job.made = Some(now);
+                }
+                // Perhaps it is there after all.
+                self.next_try = tokio::time::Instant::now();
+                return;
+            }
+            if job.made.is_some_and(|made| made != now) {
+                let reason = "The files were changed or moved since you chose them. \
+                              Try again to send what is there now";
+                transfer.end(Stage::Failed(reason.into()));
+                let title = format!("Not sent to {}", transfer.shown.other.name);
+                return self.tell(Happening::Failed, id, title, reason.into(), Buttons::Retry);
+            }
+        }
         let skipped = selection.skipped.iter();
         transfer.shown.failed = skipped
             .map(|(path, reason)| (path.display().to_string(), reason.clone()))
@@ -622,6 +942,7 @@ impl<H: Host> Agent<H> {
     }
 
     fn sent(&mut self, id: &str, result: Result<Report, Error>) {
+        self.refresh();
         let Ok(transfer) = self.transfer(id) else { return };
         let (what, title, body, buttons) = match result {
             Ok(report) => {
@@ -643,10 +964,23 @@ impl<H: Host> Agent<H> {
                 }
             }
             Err(Error::Cancelled { by_other: false }) => return transfer.end(Stage::Cancelled),
+            Err(Error::Lost(_) | Error::Unreachable(_)) if transfer.job.as_ref().is_some_and(|job| job.waits) => {
+                transfer.end(Stage::Waiting);
+                let device = transfer.shown.other.id.clone();
+                self.nearby.remove(&device);
+                return;
+            }
             Err(error) => {
+                let gone = matches!(error, Error::Unreachable(_));
                 let reason = text(error);
                 transfer.end(Stage::Failed(reason.clone()));
-                let title = format!("Not sent to {}", transfer.shown.other.name);
+                let (other, title) = (
+                    &transfer.shown.other,
+                    format!("Not sent to {}", transfer.shown.other.name),
+                );
+                let device = (gone && other.known).then(|| other.id.clone());
+                // A known one moves to the devices that files can wait for.
+                device.map(|device| self.nearby.remove(&device));
                 (Happening::Failed, title, reason, Buttons::Retry)
             }
         };
@@ -665,19 +999,25 @@ impl<H: Host> Agent<H> {
                     folder: offered.folder.clone(),
                     free: offered.free,
                     taken: offered.taken,
+                    elsewhere: offered.elsewhere,
                 };
                 let title = format!("{} wants to send you {}", offer.from.name, files(offer.count));
                 let id = offer.id.clone();
                 self.offers.retain(|(other, _)| other.id != id);
                 self.offers.push((offer, offered));
                 self.tell(Happening::Incoming, &id, title, String::new(), Buttons::Offer);
-                if !self.host.busy() {
+                if !self.hushed {
                     self.open(Show::Offer(id), Place::Quiet);
                 }
             }
             Event::OfferGone { transfer } => {
                 let id = transfer.to_string();
                 self.host.withdraw(&id);
+                // Nobody has heard of it yet, so it must not disappear without a word.
+                for held in self.held.iter_mut().filter(|held| held.note.id == id) {
+                    held.note.body = "The offer is gone. Ask them to send it again".into();
+                    held.note.buttons = Buttons::None;
+                }
                 self.offers.retain(|(offer, _)| offer.id != id);
                 self.pending.take_if(|(show, ..)| *show == Show::Offer(id));
             }
@@ -707,6 +1047,7 @@ impl<H: Host> Agent<H> {
                 }
             }
             Event::Received(received) => {
+                self.refresh();
                 let id = received.transfer.to_string();
                 if let Ok(transfer) = self.transfer(&id) {
                     transfer.end(Stage::Done);
@@ -733,6 +1074,11 @@ impl<H: Host> Agent<H> {
                 let title = format!("Not received from {}", transfer.shown.other.name);
                 self.tell(Happening::Failed, &id, title, reason, Buttons::None);
             }
+            Event::Guest(news) => {
+                if let Some((_, guest)) = &mut self.guest {
+                    (guest.browser, guest.downloaded, guest.busy) = (news.browser, news.downloaded, news.busy);
+                }
+            }
             Event::Text { peer, body } => {
                 self.count += 1;
                 let from = self.person(&peer);
@@ -751,18 +1097,60 @@ impl<H: Host> Agent<H> {
     }
 
     /// Sound and notification, as far as the person wants them.
+    /// During games, films and presentations everything waits until they are over.
     fn tell(&mut self, what: Happening, id: &str, title: String, body: String, buttons: Buttons) {
-        if self.settings.sound && self.settings.sounds.get(what) && !self.host.busy() {
+        let note = Note {
+            id: id.to_owned(),
+            title,
+            body,
+            buttons,
+        };
+        if self.settings.quiet && self.host.busy() {
+            self.hushed = true;
+            self.node.set_quiet(true);
+            self.held.push(Held { what, note });
+            let extra = self.held.len().saturating_sub(KEEP_FINISHED);
+            self.held.drain(..extra);
+            return;
+        }
+        self.sound(what);
+        self.note(what, note);
+    }
+
+    fn sound(&mut self, what: Happening) {
+        if self.settings.sound && self.settings.sounds.get(what) {
             self.host.play(what, self.settings.volume);
         }
+    }
+
+    fn note(&mut self, what: Happening, note: Note) {
         // What is on screen already needs no second message.
-        if self.settings.notifications.get(what) && self.viewing.as_deref() != Some(id) {
-            self.host.notify(Note {
-                id: id.to_owned(),
-                title,
-                body,
-                buttons,
-            });
+        if self.settings.notifications.get(what) && self.viewing.as_deref() != Some(&note.id) {
+            self.host.notify(note);
+        }
+    }
+
+    /// The game or film may be over.
+    fn listen_again(&mut self) {
+        if self.settings.quiet && self.host.busy() {
+            return;
+        }
+        self.hushed = false;
+        self.node.set_quiet(false);
+        let held = std::mem::take(&mut self.held);
+        // One sound is enough for everything.
+        if let Some(last) = held.last() {
+            self.sound(last.what);
+        }
+        for Held { what, note } in held {
+            // Something may have been answered in the open window meanwhile.
+            let answered = note.buttons == Buttons::Offer && !self.offers.iter().any(|(offer, _)| offer.id == note.id);
+            if !answered {
+                self.note(what, note);
+            }
+        }
+        if let Some((offer, _)) = self.offers.first() {
+            self.open(Show::Offer(offer.id.clone()), Place::Quiet);
         }
     }
 
@@ -789,6 +1177,9 @@ impl<H: Host> Agent<H> {
                 name: device.shown_name().to_owned(),
                 trust: device.trust,
                 last_seen: device.last_seen,
+                folder: device.folder.clone(),
+                near: self.nearby.contains_key(&id.short()),
+                wakes: !device.wake.is_empty(),
             });
             known.collect::<Vec<_>>()
         });
@@ -810,6 +1201,9 @@ impl<H: Host> Agent<H> {
             devices,
             autostart: self.host.autostart(),
             menu: self.host.menu(),
+            shortcut_problem: self.shortcut_problem.clone(),
+            guest: self.guest.as_ref().map(|(_, guest)| guest.clone()),
+            check: self.check.clone(),
         }
     }
 
@@ -850,6 +1244,23 @@ fn answer(result: Result<Option<String>, String>) -> Reply {
             problem: Some(problem),
             id: None,
         },
+    }
+}
+
+fn speed(check: &bs_lan::Check) -> Speed {
+    let link = |link: bs_lan::Link| Link {
+        medium: match link.medium {
+            bs_lan::Medium::Cable => Medium::Cable,
+            bs_lan::Medium::Wifi => Medium::Wifi,
+            bs_lan::Medium::Other => Medium::Other,
+        },
+        speed: link.speed,
+    };
+    Speed {
+        there: check.there,
+        back: check.back,
+        here: link(check.here),
+        other: link(check.other),
     }
 }
 

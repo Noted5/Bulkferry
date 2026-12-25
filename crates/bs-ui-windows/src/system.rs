@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::Duration;
-use windows::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{
+    GENERIC_READ, GENERIC_WRITE, HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
+};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::System::Com::*;
@@ -229,6 +231,8 @@ pub enum Pick {
     Folders,
     /// One folder for received files.
     Target,
+    /// One folder for some of them.
+    Own,
     Picture,
 }
 
@@ -242,7 +246,7 @@ pub fn pick(owner: isize, what: Pick) -> Vec<PathBuf> {
             if matches!(what, Pick::Files | Pick::Folders) {
                 options |= FOS_ALLOWMULTISELECT;
             }
-            if matches!(what, Pick::Folders | Pick::Target) {
+            if matches!(what, Pick::Folders | Pick::Target | Pick::Own) {
                 options |= FOS_PICKFOLDERS;
             }
             dialog.SetOptions(options)?;
@@ -357,6 +361,29 @@ pub fn copy_text(owner: isize, text: &str) -> bool {
         }
     };
     copy().is_ok()
+}
+
+/// The text that was copied last, if it was a text.
+pub fn copied_text(owner: isize) -> Option<String> {
+    // SAFETY: the clipboard is open while its memory is read, and nothing is read beyond the size of it.
+    unsafe {
+        OpenClipboard(Some(HWND(owner as _))).ok()?;
+        let read = || {
+            let memory = HGLOBAL(GetClipboardData(u32::from(CF_UNICODETEXT.0)).ok()?.0);
+            let start = GlobalLock(memory).cast::<u16>();
+            if start.is_null() {
+                return None;
+            }
+            let letters = std::slice::from_raw_parts(start, GlobalSize(memory) / 2);
+            let end = letters.iter().position(|letter| *letter == 0).unwrap_or(letters.len());
+            let text = String::from_utf16_lossy(&letters[..end]);
+            _ = GlobalUnlock(memory);
+            Some(text)
+        };
+        let text = read();
+        _ = CloseClipboard();
+        text
+    }
 }
 
 pub fn open_link(link: &str) {

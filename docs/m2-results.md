@@ -1,6 +1,6 @@
-# Results of M2, core
+# Results of M2
 
-Tested on 25 December 2026 on one Windows 11 PC, with the command line on a Mac as the other side, and on [Windows 10](#windows-10). The extra features of M2 are not part of this.
+Tested on 25 December 2026 on one Windows 11 PC, with the command line on a Mac as the other side, and on [Windows 10](#windows-10).
 
 ## The finish line
 
@@ -60,10 +60,46 @@ Found and fixed there:
 
 Not tested on Windows 10: finding devices by themselves, because the virtual network does not let that through, the sounds, because the machine had none, versions older than 22H2, and an account that is not in the group of administrators.
 
+## The extra features
+
+Tested on 25 December 2026 on the Windows 10 machine with real mouse clicks and keys, with command lines and a browser on Windows 11 as the other side. The new screens were also opened on Windows 11, light and dark.
+
+| Feature | What was done | Result |
+| --- | --- | --- |
+| F29 Text | Written by hand, and copied and opened with the shortcut | Arrives |
+| F30 History | Entries of both directions, "Send again" | Works, also for a device that has to be found first |
+| F31 Speed limit | Limits of 7.5, 10 and 50 MB per second with a large file. An own limit typed with a comma, with a point, and wrong | 6.9, 9.8 and 49.7 MB per second. The field is only there for an own limit |
+| F32 Several people | Three chosen, one of them away | Two got the files at once, the third one's wait |
+| F34 Phones | Page opened in a browser at the size of a phone. One file loaded, three sent back, two of them with the same name | All bytes equal, both names kept |
+| F34 QR code | Read back from a picture of the screen | Holds exactly the address |
+| F35 Waiting | Receiver switched off, files sent, receiver switched on | They left within 7 seconds. They also wait through an update of BulkShare |
+| F36 Shortcut | 12 times, also right after closing the window and after a start | 11 times. The very first try showed no window, and that never happened again |
+| F38 Folders | A picture and a document, with a folder for pictures | Each in its place, and the offer says so before |
+| F39 Quiet mode | An offer during a full-screen window | Nothing to see until it was closed, then the offer |
+| F42 Connection check | Between the machine and the PC | 51 to 62 MB per second there, 87 to 92 back, "cable, 1 Gbit/s" |
+| F43 Waking | The signal was caught in the network | Correct, for the right network card, and repeated |
+
+With all of this, the idle agent needs 3.5 MB private and 24 MB working memory, and 0.06 % of one core over 160 seconds.
+
+New automatic tests cover the same things without a window, and what a stranger could try at the page for phones: a wrong code, a second browser, a wrong host name, tricks in file names, too many or too few bytes, and files that nobody accepted.
+
+Found and fixed during the test:
+
+- Files could not find a device again after only one transfer, because its address was not noted.
+- A device that does not answer stayed in the list as nearby.
+- Speed limits above about 4 MB per second were never reached, because Windows wakes a program later than asked. 7.5 gave only 4.4.
+- The connection check gave up too early on a busy computer.
+- Files from the right-click menu closed the page for a phone that was connected.
+
 ## Not tested
 
 - On Windows 11, by hand: the buttons in a notification, the right-click menu, the tray menu and dropping files. All of them work on Windows 10.
-- The sounds, by ear.
+- The sounds, by ear. Their loudness, length, highs and ends were measured, and Windows plays the files.
+- A real phone: scanning the code, and what Safari and Chrome do with downloads and with a locked screen.
+- Waking a real computer. It also has to allow it in its firmware and network card.
+- Quiet mode with a real game or film.
+- The connection check over Wi-Fi and with the Mac. The Mac does not tell yet whether it uses cable or Wi-Fi, that comes with its app.
+- The new parts on Linux, except by the automatic tests on GitHub.
 - Using the window with the keyboard alone, and with a screen reader, high contrast or scaling above 100 %.
 - Changing a profile picture, blocking and renaming a device, through the window.
 - Windows on ARM.

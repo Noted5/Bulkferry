@@ -2,11 +2,13 @@
 
 use bs_agent::{Buttons, Host, Note, Options};
 use bs_core::devices::Trust;
-use bs_core::settings::{Existing, Happening, Settings};
+use bs_core::settings::{Existing, Happening, Settings, Shortcut};
 use bs_ipc::{Command, Place, Push, Show, Stage, State};
 use bs_lan::Listen;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -20,7 +22,7 @@ enum Heard {
     Quit,
 }
 
-struct Ears(Sender<Heard>);
+struct Ears(Sender<Heard>, Arc<AtomicBool>);
 
 impl Host for Ears {
     fn open_window(&mut self, _front: bool) -> Result<(), String> {
@@ -40,6 +42,14 @@ impl Host for Ears {
         _ = self.0.send(Heard::Reveal(path.into()));
         Ok(())
     }
+    fn busy(&self) -> bool {
+        self.1.load(Ordering::Relaxed)
+    }
+    fn set_shortcut(&mut self, keys: Option<Shortcut>) -> Result<(), String> {
+        // As if another program had this one.
+        let taken = keys.is_some_and(|keys| keys.key == 0x41);
+        if taken { Err("taken".into()) } else { Ok(()) }
+    }
     fn quit(&mut self) {
         _ = self.0.send(Heard::Quit);
     }
@@ -47,6 +57,8 @@ impl Host for Ears {
 
 struct Agent {
     home: PathBuf,
+    /// Whether a game is running.
+    game: Arc<AtomicBool>,
     heard: Receiver<Heard>,
 }
 
@@ -65,8 +77,15 @@ impl Agent {
 
     async fn resume(home: PathBuf) -> Self {
         let (send, heard) = channel();
-        bs_agent::start(options(&home), Ears(send)).await.unwrap();
-        Self { home, heard }
+        let game = Arc::<AtomicBool>::default();
+        let mut tries = 0;
+        // The one before may still hold the pipe or the port.
+        while let Err(problem) = bs_agent::start(options(&home), Ears(send.clone(), game.clone())).await {
+            tries += 1;
+            assert!(tries < 50, "{problem:?}");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        Self { home, game, heard }
     }
 
     async fn ask(&self, command: Command) -> Result<Option<String>, String> {
@@ -180,7 +199,7 @@ async fn from_selection_to_open_folder() {
 
     let last = |state: &State| state.transfers.last().map(|transfer| transfer.stage.clone());
     let send = |paths: &[PathBuf], zip| Command::Send {
-        to: to.clone(),
+        to: vec![to.clone()],
         paths: paths.to_vec(),
         zip,
     };
@@ -294,7 +313,7 @@ async fn settings_apply_at_once_and_stay() {
     // Nothing listens before the first screen was seen.
     assert!(!window.state.online && !window.state.settings.welcomed);
     assert!(matches!(
-        bs_agent::start(options(&home), Ears(channel().0)).await,
+        bs_agent::start(options(&home), Ears(channel().0, Arc::default())).await,
         Err(bs_agent::Problem::AlreadyRunning)
     ));
 
@@ -309,6 +328,15 @@ async fn settings_apply_at_once_and_stay() {
         (state.settings.name.as_str(), state.addresses.is_empty()),
         ("Alex", false)
     );
+    // Keys that are taken or would block typing change nothing.
+    for key in [0x41, 0x0D] {
+        let mut settings = window.state.settings.clone();
+        settings.shortcut = Some(Shortcut {
+            key,
+            ..Shortcut::default()
+        });
+        assert!(alex.ask(Command::Save(Box::new(settings))).await.is_err());
+    }
     alex.ask(Command::Online(false)).await.unwrap();
     assert!(window.until(|state| !state.online).addresses.is_empty());
     alex.ask(Command::Play(Happening::Failed)).await.unwrap();
@@ -316,11 +344,6 @@ async fn settings_apply_at_once_and_stay() {
 
     alex.ask(Command::Quit).await.unwrap();
     alex.hear(|heard| *heard == Heard::Quit);
-    let mut tries = 0;
-    while bs_ipc::watch(&home).is_ok() && tries < 50 {
-        tries += 1;
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
     let again = Agent::resume(home).await;
     let mut window = again.window();
     window.show();
@@ -329,4 +352,205 @@ async fn settings_apply_at_once_and_stay() {
         (settings.name.as_str(), settings.online, settings.existing),
         ("Alex", false, Existing::Ask)
     );
+}
+
+impl Agent {
+    /// Finds another one, which then is in the list. Returns its short ID.
+    async fn find(&self, other: &Agent) -> String {
+        let address = format!("127.0.0.1:{}", port(&other.home));
+        self.ask(Command::Find(address)).await.unwrap().unwrap()
+    }
+
+    async fn send(&self, to: &[&String], paths: &[PathBuf]) -> String {
+        let command = Command::Send {
+            to: to.iter().map(|to| (*to).clone()).collect(),
+            paths: paths.to_vec(),
+            zip: false,
+        };
+        self.ask(command).await.unwrap().unwrap()
+    }
+
+    /// Takes the next offer.
+    async fn accept(&self) {
+        let Heard::Note(note) = self.hear(|heard| matches!(heard, Heard::Note(note) if note.buttons == Buttons::Offer))
+        else {
+            unreachable!()
+        };
+        let command = Command::Accept {
+            offer: note.id,
+            files: None,
+            replace: None,
+        };
+        self.ask(command).await.unwrap();
+        self.hear(|heard| matches!(heard, Heard::Note(note) if note.buttons == Buttons::OpenFolder));
+    }
+
+    async fn quit(self) -> PathBuf {
+        self.ask(Command::Quit).await.unwrap();
+        self.hear(|heard| *heard == Heard::Quit);
+        self.home
+    }
+}
+
+fn stages(state: &State) -> Vec<Stage> {
+    state.transfers.iter().map(|transfer| transfer.stage.clone()).collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn files_and_texts_for_several_people() {
+    let dir = tempfile::tempdir().unwrap();
+    let alex = Agent::start(dir.path().join("alex"), "Alex").await;
+    let sam = Agent::start(dir.path().join("sam"), "Sam").await;
+    let kim = Agent::start(dir.path().join("kim"), "Kim").await;
+    let (to_sam, to_kim) = (alex.find(&sam).await, alex.find(&kim).await);
+    let mut window = alex.window();
+    let file = [write(&dir.path().join("a.jpg"), 1_000_000)];
+    alex.send(&[&to_sam, &to_kim], &file).await;
+    kim.accept().await;
+    // One person says no, which does not matter for the other one.
+    window.until(|state| stages(state).contains(&Stage::Done) && stages(state).contains(&Stage::Asking));
+    let mut other = sam.window();
+    let offer = other.until(|state| !state.offers.is_empty()).offers[0].id.clone();
+    sam.ask(Command::Decline(offer)).await.unwrap();
+    window.until(|state| matches!(stages(state)[0], Stage::Failed(_)));
+    let unknown = Command::Send {
+        to: vec![to_kim.clone(), "0123456789abcdef".into()],
+        paths: file.to_vec(),
+        zip: false,
+    };
+    assert!(alex.ask(unknown).await.is_err());
+    assert_eq!(window.state.transfers.len(), 2, "either all or nobody");
+
+    let text = |to: &[&String]| Command::Text {
+        to: to.iter().map(|to| (*to).clone()).collect(),
+        body: "https://example.com".into(),
+    };
+    alex.ask(text(&[&to_sam, &to_kim])).await.unwrap();
+    assert_eq!(
+        other.until(|state| !state.texts.is_empty()).texts[0].body,
+        "https://example.com"
+    );
+
+    // Both know each other now, so the speed can be measured.
+    alex.ask(Command::Check(to_kim.clone())).await.unwrap();
+    let done = |state: &State| state.check.as_ref().and_then(|check| check.result.clone());
+    let result = done(window.until(|state| done(state).is_some())).unwrap().unwrap();
+    assert!(result.there > 0 && result.back > 0);
+    kim.quit().await;
+    let problem = alex.ask(text(&[&to_kim])).await.unwrap_err();
+    assert!(problem.contains("Not sent to Kim"), "{problem}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn files_wait_until_the_device_is_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let alex = Agent::start(dir.path().join("alex"), "Alex").await;
+    let sam = Agent::start(dir.path().join("sam"), "Sam").await;
+    let paths = [
+        write(&dir.path().join("a.jpg"), 2_000_000),
+        write(&dir.path().join("b.txt"), 10),
+    ];
+    let to = alex.find(&sam).await;
+    alex.send(&[&to], &paths[..1]).await;
+    sam.accept().await;
+    // The same port after the restart, like in real life.
+    let same = Settings {
+        port: port(&sam.home),
+        ..bs_core::settings::load(&sam.home).unwrap()
+    };
+    let home = sam.quit().await;
+    bs_core::settings::save(&home, &same).unwrap();
+
+    // The list still says that Sam is there. After the failure, the person lets it wait.
+    let id = alex.send(&[&to], &paths[..1]).await;
+    let mut window = alex.window();
+    window.until(|state| state.transfers.len() == 2 && matches!(stages(state)[1], Stage::Failed(_)));
+    alex.ask(Command::Wait(id)).await.unwrap();
+    window.until(|state| stages(state)[1] == Stage::Waiting);
+    // Now it is known to be away, so the next one waits at once.
+    window.until(|state| state.nearby.is_empty());
+    alex.send(&[&to], &paths[1..]).await;
+    window.until(|state| state.transfers.len() == 3 && stages(state)[2] == Stage::Waiting);
+    let list = alex.home.join("waiting.json");
+    while std::fs::read_to_string(&list).is_ok_and(|text| text.matches("made").count() < 2) {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    // A restart forgets nothing. One file changes meanwhile, so it must not simply be sent.
+    drop(window);
+    let alex = Agent::resume(alex.quit().await).await;
+    let mut window = alex.window();
+    window.until(|state| stages(state) == [Stage::Waiting, Stage::Waiting]);
+    write(&paths[1], 11);
+    let sam = Agent::resume(home).await;
+    sam.accept().await;
+    window.until(|state| stages(state)[0] == Stage::Done && matches!(stages(state)[1], Stage::Failed(_)));
+    let Heard::Note(note) = alex.hear(|heard| matches!(heard, Heard::Note(note) if note.buttons == Buttons::Retry))
+    else {
+        unreachable!()
+    };
+    assert!(note.body.contains("changed"), "{}", note.body);
+    assert_eq!(std::fs::read_to_string(&list).unwrap().trim(), "[]");
+    alex.ask(Command::Retry(note.id)).await.unwrap();
+    sam.accept().await;
+    window.until(|state| stages(state) == [Stage::Done, Stage::Done]);
+    assert_eq!(std::fs::read(sam.home.join("downloads/b.txt")).unwrap().len(), 11);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_game_is_not_disturbed() {
+    let dir = tempfile::tempdir().unwrap();
+    let alex = Agent::start(dir.path().join("alex"), "Alex").await;
+    let sam = Agent::start(dir.path().join("sam"), "Sam").await;
+    let to = alex.find(&sam).await;
+    sam.game.store(true, Ordering::Relaxed);
+    alex.send(&[&to], &[write(&dir.path().join("a.jpg"), 1000)]).await;
+    let mut window = alex.window();
+    window.until(|state| stages(state) == [Stage::Asking]);
+    std::thread::sleep(Duration::from_secs(4));
+    assert!(sam.heard.try_recv().is_err(), "it was not quiet");
+    // The tray icon shows it all the time.
+    let state = bs_ipc::watch(&sam.home).unwrap().find_map(|push| match push {
+        Push::State(state) => Some(state),
+        Push::Show(..) => None,
+    });
+    assert_eq!(state.unwrap().offers.len(), 1);
+    sam.game.store(false, Ordering::Relaxed);
+    sam.hear(|heard| *heard == Heard::Sound(Happening::Incoming));
+    sam.accept().await;
+    window.until(|state| stages(state) == [Stage::Done]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_page_for_a_guest_closes_with_the_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let alex = Agent::start(dir.path().join("alex"), "Alex").await;
+    let mut window = alex.window();
+    window.show();
+    let missing = Command::Invite(Some(vec![dir.path().join("missing")]));
+    assert!(alex.ask(missing).await.is_err());
+    let files = vec![write(&dir.path().join("a.jpg"), 1000)];
+    alex.ask(Command::Invite(Some(files))).await.unwrap();
+    let guest = window.until(|state| state.guest.is_some()).guest.clone().unwrap();
+    assert_eq!((guest.files, guest.browser), (1, None));
+    let host = guest.address.split('/').nth(2).unwrap().to_owned();
+    assert!(std::net::TcpStream::connect(&host).is_ok());
+    alex.ask(Command::Invite(None)).await.unwrap();
+    window.until(|state| state.guest.is_none());
+
+    // Whoever closes the window must not leave a door open.
+    alex.ask(Command::Invite(Some(vec![]))).await.unwrap();
+    let guest = window.until(|state| state.guest.is_some()).guest.clone().unwrap();
+    let host = guest.address.split('/').nth(2).unwrap().to_owned();
+    let home = alex.home.clone();
+    drop((window, alex));
+    // The test window lives in a thread that ends with the next news.
+    bs_ipc::send(&home, Command::Online(false)).unwrap();
+    bs_ipc::send(&home, Command::Online(true)).unwrap();
+    let mut tries = 0;
+    while std::net::TcpStream::connect(&host).is_ok() {
+        tries += 1;
+        assert!(tries < 50, "the page is still there");
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }

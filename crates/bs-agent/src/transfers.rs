@@ -19,6 +19,10 @@ pub struct Job {
     pub target: bs_lan::Target,
     pub paths: Vec<PathBuf>,
     pub zip: bool,
+    /// It goes back to waiting when the device disappears.
+    pub waits: bool,
+    /// What the files looked like when they were chosen, only while they wait.
+    pub made: Option<String>,
 }
 
 /// Where the numbers come from.

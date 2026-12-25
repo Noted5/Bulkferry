@@ -9,6 +9,7 @@ use crate::{Error, platform};
 use bs_core::devices::DeviceId;
 use bs_core::filename::{self, SafePath};
 use bs_core::kind::Kind;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -72,22 +73,30 @@ struct Target {
 #[derive(Debug, Clone)]
 pub struct Place {
     pub folder: PathBuf,
-    pub by_type: bool,
+    /// Single files of these kinds go somewhere else.
+    pub kinds: BTreeMap<Kind, PathBuf>,
     pub replace: bool,
 }
 
 impl Place {
+    /// The folder of a single file, if its kind has one.
+    fn own(&self, path: &SafePath) -> Option<&PathBuf> {
+        let single = path.parts().len() == 1;
+        self.kinds.get(&Kind::of(path.file_name())).filter(|_| single)
+    }
+
+    /// How many files do not go to the main folder.
+    pub fn elsewhere(&self, paths: &[SafePath]) -> usize {
+        let outside = |path| self.own(path).is_some_and(|own| !own.starts_with(&self.folder));
+        paths.iter().filter(|path| outside(path)).count()
+    }
+
     /// How many items at the top of the offer have a name that is taken there.
     pub fn taken(&self, paths: &[SafePath]) -> usize {
-        let mut tops = std::collections::BTreeSet::new();
+        let mut tops = BTreeSet::new();
         for path in paths {
             let top = &path.parts()[0];
-            let single = path.parts().len() == 1 && self.by_type;
-            tops.insert(if single {
-                self.folder.join(Kind::of(top).folder()).join(top)
-            } else {
-                self.folder.join(top)
-            });
+            tops.insert(self.own(path).unwrap_or(&self.folder).join(top));
         }
         tops.iter().filter(|path| path.exists()).count()
     }
@@ -138,11 +147,7 @@ impl Incoming {
         place: Place,
         notes: &Path,
     ) -> Result<Self, Error> {
-        let Place {
-            folder,
-            by_type,
-            replace,
-        } = place;
+        let Place { folder, kinds, replace } = place;
         let problem = |error: std::io::Error| {
             Error::Local(format!(
                 "Files cannot be saved in {}: {error}. Choose another folder",
@@ -151,7 +156,7 @@ impl Incoming {
         };
         let paths = check_offer(&offer).map_err(Error::Declined)?;
         std::fs::create_dir_all(&folder).map_err(problem)?;
-        let mut tops = std::collections::BTreeMap::new();
+        let mut tops = BTreeMap::new();
         for id in ids(&accepted, offer.files.len()) {
             let path = &paths[id as usize];
             if path.parts().len() > 1 || offer.files[id as usize].dir {
@@ -174,7 +179,7 @@ impl Incoming {
             accepted,
             folder: folder.clone(),
             tops,
-            by_type,
+            kinds,
             replace,
             created: bs_core::now_ms(),
         };
@@ -255,8 +260,11 @@ impl Incoming {
         for (id, (path, file)) in paths.iter().zip(&offer.files).enumerate() {
             let (name, folders) = path.parts().split_last().ok_or(Reason::Invalid)?;
             let mut folder = plan.folder.clone();
-            if plan.by_type && folders.is_empty() && !file.dir {
-                folder.push(Kind::of(name).folder());
+            if folders.is_empty()
+                && !file.dir
+                && let Some(own) = plan.kinds.get(&Kind::of(name))
+            {
+                folder.clone_from(own);
             }
             for (depth, part) in folders.iter().enumerate() {
                 match plan.tops.get(part) {
@@ -322,6 +330,10 @@ impl Incoming {
 
     pub fn accepted(&self) -> &[Range] {
         &self.accepted
+    }
+
+    pub fn accepted_ids(&self) -> Vec<u32> {
+        ids(&self.accepted, self.offer.files.len()).collect()
     }
 
     pub fn accepted_files(&self) -> impl Iterator<Item = &crate::message::File> {
@@ -527,7 +539,7 @@ impl Incoming {
     }
 
     /// Checks one block and writes it. An error here means that the sender breaks the rules.
-    fn store(&self, header: &Header, data: &[u8]) -> Result<(), Error> {
+    pub fn store(&self, header: &Header, data: &[u8]) -> Result<(), Error> {
         let id = header.file;
         let (Some(file), Some(slot)) = (self.offer.files.get(id as usize), self.slots.get(id as usize)) else {
             return Err(Error::protocol("a block of an unknown file"));
@@ -745,7 +757,7 @@ pub fn choose(mut files: Vec<u32>, total: usize) -> Vec<Range> {
     to_ranges(files)
 }
 
-fn random_token() -> Token {
+pub fn random_token() -> Token {
     let mut bytes = [0; 32];
     let provider = rustls::crypto::aws_lc_rs::default_provider();
     provider

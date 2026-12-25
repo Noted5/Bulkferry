@@ -1,6 +1,8 @@
 //! Settings of the app. New fields need a default, so old files keep working.
 
+use crate::kind::Kind;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// Port for local transfers. It lies below the ranges that systems hand out by themselves.
@@ -24,6 +26,8 @@ pub struct Settings {
     /// `None` means the Downloads folder.
     pub download_dir: Option<PathBuf>,
     pub sort: Sort,
+    /// Single files of these kinds go to a folder of their own.
+    pub kind_folders: BTreeMap<Kind, PathBuf>,
     pub existing: Existing,
     /// Bytes per second for sending. `None` means no limit.
     pub speed_limit: Option<u64>,
@@ -33,6 +37,10 @@ pub struct Settings {
     pub volume: u8,
     pub sounds: Events,
     pub notifications: Events,
+    /// No windows and no sounds during games, films and presentations.
+    pub quiet: bool,
+    /// Opens the window with what was copied. `None` switches it off.
+    pub shortcut: Option<Shortcut>,
 }
 
 impl Default for Settings {
@@ -45,6 +53,7 @@ impl Default for Settings {
             port: DEFAULT_PORT,
             download_dir: None,
             sort: Sort::Off,
+            kind_folders: BTreeMap::new(),
             existing: Existing::KeepBoth,
             speed_limit: None,
             theme: Theme::System,
@@ -52,6 +61,8 @@ impl Default for Settings {
             volume: 70,
             sounds: Events::default(),
             notifications: Events::default(),
+            quiet: true,
+            shortcut: Some(Shortcut::default()),
         }
     }
 }
@@ -82,6 +93,69 @@ impl Settings {
             }
             Sort::Off | Sort::Type => self.folder(),
         }
+    }
+}
+
+/// Reads a speed in megabytes per second, such as `7.5` or `7,5`, and gives bytes per second.
+pub fn parse_limit(text: &str) -> Option<u64> {
+    let megabytes: f64 = text.trim().replace(',', ".").parse().ok()?;
+    // Slower would look like a broken connection, and faster is no limit any more.
+    (0.1..=10_000.0)
+        .contains(&megabytes)
+        .then_some((megabytes * 1e6).round() as u64)
+}
+
+/// The opposite of [`parse_limit`], without needless digits.
+pub fn show_limit(limit: u64) -> String {
+    format!("{}", (limit as f64 / 1e4).round() / 100.0)
+}
+
+/// Keys that work in every program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Shortcut {
+    pub control: bool,
+    pub alt: bool,
+    pub shift: bool,
+    /// The number that Windows gives the key.
+    pub key: u16,
+}
+
+impl Default for Shortcut {
+    /// Ctrl+Shift+F9. Hardly any program uses it.
+    fn default() -> Self {
+        Self {
+            control: true,
+            alt: false,
+            shift: true,
+            key: 0x78,
+        }
+    }
+}
+
+impl Shortcut {
+    /// Letters, digits and function keys, together with Ctrl or Alt. Anything else would block normal typing,
+    /// and F12 belongs to debuggers.
+    pub fn is_allowed(self) -> bool {
+        (self.control || self.alt) && self.key_name().is_some()
+    }
+
+    fn key_name(self) -> Option<String> {
+        match self.key {
+            0x30..=0x39 | 0x41..=0x5A => char::from_u32(self.key.into()).map(String::from),
+            0x70..=0x7A => Some(format!("F{}", self.key - 0x6F)),
+            _ => None,
+        }
+    }
+}
+
+impl std::fmt::Display for Shortcut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for (on, name) in [(self.control, "Ctrl"), (self.alt, "Alt"), (self.shift, "Shift")] {
+            if on {
+                write!(f, "{name} + ")?;
+            }
+        }
+        f.write_str(self.key_name().as_deref().unwrap_or("?"))
     }
 }
 
@@ -173,12 +247,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn limits_can_be_typed() {
+        assert_eq!(parse_limit(" 7,5 "), Some(7_500_000));
+        assert_eq!(parse_limit("0.25").map(show_limit).as_deref(), Some("0.25"));
+        assert_eq!(show_limit(20_000_000), "20");
+        for bad in ["", "0", "-1", "abc", "NaN", "inf", "0.01", "99999"] {
+            assert_eq!(parse_limit(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
     fn old_files_keep_working_and_names_can_be_hidden() {
         let mut settings: Settings = serde_json::from_str(r#"{"name":"Alex","sounds":{"sent":false}}"#).unwrap();
         assert_eq!((settings.shown_name(), settings.port), ("Alex", DEFAULT_PORT));
         assert!(!settings.sounds.get(Happening::Sent) && settings.sounds.get(Happening::Failed));
         settings.anonymous = true;
         assert_eq!(settings.shown_name(), ANONYMOUS);
+        assert_eq!(settings.shortcut.unwrap().to_string(), "Ctrl + Shift + F9");
+        let bad = |change: fn(&mut Shortcut)| {
+            let mut shortcut = Shortcut::default();
+            change(&mut shortcut);
+            !shortcut.is_allowed()
+        };
+        assert!(!bad(|_| {}) && bad(|s| s.control = false) && bad(|s| s.key = 0x7B) && bad(|s| s.key = 0x0D));
         settings.sort = Sort::Date;
         let today = settings.folder_now();
         assert_eq!(today.file_name().unwrap().len(), "2026-12-24".len());

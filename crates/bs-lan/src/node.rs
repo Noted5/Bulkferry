@@ -7,16 +7,18 @@ use crate::journal;
 use crate::limiter::Limiter;
 use crate::message::{Accept, Hello, Hex, LARGE, MAX_TEXT, Message, Offer, Reason, SMALL, TransferId};
 use crate::tls::{Stream, Tls};
-use crate::{Error, Outgoing, What, data, platform};
+use crate::{Check, Error, GuestNews, Invitation, Outgoing, What, adapters, check, data, guest, platform};
 use base64::prelude::{BASE64_STANDARD, Engine as _};
 use bs_core::devices::{DeviceId, Devices, Standing, Trust};
 use bs_core::filename::SafePath;
 use bs_core::history::{Direction, Entry, History};
+use bs_core::kind::Kind;
 use bs_core::settings::{Existing, Settings, Sort};
-use std::collections::{HashMap, HashSet};
+use bs_core::sources::Source;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU16, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -27,11 +29,13 @@ use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
 const FIRST_WORDS: Duration = Duration::from_secs(10);
-const ANSWER_TIME: Duration = Duration::from_secs(120);
+/// The longest game or film. After that the clock runs again.
+const QUIET_TIME: Duration = Duration::from_secs(3 * 60 * 60);
 const KEEP_UNFINISHED: Duration = Duration::from_secs(24 * 60 * 60);
 const MAX_UNFINISHED_CONNECTIONS: usize = 64;
 const MAX_CONTROLS_PER_DEVICE: usize = 8;
 const MAX_DATA_PER_DEVICE: usize = 40;
+const MAX_CHECKS_PER_DEVICE: usize = 24;
 const MAX_OFFERS_PER_DEVICE: usize = 3;
 const MAX_OFFERS: usize = 20;
 const MAX_TEXTS_PER_DEVICE: usize = 10;
@@ -45,6 +49,8 @@ pub struct Config {
     pub listen: Listen,
     /// How long a broken transfer is tried again without progress.
     pub retry_for: Duration,
+    /// How long an offer waits for an answer.
+    pub answer_for: Duration,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,6 +79,7 @@ impl Config {
             settings,
             listen: Listen::Everywhere,
             retry_for: Duration::from_secs(600),
+            answer_for: Duration::from_secs(120),
         }
     }
 }
@@ -86,7 +93,11 @@ pub struct Peer {
     pub standing: Standing,
     /// JPEG or PNG of up to 64 KB. A claim, like the name.
     pub picture: Option<Arc<[u8]>>,
+    /// A browser. Its ID only lasts as long as the page, so nobody can trust or remember it.
+    pub guest: bool,
     pub(crate) addresses: Vec<SocketAddr>,
+    /// Hardware addresses, if this device may wake it.
+    pub(crate) wake: Vec<String>,
 }
 
 impl Peer {
@@ -162,6 +173,8 @@ pub struct Offered {
     pub free: Option<u64>,
     /// How many items at the top have a name that is taken in that folder.
     pub taken: usize,
+    /// How many files go to a folder of their own, because of their kind.
+    pub elsewhere: usize,
     pub answer: oneshot::Sender<Answer>,
     paths: Vec<SafePath>,
 }
@@ -172,10 +185,11 @@ impl Offered {
         self.free = existing(&folder).and_then(platform::free_space);
         let place = Place {
             folder,
-            by_type: false,
+            kinds: BTreeMap::new(),
             replace: false,
         };
         self.taken = place.taken(&self.paths);
+        self.elsewhere = 0;
         self.folder = place.folder;
     }
 }
@@ -236,6 +250,8 @@ pub enum Event {
         peer: Peer,
         body: String,
     },
+    /// Something changed for the browser that was invited.
+    Guest(GuestNews),
 }
 
 pub(crate) struct Inner {
@@ -255,6 +271,9 @@ pub(crate) struct Inner {
     connections: Mutex<HashMap<(DeviceId, u8), usize>>,
     pub(crate) sending: Mutex<HashSet<TransferId>>,
     pub(crate) limiter: Limiter,
+    /// The person cannot answer right now, so offers wait longer.
+    quiet: AtomicBool,
+    answer_for: Duration,
     pub(crate) retry_for: Duration,
 }
 
@@ -283,6 +302,7 @@ impl Node {
             settings,
             listen,
             retry_for,
+            answer_for,
         } = config;
         let local = |error: std::io::Error| Error::Local(error.to_string());
         let identity = Identity::load_or_create(&data_dir).map_err(local)?;
@@ -307,6 +327,8 @@ impl Node {
             connections: Mutex::default(),
             sending: Mutex::default(),
             limiter,
+            quiet: AtomicBool::new(false),
+            answer_for,
             retry_for,
         });
         let node = Self {
@@ -404,6 +426,36 @@ impl Node {
         }
     }
 
+    /// Measures the speed to a device and back. Only devices that know each other do this.
+    pub fn check(&self, target: Target) -> BoxFuture<Result<Check, Error>> {
+        let inner = self.inner.clone();
+        Box::pin(async move { check::run(&inner, &target).await })
+    }
+
+    /// Sends a wake-up signal to network cards on the same network.
+    pub fn wake(&self, hardware: &[String]) {
+        adapters::wake(hardware);
+    }
+
+    /// While quiet, the time to answer an offer stands still.
+    pub fn set_quiet(&self, quiet: bool) {
+        self.inner.quiet.store(quiet, Ordering::Relaxed);
+    }
+
+    /// Opens a page for one browser, with files for it to load. `at` is the address to use, or the best one.
+    pub fn invite(&self, at: Option<IpAddr>, files: Vec<Source>, selected: Vec<PathBuf>) -> Result<Invitation, Error> {
+        let best = || {
+            self.addresses()
+                .into_iter()
+                .map(|address| address.ip())
+                .find(IpAddr::is_ipv4)
+        };
+        let at = at
+            .or_else(best)
+            .ok_or_else(|| Error::Local("This computer is not connected to a network".into()))?;
+        guest::invite(self.inner.clone(), at, files, selected)
+    }
+
     pub fn set_speed_limit(&self, limit: Option<u64>) {
         self.inner.limiter.set(limit);
     }
@@ -420,7 +472,7 @@ impl Node {
 
 /// Listens at the first address that works. An open IPv6 address also covers IPv4,
 /// so the second one is only needed on systems without IPv6.
-fn bind(addresses: &[IpAddr], port: u16) -> Result<TcpListener, Error> {
+pub(crate) fn bind(addresses: &[IpAddr], port: u16) -> Result<TcpListener, Error> {
     use socket2::{Domain, Protocol, Socket, Type};
     let open = |address: SocketAddr| -> std::io::Result<TcpListener> {
         let socket = Socket::new(Domain::for_address(address), Type::STREAM, Some(Protocol::TCP))?;
@@ -492,18 +544,37 @@ impl Inner {
         devices
     }
 
-    fn emit(&self, event: Event) {
+    pub(crate) fn shown_name(&self) -> String {
+        self.settings.lock().unwrap().shown_name().to_owned()
+    }
+
+    pub(crate) fn emit(&self, event: Event) {
         // Nobody listens while the program ends.
         _ = self.events.send(event);
     }
 
     pub(crate) fn remember(&self, peer: &Peer) {
+        if peer.guest {
+            return;
+        }
         // The list is a convenience here, so a full disk must not stop the transfer.
         _ = self.devices().remember(peer.id, &peer.name);
+        self.note_place(peer);
+    }
+
+    /// How to reach a known device when it does not show up by itself.
+    fn note_place(&self, peer: &Peer) {
+        if !peer.addresses.is_empty() {
+            _ = self.devices().met(peer.id, &peer.addresses, &peer.wake);
+        }
     }
 
     pub(crate) fn write_history(&self, entry: Entry) {
         _ = self.history.lock().unwrap().add(entry);
+    }
+
+    fn trust(&self, id: DeviceId) -> Trust {
+        self.devices().get(id).map_or(Trust::Ask, |device| device.trust)
     }
 
     // Outgoing connections
@@ -581,6 +652,11 @@ impl Inner {
             app: bs_core::VERSION.into(),
             port: self.port.load(Ordering::Relaxed),
             addresses: own_addresses(),
+            wake: if self.trust(id) == Trust::Trusted {
+                adapters::hardware()
+            } else {
+                Vec::new()
+            },
         };
         control.send(Message::Hello(hello)).await?;
         let hello = match timeout(FIRST_WORDS, control.receive()).await {
@@ -601,21 +677,31 @@ impl Inner {
             Err(_) => return Err(Error::lost("no hello")),
         };
         let name = hello.shown_name();
-        let mut addresses: Vec<SocketAddr> = vec![address];
+        // The port of an incoming connection is not the one where the other device listens.
+        let port = match hello.port {
+            port @ 1.. if limit == LARGE => port,
+            _ => address.port(),
+        };
+        // An offline device cannot be reached at any port.
+        let offline = limit == LARGE && hello.port == 0;
+        let mut addresses = vec![SocketAddr::new(address.ip(), port)];
         for ip in hello.addresses.iter().take(MAX_ADDRESSES).filter(|ip| is_useful(ip)) {
-            let other = SocketAddr::new(*ip, address.port());
+            let other = SocketAddr::new(*ip, port);
             if !addresses.contains(&other) {
                 addresses.push(other);
             }
         }
         let peer = Peer {
             id,
+            guest: false,
             standing: self.devices().standing(id, &name),
             picture: hello.shown_picture().map(Arc::from),
             name,
             os: bs_core::filename::local_name(&hello.os).chars().take(16).collect(),
-            addresses,
+            addresses: if offline { Vec::new() } else { addresses },
+            wake: adapters::clean(&hello.wake),
         };
+        self.note_place(&peer);
         Ok((control, peer))
     }
 
@@ -655,10 +741,10 @@ impl Inner {
                     return;
                 };
                 drop(permit);
-                let limit = if kind == data::KIND_DATA {
-                    MAX_DATA_PER_DEVICE
-                } else {
-                    MAX_CONTROLS_PER_DEVICE
+                let limit = match kind {
+                    data::KIND_DATA => MAX_DATA_PER_DEVICE,
+                    data::KIND_SPEED => MAX_CHECKS_PER_DEVICE,
+                    _ => MAX_CONTROLS_PER_DEVICE,
                 };
                 let Some(_counted) = Counted::new(&this.connections, (id, kind), limit, 1024) else {
                     return;
@@ -667,10 +753,26 @@ impl Inner {
                 _ = match kind {
                     data::KIND_CONTROL => this.serve_control(stream, id, address).await,
                     data::KIND_DATA => this.serve_data(stream, id, &head).await,
+                    data::KIND_SPEED => this.serve_check(stream, id).await,
                     _ => Ok(()),
                 };
             });
         }
+    }
+
+    /// Strangers cannot use this to keep the network busy.
+    async fn serve_check(&self, stream: Stream, id: DeviceId) -> Result<(), Error> {
+        let known = self
+            .devices()
+            .get(id)
+            .is_some_and(|device| device.trust != Trust::Blocked);
+        if !known {
+            return Err(Error::Declined(Reason::Declined));
+        }
+        timeout(Duration::from_secs(15), check::serve(stream))
+            .await
+            .map_err(Error::lost)?
+            .map_err(Error::lost)
     }
 
     async fn serve_data(&self, stream: Stream, id: DeviceId, head: &[u8; 48]) -> Result<(), Error> {
@@ -746,10 +848,18 @@ impl Inner {
         }
         let incoming = match self.find(&peer, &offer).await {
             Some(incoming) => incoming,
-            None => match self.ask(control, &peer, offer).await? {
-                Ok(incoming) => incoming,
-                Err(reason) => return control.send(Message::Decline { reason }).await,
-            },
+            None => {
+                let left = async {
+                    match control.receive().await {
+                        Ok(_) => Error::Cancelled { by_other: true },
+                        Err(error) => error,
+                    }
+                };
+                match self.ask(&peer, offer, left).await? {
+                    Ok(incoming) => incoming,
+                    Err(reason) => return control.send(Message::Decline { reason }).await,
+                }
+            }
         };
         // The newest connection wins, see `Incoming::new_session`.
         let (token, end) = incoming.new_session();
@@ -805,12 +915,12 @@ impl Inner {
         )
     }
 
-    /// Asks the person, or decides alone for trusted devices.
-    async fn ask(
+    /// Asks the person, or decides alone for trusted devices. `left` ends when the other side is gone.
+    pub(crate) async fn ask(
         self: &Arc<Self>,
-        control: &mut Control,
         peer: &Peer,
         offer: Offer,
+        left: impl Future<Output = Error>,
     ) -> Result<Result<Arc<Incoming>, Reason>, Error> {
         let transfer = offer.transfer;
         let paths = match incoming::check_offer(&offer) {
@@ -826,9 +936,20 @@ impl Inner {
         };
         let mut place = {
             let settings = self.settings.lock().unwrap();
+            let own = self.devices().get(peer.id).and_then(|device| device.folder.clone());
+            let folder = settings.folder_now();
+            let mut kinds = BTreeMap::new();
+            // Everything from a device with its own folder goes there.
+            if own.is_none() {
+                if settings.sort == Sort::Type {
+                    let sorted = Kind::SORTED.into_iter().chain([Kind::Other]);
+                    kinds = sorted.map(|kind| (kind, folder.join(kind.folder()))).collect();
+                }
+                kinds.extend(settings.kind_folders.clone());
+            }
             Place {
-                folder: settings.folder_now(),
-                by_type: settings.sort == Sort::Type,
+                folder: own.unwrap_or(folder),
+                kinds,
                 replace: settings.existing == Existing::Replace,
             }
         };
@@ -851,17 +972,15 @@ impl Inner {
                 total: offer.files.iter().map(crate::message::File::expected).sum(),
                 free: existing(&place.folder).and_then(platform::free_space),
                 taken: place.taken(&paths),
+                elsewhere: place.elsewhere(&paths),
                 folder: place.folder.clone(),
                 answer,
                 paths,
             }));
             let decision = tokio::select! {
                 decision = decision => Ok(decision.unwrap_or(Answer::Decline)),
-                () = tokio::time::sleep(ANSWER_TIME) => Err(Ok(Reason::Expired)),
-                message = control.receive() => Err(Err(match message {
-                    Ok(_) => Error::Cancelled { by_other: true },
-                    Err(error) => error,
-                })),
+                () = self.patience() => Err(Ok(Reason::Expired)),
+                error = left => Err(Err(error)),
             };
             match decision {
                 Ok(answer) => answer,
@@ -876,7 +995,7 @@ impl Inner {
         };
         place.replace = replace;
         if let Some(folder) = folder.filter(|folder| *folder != place.folder) {
-            (place.folder, place.by_type) = (folder, false);
+            (place.folder, place.kinds) = (folder, BTreeMap::new());
         }
         let everything = || (0..offer.files.len() as u32).collect();
         let accepted = incoming::choose(files.unwrap_or_else(everything), offer.files.len());
@@ -908,6 +1027,21 @@ impl Inner {
                 Ok(Err(Reason::Failed))
             }
             Err(_) => Ok(Err(Reason::Failed)),
+        }
+    }
+
+    /// Ends when nobody will answer any more.
+    async fn patience(&self) {
+        const STEP: Duration = Duration::from_secs(1);
+        let (mut left, mut quiet) = (self.answer_for, QUIET_TIME);
+        while !left.is_zero() {
+            tokio::time::sleep(STEP).await;
+            let counts = if self.quiet.load(Ordering::Relaxed) && !quiet.is_zero() {
+                &mut quiet
+            } else {
+                &mut left
+            };
+            *counts = counts.saturating_sub(STEP);
         }
     }
 
@@ -971,7 +1105,7 @@ impl Inner {
         }
     }
 
-    fn finished(&self, incoming: &Incoming, failed: &[crate::message::Failure], bytes: u64) {
+    pub(crate) fn finished(&self, incoming: &Incoming, failed: &[crate::message::Failure], bytes: u64) {
         self.receiving.lock().unwrap().remove(&incoming.transfer());
         let failed: Vec<_> = failed
             .iter()
@@ -998,7 +1132,7 @@ impl Inner {
         }));
     }
 
-    async fn gave_up(&self, incoming: &Arc<Incoming>, error: &Error) {
+    pub(crate) async fn gave_up(&self, incoming: &Arc<Incoming>, error: &Error) {
         self.receiving.lock().unwrap().remove(&incoming.transfer());
         let bytes = *incoming.received.borrow();
         self.record(incoming, bytes, Some(error.to_string()));

@@ -2,11 +2,12 @@
 
 use crate::look::*;
 use crate::system::Pick;
-use crate::window::{After, Message, Screen, Window};
+use crate::window::{After, Message, Own, Screen, Window};
 use bs_core::devices::Trust;
-use bs_core::settings::{Events, Existing, Happening, Settings, Sort, Theme};
-use bs_core::text::count;
-use bs_ipc::Command;
+use bs_core::kind::Kind;
+use bs_core::settings::{Events, Existing, Happening, Settings, Shortcut, Sort, Theme};
+use bs_core::text::{count, size};
+use bs_ipc::{Check, Command, Known, Link, Medium, Speed};
 use windows_reactor::*;
 
 type Context = ViewContext<Window>;
@@ -27,6 +28,9 @@ const EVENTS: [Event; 4] = [
     }),
 ];
 
+/// Bytes per second for the switcher. The first one stands for no limit.
+pub const LIMITS: [u64; 4] = [0, 2_000_000, 10_000_000, 50_000_000];
+
 const SOURCE: &str = "https://github.com/Noted5/BulkShare";
 
 impl Window {
@@ -35,6 +39,8 @@ impl Window {
             Screen::Profile => return self.profile(context),
             Screen::Device(id) => return self.device(context, id),
             Screen::Receiving => self.receiving(context),
+            Screen::Kinds => self.kinds(context),
+            Screen::Sending => self.sending(context),
             Screen::Sounds => self.sounds(context),
             Screen::Notifications => self.notifications(context),
             Screen::Devices => self.devices(context),
@@ -42,7 +48,7 @@ impl Window {
             _ => self.topics(context),
         };
         let content = StackPanel::new().spacing(16.0).children(content);
-        self.page(context, "", ScrollViewer::new().content(content), vec![])
+        self.page(context, "", scroll(content), vec![])
     }
 
     fn topics(&self, context: &Context) -> Vec<View> {
@@ -70,6 +76,10 @@ impl Window {
         } else {
             "Off".into()
         };
+        let sending = match settings.speed_limit {
+            Some(limit) => format!("At most {} per second", size(limit)),
+            None => "Full speed".into(),
+        };
         let off = EVENTS
             .iter()
             .filter(|(what, ..)| !settings.notifications.get(*what))
@@ -85,6 +95,7 @@ impl Window {
             look.group(vec![
                 next("\u{E77B}", "Profile", settings.shown_name(), Screen::Profile),
                 next("\u{E896}", "Receiving", &format!("Into {folder}"), Screen::Receiving),
+                next("\u{E898}", "Sending", &sending, Screen::Sending),
                 next("\u{E767}", "Sounds", &sounds, Screen::Sounds),
                 next("\u{EA8F}", "Notifications", &notes, Screen::Notifications),
                 next(
@@ -165,8 +176,17 @@ impl Window {
             Sort::Type => "Single files go into Pictures, Videos, Documents and so on",
             Sort::Date => "Every day gets its own folder, such as 2026-12-24",
         };
+        let own = match settings.kind_folders.len() {
+            0 => "None".to_owned(),
+            number => count(number, "type has its own", "types have their own"),
+        };
+        let kinds = context.message(Message::Go(Screen::Kinds));
         vec![
-            look.group(vec![row.into()]).into(),
+            look.group(vec![
+                row.into(),
+                look.next("\u{E8CB}", "Folders by type", &own, kinds).into(),
+            ])
+            .into(),
             self.choice(
                 "Sort into folders",
                 &["Off", "By type", "By date"],
@@ -180,6 +200,140 @@ impl Window {
                 settings.existing as usize,
                 context.callback(move |index: usize| Message::Set(existing[index])),
             ),
+        ]
+    }
+
+    /// Pictures here, documents there.
+    fn kinds(&self, context: &Context) -> Vec<View> {
+        let look = &self.look;
+        let folders = &self.state.settings.kind_folders;
+        let remove: [fn(&mut Settings); 6] = [
+            |settings| _ = settings.kind_folders.remove(&Kind::Picture),
+            |settings| _ = settings.kind_folders.remove(&Kind::Video),
+            |settings| _ = settings.kind_folders.remove(&Kind::Audio),
+            |settings| _ = settings.kind_folders.remove(&Kind::Document),
+            |settings| _ = settings.kind_folders.remove(&Kind::Archive),
+            |settings| _ = settings.kind_folders.remove(&Kind::Program),
+        ];
+        let rows = Kind::SORTED.into_iter().zip(remove).map(|(kind, remove)| -> View {
+            let own = folders.get(&kind);
+            let detail = own.map_or("Like everything else".into(), |own| own.display().to_string());
+            let end = if own.is_some() {
+                let name = format!("No own folder for {}", kind.folder());
+                look.link("Reset", &name, context.message(Message::Set(remove)))
+            } else {
+                let name = format!("Choose a folder for {}", kind.folder());
+                look.link("Choose", &name, context.message(Message::PickOwn(Own::Kind(kind))))
+            };
+            look.row(
+                icon(glyph(kind), 18.0, look.secondary),
+                lines(look.strong(kind.folder()), look.small(detail)),
+                end,
+            )
+            .into()
+        });
+        vec![
+            look.group(rows.collect()).into(),
+            look.note(
+                "This is for single files. A folder that somebody sends stays together. A device can have its own \
+                 folder too, under Known devices, and that one counts more.",
+            )
+            .into(),
+        ]
+    }
+
+    fn sending(&self, context: &Context) -> Vec<View> {
+        let look = &self.look;
+        let settings = &self.state.settings;
+        let limit = settings.speed_limit.unwrap_or(0);
+        let fixed = LIMITS.iter().position(|value| *value == limit);
+        let chosen = fixed.filter(|_| !self.own_limit).unwrap_or(LIMITS.len());
+        let switch: fn(&mut Settings) = |settings| {
+            settings.shortcut = match settings.shortcut {
+                Some(_) => None,
+                None => Some(Shortcut::default()),
+            }
+        };
+        let detail = match (&self.state.shortcut_problem, settings.shortcut) {
+            (Some(problem), Some(_)) => problem.clone(),
+            (_, Some(keys)) => keys.to_string(),
+            (_, None) => "Off".into(),
+        };
+        let toggle = look.toggle(
+            "Shortcut for copied files",
+            &detail,
+            settings.shortcut.is_some(),
+            context.message(Message::Set(switch)),
+        );
+        let mut rows: Vec<View> = vec![toggle.into()];
+        if settings.shortcut.is_some() {
+            let (title, detail) = if self.recording {
+                (
+                    "Press the new keys now",
+                    "Ctrl or Alt with a letter, a digit, or F1 to F11",
+                )
+            } else {
+                ("Other keys", "")
+            };
+            let label = if self.recording { "Cancel" } else { "Change" };
+            let change = look.link(label, title, context.message(Message::Record(!self.recording)));
+            let words = if detail.is_empty() {
+                StackPanel::new()
+                    .vertical_alignment(VerticalAlignment::Center)
+                    .children((look.strong(title),))
+            } else {
+                lines(look.strong(title), look.small(detail))
+            };
+            rows.push(look.row(icon("\u{E765}", 18.0, look.secondary), words, change).into());
+        }
+        let mut limit = vec![self.choice(
+            "Speed limit, in MB per second",
+            &["None", "2", "10", "50", "Custom"],
+            chosen,
+            context.callback(|index: usize| {
+                match index {
+                    0 => Message::FixedLimit(None),
+                    _ => LIMITS
+                        .get(index)
+                        .map_or(Message::OwnLimit, |limit| Message::FixedLimit(Some(*limit))),
+                }
+            }),
+        )];
+        // Nobody has to look at a field that has no use right now.
+        if chosen == LIMITS.len() {
+            let typed = context.callback(|text: std::rc::Rc<str>| Message::Limit(text.to_string()));
+            let field = look
+                .field(
+                    &self.field,
+                    "Such as 7.5",
+                    "Own speed limit in megabytes per second",
+                    typed,
+                )
+                .element_ref(&self.limit_field);
+            let done = context.message(Message::SaveLimit);
+            let field = Border::new()
+                .on_preview_key_down(RoutedCallback::new(move |event: KeyEventInfo| {
+                    let pressed = event.key == VirtualKey::ENTER;
+                    if pressed {
+                        done.call(());
+                    }
+                    pressed
+                }))
+                .content(field);
+            limit.push(field.into());
+        }
+        vec![
+            StackPanel::new().spacing(8.0).children(limit).into(),
+            look.note("Slower sending leaves room for calls and games. It counts for all transfers together.")
+                .into(),
+            look.group(rows).into(),
+            look.note(if self.recording {
+                "If nothing happens, another program uses these keys already."
+            } else {
+                "Copy files in the Explorer and press the keys. BulkShare opens with them. It also works with a copied \
+                 text or link."
+            })
+            .into(),
         ]
     }
 
@@ -245,10 +399,21 @@ impl Window {
                 look.toggle(name, detail, on, context.message(Message::Set(change)))
                     .into()
             });
+        let quiet: fn(&mut Settings) = |settings| settings.quiet = !settings.quiet;
+        let quiet = look.toggle(
+            "Quiet mode",
+            "During games, films and presentations",
+            self.state.settings.quiet,
+            context.message(Message::Set(quiet)),
+        );
         vec![
             look.group(rows.collect()).into(),
-            look.note("Offers from others also open this window, except during games, films and presentations.")
-                .into(),
+            look.group(vec![quiet.into()]).into(),
+            look.note(
+                "Offers from others also open this window. In quiet mode they wait until the full-screen program is \
+                 closed. The icon next to the clock shows them all the time.",
+            )
+            .into(),
         ]
     }
 
@@ -291,10 +456,34 @@ impl Window {
             let device = device.clone();
             Message::Do(Command::Trust { device, trust }, After::Nothing)
         });
+        let pick = |own| context.message(Message::PickOwn(own));
+        let folder = match &known.folder {
+            Some(folder) => {
+                let reset = Command::Keep {
+                    device: known.id.clone(),
+                    folder: None,
+                };
+                let reset = context.message(Message::Do(reset, After::Nothing));
+                look.row(
+                    icon("\u{E8B7}", 18.0, look.secondary),
+                    lines(look.strong("Own folder"), look.small(folder.display().to_string())),
+                    look.link("Reset", "No own folder", reset),
+                )
+            }
+            None => look.row(
+                icon("\u{E8B7}", 18.0, look.secondary),
+                lines(
+                    look.strong("Own folder"),
+                    look.small("None, its files go to the normal one"),
+                ),
+                look.link("Choose", "Choose a folder", pick(Own::Device(known.id.clone()))),
+            ),
+        };
         let content = StackPanel::new().spacing(20.0).children((
             StackPanel::new()
                 .spacing(8.0)
                 .children((look.label("Name on this computer"), self.enter_on(context, field))),
+            look.group(vec![folder.into(), self.connection(context, known)]),
             StackPanel::new().spacing(10.0).children((
                 look.label("When it wants to send you files"),
                 look.switcher(&["Ask", "Trust", "Block"], chosen, choose),
@@ -302,12 +491,53 @@ impl Window {
             )),
             look.small(format!("Device ID {}", known.id)),
         ));
+        let content = scroll(content);
         let changed = self.field.trim() != known.name;
         let save = look.primary("Save name", context.message(Message::Enter));
         let forget = Message::Do(Command::Forget(known.id.clone()), After::Go(Screen::Devices));
         let forget = look.secondary("Forget this device", context.message(forget));
         let save = usable(save, changed && !self.busy);
         self.page(context, "", content, vec![save.into(), forget.into()])
+    }
+
+    /// How fast the way to a device really is.
+    fn connection(&self, context: &Context, known: &Known) -> View {
+        let look = &self.look;
+        let check = self.state.check.as_ref().filter(|check| check.device == known.id);
+        let running = matches!(check, Some(Check { result: None, .. }));
+        let start = Message::Do(Command::Check(known.id.clone()), After::Nothing);
+        let start = look.link("Measure", "Measure the connection", context.message(start));
+        let detail = match check {
+            _ if !known.near && !running => "Only while it is on the network".into(),
+            None => "Shows the real speed".into(),
+            Some(Check { result: None, .. }) => "Measuring, a few seconds".into(),
+            Some(Check {
+                result: Some(Err(problem)),
+                ..
+            }) => problem.clone(),
+            Some(Check {
+                result: Some(Ok(speed)),
+                ..
+            }) => {
+                format!("{} per second there, {} back", size(speed.there), size(speed.back))
+            }
+        };
+        let row = look.row(
+            icon("\u{EC4A}", 18.0, look.secondary),
+            lines(look.strong("Connection"), look.small(detail)),
+            usable(start, known.near && !running),
+        );
+        let Some(Check {
+            result: Some(Ok(speed)),
+            ..
+        }) = check
+        else {
+            return row.into();
+        };
+        let words = look
+            .note(explain(speed, &known.name))
+            .margin(Thickness::new(44.0, 0.0, 16.0, 14.0));
+        StackPanel::new().children((row, words)).into()
     }
 
     fn general(&self, context: &Context) -> Vec<View> {
@@ -373,4 +603,41 @@ impl Window {
                 .into(),
         ]
     }
+}
+
+fn over(link: Link) -> String {
+    let name = match link.medium {
+        Medium::Cable => "cable",
+        Medium::Wifi => "Wi-Fi",
+        Medium::Other => return "an unknown or virtual network".into(),
+    };
+    match link.speed {
+        0 => name.into(),
+        // The number that is printed on routers and cables.
+        speed if speed >= 1_000_000_000 => format!("{name}, {} Gbit/s", (speed as f64 / 1e8).round() / 10.0),
+        speed => format!("{name}, {} Mbit/s", speed / 1_000_000),
+    }
+}
+
+/// What the numbers mean, and what would help.
+fn explain(speed: &Speed, name: &str) -> String {
+    let ends = format!(
+        "This computer uses {}. {name} uses {}.",
+        over(speed.here),
+        over(speed.other)
+    );
+    let slowest = speed.there.min(speed.back) * 8;
+    let limits = [speed.here, speed.other]
+        .map(|link| link.speed)
+        .into_iter()
+        .filter(|speed| *speed > 0);
+    let wifi = [speed.here, speed.other].iter().any(|link| link.medium == Medium::Wifi);
+    let advice = if wifi {
+        " Wi-Fi is usually the limit here. A cable is faster."
+    } else if limits.min().is_some_and(|limit| slowest > limit / 10 * 7) {
+        " That is about as fast as this cable can be."
+    } else {
+        ""
+    };
+    ends + advice
 }
