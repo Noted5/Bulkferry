@@ -201,6 +201,12 @@ pub fn to_front(window: isize) {
     }
 }
 
+/// Lets the Explorer come to the front, which only the program in use can allow.
+pub fn let_others_to_front() {
+    // SAFETY: only a number goes in.
+    _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+}
+
 /// Runs work on a new thread that is set up for dialogs and other COM objects.
 fn with_com<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
     let thread = std::thread::spawn(move || {

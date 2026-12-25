@@ -10,12 +10,11 @@ $target = Join-Path $env:LOCALAPPDATA 'Programs\BulkShare'
 $link = Join-Path ([Environment]::GetFolderPath('Programs')) 'BulkShare.lnk'
 $agent = Join-Path $target 'bulkshare-agent.exe'
 $files = 'bulkshare-agent.exe', 'bulkshare-ui.exe', 'bulkshare_menu.dll'
-# Microsoft's loader for the Windows App Runtime. Only Windows 10 needs it. It comes from Microsoft's package
-# Microsoft.WindowsAppSDK.Foundation and lies next to this script.
-$loader = 'Microsoft.WindowsAppRuntime.Bootstrap.dll'
+# Microsoft's loader for the Windows App Runtime and its licence. Only Windows 10 needs them. See loader.ps1.
+$loader = 'Microsoft.WindowsAppRuntime.Bootstrap.dll', 'Microsoft.WindowsAppRuntime.Bootstrap.license.txt'
 
-if (-not $Remove -and [Environment]::OSVersion.Version.Build -lt 22000 -and -not (Test-Path "$PSScriptRoot\$loader")) { throw "Windows 10 needs $loader next to this script." }
 if (-not $Remove) { foreach ($file in $files) { if (-not (Test-Path "$built\$file")) { throw "$file is missing. Run: cargo build --release --workspace" } } }
+if (-not $Remove -and [Environment]::OSVersion.Version.Build -lt 22000 -and -not (Test-Path "$PSScriptRoot\$($loader[0])")) { & "$PSScriptRoot\loader.ps1" }
 
 # Stops the running BulkShare and takes everything out of the registry.
 if (Test-Path $agent) { Start-Process $agent '--uninstall' -Wait }
@@ -39,7 +38,7 @@ if ($Remove) {
 
 New-Item -ItemType Directory -Force "$target\fonts" | Out-Null
 foreach ($file in $files) { Copy-Item "$built\$file" $target }
-if (Test-Path "$PSScriptRoot\$loader") { Copy-Item "$PSScriptRoot\$loader" $target }
+foreach ($file in $loader) { if (Test-Path "$PSScriptRoot\$file") { Copy-Item "$PSScriptRoot\$file" $target } }
 Copy-Item "$built\fonts\*" "$target\fonts" -Force
 $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
 $shortcut.TargetPath = $agent; $shortcut.WorkingDirectory = $target; $shortcut.Description = 'Send files to people nearby'; $shortcut.Save()

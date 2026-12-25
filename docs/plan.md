@@ -4,7 +4,7 @@ What gets built, in which order, and how we know a step is finished. The full sp
 
 ## Where we are
 
-**The core of M2 is built and tested on Windows 11, not yet on Windows 10**: agent, window, right-click entry, notifications, sounds and settings. Transfers with the Mac work in both directions. See the [results of M2](m2-results.md). The extra features of M2 (rest of F29 to F32, F34, F35, F36, F38, F39, F42, F43) come next.
+**The core of M2 is built and tested on Windows 11 and Windows 10**: agent, window, right-click entry, notifications, sounds and settings. Transfers with the Mac work in both directions. See the [results of M2](m2-results.md). The extra features of M2 (rest of F29 to F32, F34, F35, F36, F38, F39, F42, F43) come next.
 
 **M1 is built and tested on Windows, Linux and macOS**, also between the PC and the Mac. A speed test with a cable on the Mac is still open. See the [results of M1](m1-results.md).
 
@@ -69,9 +69,9 @@ With the first dependencies, `cargo audit` and `cargo deny` join the checks.
 ## What M0 changed for later milestones
 
 - **M2:** test a clean Windows without the runtime first. Leave Mica off. Hand over the foreground explicitly. Build the window in the style of [decision 0007](decisions/0007-native-window-in-arc-style.md).
-- **M2, before it is finished:** run everything on a real Windows 10, and add Microsoft's loader library for it. See [decision 0002](decisions/0002-windows-app-runtime.md).
 - **M3:** put users, roles and ownership into the first database schema. Test the arm64 image with SQLite early.
 - **M4:** load the public page separately from the admin pages. Five Arc components already use 123 of 200 KB.
+- **M8:** the installer also carries Microsoft's loader for Windows 10 and its licence. People who install BulkShare have to agree to terms that protect Microsoft's file as its licence asks. See [decision 0002](decisions/0002-windows-app-runtime.md).
 - **M8:** our own signature on every release, because Velopack does not check who made an update. See [decision 0003](decisions/0003-sign-updates-ourselves.md).
 
 ## Main risks

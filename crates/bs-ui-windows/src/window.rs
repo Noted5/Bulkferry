@@ -337,6 +337,7 @@ impl Component for Window {
                 self.busy = after != After::Nothing;
                 self.notice = None;
                 match &command {
+                    Command::Reveal(_) => system::let_others_to_front(),
                     Command::Decline(offer) => {
                         self.answered = Some(offer.clone());
                         self.on_top = false;

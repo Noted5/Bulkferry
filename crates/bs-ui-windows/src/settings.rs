@@ -335,7 +335,7 @@ impl Window {
                 .into(),
                 look.toggle(
                     "Right-click menu",
-                    "BulkShare under \"Show more options\"",
+                    "On Windows 11 under \"Show more options\"",
                     state.menu,
                     does(Command::Menu(!state.menu)),
                 )

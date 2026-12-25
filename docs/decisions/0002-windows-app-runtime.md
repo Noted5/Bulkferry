@@ -16,12 +16,12 @@ The window needs Microsoft's Windows App Runtime 2.6.4 or newer.
 
 ## How it works
 
-1. `bulkshare-agent --install`, and the agent before it opens a window, look for version 2.6.4 or newer.
-2. If it is missing, BulkShare asks once. After a yes it downloads version 2.7.2 from the address in [Microsoft's list](https://learn.microsoft.com/windows/apps/windows-app-sdk/downloads).
+1. Before the agent opens a window, it looks for version 2.6.4 or newer. The first start right after the setup opens the window, so the question belongs to the setup.
+2. If it is missing, BulkShare asks. After a yes it downloads version 2.7.2 from the address in [Microsoft's list](https://learn.microsoft.com/windows/apps/windows-app-sdk/downloads).
 3. The file runs only if Windows confirms an unchanged, valid signature of "Microsoft Corporation".
 4. If anything fails, BulkShare says why and offers Microsoft's download page.
 
-Files can be received without the runtime, because the agent does not need it. Offers can then be answered in the notification.
+The agent itself does not need the runtime. But BulkShare stays offline until somebody has seen the welcome screen, so on a new computer nothing works before the runtime is there.
 
 ## Windows 10
 
@@ -29,6 +29,10 @@ BulkShare supports Windows 10 from version 2004 on, as the specification says. M
 
 So the window links these two with a delay and brings its own versions for a Windows that lacks them (`crates/bs-ui-windows/src/older.rs`). They use Microsoft's documented way for older versions, the small library `Microsoft.WindowsAppRuntime.Bootstrap.dll` next to the program. Windows 11 does not need this library. This way no changed copy of `windows-reactor` is needed.
 
-## Not tested
+The library comes from Microsoft's package Microsoft.WindowsAppSDK.Foundation. Its licence allows shipping the file inside an app, but not on its own, so it is not in this repository. `packaging/windows/loader.ps1` fetches the package with a fixed version and checksum and takes out the library and the licence. `install.ps1` does this by itself on Windows 10.
 
-A computer without the runtime. Windows Sandbox is not available on the test PC. The version check and the signature check have automatic tests, also with a changed file. The download and the installer did not run. No part of BulkShare has run on a real Windows 10.
+## Tested
+
+On a fresh Windows 10 22H2 without the runtime, on 25 December 2026: the question, the download, the check of the signature, the installation without administrator rights, and the window afterwards. It took about 25 seconds. Microsoft's installer also brings the packages that Windows 10 needs for the loader. See [the results](../m2-results.md#windows-10).
+
+Not tested: a download that fails half way, an account that is not in the group of administrators, and Windows on ARM.

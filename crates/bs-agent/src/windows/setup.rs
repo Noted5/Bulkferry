@@ -2,6 +2,7 @@
 
 use super::{registry, say};
 use bs_ipc::Command;
+use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -9,6 +10,7 @@ use windows::Win32::Foundation::{ERROR_SUCCESS, HANDLE, HWND, WIN32_ERROR};
 use windows::Win32::Security::Cryptography::{CERT_NAME_SIMPLE_DISPLAY_TYPE, CertGetNameStringW};
 use windows::Win32::Security::WinTrust::*;
 use windows::Win32::System::Com::Urlmon::URLDownloadToFileW;
+use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, PCWSTR, PWSTR, w};
@@ -37,9 +39,6 @@ pub fn install() -> i32 {
     if let Err(error) = result {
         say(&format!("BulkShare is not set up completely ({error})"), MB_ICONERROR);
         return 1;
-    }
-    if !runtime_is_there() {
-        offer_runtime();
     }
     0
 }
@@ -100,7 +99,8 @@ pub fn offer_runtime() -> bool {
         return false;
     }
     let question = "BulkShare needs a free part of Windows from Microsoft to show its window: \
-                    the Windows App Runtime.\n\nDownload it from Microsoft and install it now?";
+                    the Windows App Runtime.\n\nDownload it from Microsoft (125 MB) and install it now? \
+                    This can take a few minutes.";
     let mut done = false;
     if say(question, MB_YESNO | MB_ICONQUESTION) == IDYES {
         match get_runtime() {
@@ -136,7 +136,11 @@ fn get_runtime() -> Result<(), String> {
             "The downloaded file does not have a valid signature from Microsoft, so BulkShare did not run it.".into(),
         );
     }
-    let status = std::process::Command::new(&file).arg("--quiet").status();
+    // It is a console program and would open an empty black window.
+    let status = std::process::Command::new(&file)
+        .arg("--quiet")
+        .creation_flags(CREATE_NO_WINDOW.0)
+        .status();
     let status = status.map_err(|error| format!("The installer from Microsoft does not start ({error})."))?;
     if runtime_is_there() {
         return Ok(());

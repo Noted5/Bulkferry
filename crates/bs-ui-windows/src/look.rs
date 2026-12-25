@@ -8,9 +8,10 @@ use std::path::Path;
 use std::time::Duration;
 use windows_reactor::*;
 
+// The name after # is the family alone. Windows 10 does not find "Inter Medium".
 pub const REGULAR: &str = "ms-appx:///fonts/Inter-Regular.ttf#Inter";
-pub const MEDIUM: &str = "ms-appx:///fonts/Inter-Medium.ttf#Inter Medium";
-pub const DISPLAY: &str = "ms-appx:///fonts/Geist-Medium.ttf#Geist Medium";
+pub const MEDIUM: &str = "ms-appx:///fonts/Inter-Medium.ttf#Inter";
+pub const DISPLAY: &str = "ms-appx:///fonts/Geist-Medium.ttf#Geist";
 
 pub const WIDTH: f64 = 440.0;
 pub const HEIGHT: f64 = 600.0;

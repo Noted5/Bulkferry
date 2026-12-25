@@ -12,6 +12,8 @@ docs/private/
 target/
 node_modules/
 dist/
+# Fetched by packaging/windows/loader.ps1
+packaging/windows/Microsoft.WindowsAppRuntime.Bootstrap.*
 
 # System files
 .DS_Store

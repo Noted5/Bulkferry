@@ -20,14 +20,14 @@ cargo test --workspace
 cargo run -p bs-cli -- --help
 ```
 
-**The Windows app** is made for Windows 11 and Windows 10 (2004 or newer), but it has not run on Windows 10 yet. This builds it and installs it for your user, without administrator rights. The same script with `-Remove` removes it again.
+**The Windows app** runs on Windows 11 and Windows 10 (2004 or newer). This builds it and installs it for your user, without administrator rights. The same script with `-Remove` removes it again.
 
 ```
 cargo build --release --workspace
 powershell -ExecutionPolicy Bypass -File packaging\windows\install.ps1
 ```
 
-Then right-click a file, choose **Show more options** and **BulkShare**.
+Then right-click a file and choose **BulkShare**. On Windows 11 it is under **Show more options**.
 
 ## More
 

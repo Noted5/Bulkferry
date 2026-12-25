@@ -29,6 +29,12 @@ Two fonts lie next to the Windows program, unchanged and with their licence file
 | [Geist](https://github.com/vercel/geist-font) | SIL Open Font License 1.1 |
 | [Inter](https://github.com/rsms/inter) | SIL Open Font License 1.1 |
 
+On Windows 10 one library from Microsoft lies next to the program, unchanged and with its licence text. It is not in this repository: `packaging/windows/loader.ps1` fetches it.
+
+| Library | Licence |
+| --- | --- |
+| Microsoft.WindowsAppRuntime.Bootstrap.dll, from [Microsoft.WindowsAppSDK.Foundation](https://www.nuget.org/packages/Microsoft.WindowsAppSDK.Foundation) | Microsoft Software License Terms, may be shipped inside an app |
+
 The files in `relay/` download these programs as separate Docker images:
 
 | Program | Licence |

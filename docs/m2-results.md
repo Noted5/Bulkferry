@@ -1,6 +1,6 @@
 # Results of M2, core
 
-Tested on 25 December 2026 on one Windows 11 PC, with the command line on a Mac as the other side. The extra features of M2 are not part of this.
+Tested on 25 December 2026 on one Windows 11 PC, with the command line on a Mac as the other side, and on [Windows 10](#windows-10). The extra features of M2 are not part of this.
 
 ## The finish line
 
@@ -35,23 +35,35 @@ Between two copies on the PC: accept only some files, zip or as they are, light 
 
 ## Windows 10
 
-People will also use BulkShare on Windows 10, but the first version of the window could only start on Windows 11. Two functions of Windows were the reason, see [decision 0002](decisions/0002-windows-app-runtime.md).
+Tested on 25 December 2026 with a fresh Windows 10 Enterprise 22H2 (build 19045.2006) in a virtual machine, with real mouse clicks. It had no Windows App Runtime and no Visual C++ runtime. The other side was the command line on Windows 11.
 
-| Check, all on Windows 11 | Result |
+| Check | Result |
 | --- | --- |
-| Window with both functions missing, with Microsoft's loader | Starts, home and settings work |
-| The same without the loader | Does not start, so the new way was really used |
-| Icons in the older icon font | All 23 are there |
-| Visual C++ runtime, which a fresh Windows lacks | No longer needed by any program |
-| Final build starts without the two functions | An automatic test checks it, also on GitHub |
+| Install without administrator rights | Works. The loader and the runtime come from Microsoft, about 25 seconds after "Yes" the window opens |
+| Answer "No" to the runtime | Nothing is installed. The next start asks again |
+| First start and the question of the firewall | Works |
+| Receive 10 files, 268.8 MB | Works, all checksums equal |
+| Right-click on 5 files and folders, send 268.8 MB to an address | Works, all checksums equal. The entry is directly in the menu |
+| Notification: Accept, Decline, Show, Open folder, and a click on the text | All work |
+| Tray icon and its menu, dragging a file into the window, settings, light and dark | Work |
+| Update while BulkShare runs | Works |
+| Start with Windows | Only the agent starts, with 2.9 MB private memory |
+| Remove | Nothing of BulkShare stays except the settings and received files. Windows keeps a few entries in its own caches |
 
-**No part has run on a real Windows 10 yet.**
+Found and fixed there:
+
+- Headings and buttons had the font of Windows, because Windows 10 does not know "Inter Medium" and "Geist Medium" as names of families.
+- "Open folder" opened the folder behind the window of BulkShare.
+- Microsoft's installer showed an empty black window.
+- After a "No" the question for the runtime came a second time.
+- The settings spoke of "Show more options", which only Windows 11 has.
+
+Not tested on Windows 10: finding devices by themselves, because the virtual network does not let that through, the sounds, because the machine had none, versions older than 22H2, and an account that is not in the group of administrators.
 
 ## Not tested
 
-- **The buttons in a notification.** Windows lists the notification, and it goes away when the sender cancels. Pressing its buttons needs a person: Microsoft Defender stopped the test script that would have pressed them, because such a script looks like malware. It reported only the script, no file of BulkShare.
-- The right-click menu, the tray icon and its menu, the sounds, and dropping files, by eye, ear and hand.
+- On Windows 11, by hand: the buttons in a notification, the right-click menu, the tray menu and dropping files. All of them work on Windows 10.
+- The sounds, by ear.
 - Using the window with the keyboard alone, and with a screen reader, high contrast or scaling above 100 %.
-- A PC without the Windows App Runtime, so also its download.
-- Changing a profile picture, blocking and renaming a device, and entering an address, through the window.
+- Changing a profile picture, blocking and renaming a device, through the window.
 - Windows on ARM.

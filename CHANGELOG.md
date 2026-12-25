@@ -19,10 +19,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Right-click entry for any mix of files and folders, under "Show more options".
 - Settings for profile, receiving, sounds, notifications, known devices, start with Windows and theme.
 - Setup and complete removal for the current user, and the Windows App Runtime from Microsoft if it is missing.
+- Windows 10, with a script that fetches the small loader from Microsoft that it needs.
 - Results of the seven M0 experiments, eight decision notes and the plan.
 
 ### Fixed
 
+- On Windows 10, headings and buttons had the wrong font.
+- "Open folder" opened the folder behind the window.
+- Installing the Windows App Runtime showed an empty black window, and after a "No" the question came twice.
 - The window could not start on Windows 10, and no program could start without the Visual C++ runtime.
 - The speed after a resume counted what was already there.
 - Zips from a Mac could contain names that Windows cannot unpack.
