@@ -1,0 +1,24 @@
+serverAddr = "{{ .Envs.RELAY_IP }}"
+serverPort = 7000
+auth.method = "token"
+auth.token = "{{ .Envs.FRP_TOKEN }}"
+
+# Keep trying if the relay or the internet is down.
+loginFailExit = false
+
+# proxyProtocolVersion passes on the visitor's real IP address.
+[[proxies]]
+name = "https"
+type = "tcp"
+localIP = "web"
+localPort = 443
+remotePort = 443
+transport.proxyProtocolVersion = "v2"
+
+[[proxies]]
+name = "http"
+type = "tcp"
+localIP = "web"
+localPort = 80
+remotePort = 80
+transport.proxyProtocolVersion = "v2"

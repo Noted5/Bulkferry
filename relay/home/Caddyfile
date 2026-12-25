@@ -1,0 +1,21 @@
+{
+	servers {
+		# The relay carries TCP only, so HTTP/3 stays off.
+		protocols h1 h2
+		listener_wrappers {
+			proxy_protocol {
+				allow 172.30.50.0/24
+			}
+			tls
+		}
+	}
+}
+
+# Must be written out: Caddy's automatic redirect ignores the settings above.
+http://{$SHARE_DOMAIN} {
+	redir https://{host}{uri} permanent
+}
+
+https://{$SHARE_DOMAIN} {
+	respond "The relay works. Your IP address: {client_ip}"
+}

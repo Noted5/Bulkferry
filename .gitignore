@@ -1,0 +1,21 @@
+# Private notes and secrets
+docs/private/
+.env
+.env.*
+!.env.example
+*.pfx
+*.p12
+*.pem
+*.key
+
+# Build output
+target/
+node_modules/
+dist/
+
+# System files
+.DS_Store
+Thumbs.db
+
+# M0 experiments: throwaway code with local paths
+/experiments/

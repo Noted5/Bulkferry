@@ -1,0 +1,4 @@
+- Build only the features ticked in `docs/FEATURE-PROPOSALS.md`; any mark in brackets counts as ticked.
+- Use `docs/private/` only for testing, and keep it in `.gitignore`.
+- Keep `.sh`, `.toml`, `.yml` and `Caddyfile` files with LF line endings.
+- Insert new `iptables` INPUT rules before the REJECT rule, or they have no effect.

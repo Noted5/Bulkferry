@@ -1,0 +1,95 @@
+# BulkShare plan
+
+What gets built, in which order, and how we know a step is finished. The full specification is [`BULKSHARE-PROMPT.md`](../BULKSHARE-PROMPT.md). Work stops after every milestone until the owner says go.
+
+## Where we are
+
+**M0 is finished except for three tests that need the owner's devices.** None of them blocks M1.
+
+| Experiment | Result | Still open |
+| --- | --- | --- |
+| [1. Windows window](experiments/01-windows-window.md) | Proceed | 458 to 501 ms to open, target is under 500 |
+| [2. Right-click entry](experiments/02-windows-menu.md) | Proceed | A look at the real menu |
+| [3. Speed with TLS](experiments/03-tls-speed.md) | Proceed | PC to Mac |
+| [4. Arc in Docker](experiments/04-arc-in-docker.md) | Proceed | Nothing before M3 |
+| [5. Velopack](experiments/05-velopack.md) | Proceed on Windows | macOS |
+| [6. Relay](experiments/06-relay.md) | Proceed | DNS entry, 5 GB download and phones, before M5 |
+| [7. macOS app](experiments/07-macos-ad-hoc.md) | Open | Everything, before M7 |
+
+## Decisions the owner still has to make
+
+| Question | Proposal | Needed before |
+| --- | --- | --- |
+| [Windows App Runtime](decisions/0002-windows-app-runtime.md): install or bundle? | Install during setup | M2 |
+| [Zips for links](decisions/0004-store-only-zips-for-links.md): compress or only store? | Only store | M3 |
+| [Plain HTTP at home](decisions/0006-plain-http-on-the-lan.md): allow it? | Yes, with a clear warning | M3 |
+| 10 GbE target: no test hardware | Report it as untested | M1 |
+
+## Milestones
+
+| | Goal | Finished when |
+| --- | --- | --- |
+| **M1** | Local transfer engine | Two command lines on PC and Mac discover, offer, accept, transfer, cancel and resume. Speeds are measured |
+| **M2** | Windows app | Right-click to "Open folder" works in both directions with the Mac command line. The idle budget is met |
+| **M3** | Server core | A 10 GB upload survives a killed server. An expired share disappears from disk |
+| **M4** | WebUI and share page | Browser to link works on desktop and phone, with the live upload page |
+| **M5** | App and server together | A 5 GB link works at home and through the relay. A relay restart only pauses it |
+| **M6** | Linux app | Transfers with Windows work both ways, on GNOME and KDE |
+| **M7** | macOS app | Transfers with Windows and Linux work both ways |
+| **M8** | Release 1.0 | A new user installs app and server from the README alone |
+| **M9** | Version 1.1 | F26, F44, F9, F16, F17 |
+| **M10** | Version 1.2 | F25, F49, and anything moved here |
+
+M2 and M4 stop twice: once when the core works, and once when their extra features are done.
+
+## M1 in steps
+
+Every step ends with passing tests on Windows, Linux and macOS.
+
+| # | Step | Crate | Proof |
+| --- | --- | --- | --- |
+| 1 | Write `docs/protocol-lan.md`: identity, messages, limits, data header, resume, errors | | Owner can read it before code follows |
+| 2 | Safe file names: hostile paths, reserved names, overlong paths, hidden direction characters | `bs-core` | Unit tests and fuzzing |
+| 3 | Device identity, settings and known devices, trust tied to the fingerprint (F27) | `bs-core` | A changed fingerprint gives a warning |
+| 4 | Mutual TLS 1.3 and the control messages, with size limits | `bs-lan` | Tests with broken, slow and oversized input. Fuzzing |
+| 5 | Offer, accept, decline, expiry, and accepting only some files (F28) | `bs-lan` | Nothing is written before accepting |
+| 6 | One data connection: `.bspart` file, BLAKE3, rename, download mark | `bs-lan` | A killed transfer leaves no finished-looking file |
+| 7 | Resume and cancel | `bs-lan` | Tests that drop the connection at random points |
+| 8 | Several connections, packed small files, best network path, speed limit (F31) | `bs-lan` | 10,000 small files and speed targets |
+| 9 | Streamed zip with ZIP64 | `bs-core` | Opens in Windows, macOS and Linux tools |
+| 10 | Discovery with mDNS and manual address | `bs-lan` | PC and Mac find each other |
+| 11 | Text messages (F29), several receivers (F32), history (F30) | `bs-core`, `bs-lan` | End-to-end tests |
+| 12 | `bs-cli send`, `receive`, `bench`, and the measurements between PC and Mac | `bs-cli` | Report with numbers next to `iperf3` |
+
+With the first dependencies, `cargo audit` and `cargo deny` join the checks.
+
+## What M0 changed for later milestones
+
+- **M2:** test a clean Windows without the runtime first. Leave Mica off. Hand over the foreground explicitly.
+- **M3:** put users, roles and ownership into the first database schema. Test the arm64 image with SQLite early.
+- **M4:** load the public page separately from the admin pages. Five Arc components already use 123 of 200 KB.
+- **M8:** our own signature on every release, because Velopack does not check who made an update. See [decision 0003](decisions/0003-sign-updates-ourselves.md).
+
+## Main risks
+
+| Risk | What we do |
+| --- | --- |
+| `windows-reactor` is a preview and may change | Pin the version. The window only shows state, so replacing it does not touch the engine |
+| SignPath may not sign the identity package | The classic menu entry is the normal state and has to be good enough alone |
+| macOS updates may need paid signing | Announce new versions and open the release page |
+| 40 extra features are more work than the core | The core of each milestone comes first. Features that threaten it move to M10 |
+| Oracle may take back the server | Links use an own address, so a new relay needs only a new DNS entry |
+
+## Folders
+
+Only the crates for M1 exist now. The others from section 4 of the specification are added in the milestone that needs them, so there are no empty shells.
+
+| Milestone | Adds |
+| --- | --- |
+| M1 | `crates/bs-core`, `bs-lan`, `bs-cli` |
+| M2 | `bs-ipc`, `bs-agent`, `bs-ui-windows`, `bs-shell-windows`, `packaging/`, `assets/` |
+| M3 | `bs-server`, `docker/` |
+| M4 | `web/packages/ui`, `web/apps/server` |
+| M5 | `bs-client` |
+| M6 | `bs-ui-linux`, `web/apps/linux` |
+| M7 | `bs-ui-macos` |

@@ -1,0 +1,5 @@
+# Files used on Linux must keep Linux line endings
+*.sh text eol=lf
+*.toml text eol=lf
+*.yml text eol=lf
+Caddyfile text eol=lf

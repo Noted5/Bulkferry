@@ -1,0 +1,34 @@
+# Runs on your home server. Connects out to the relay, so no router ports
+# are opened. For now it shows a test page. BulkShare replaces it later.
+services:
+  tunnel:
+    image: fatedier/frpc:v0.72.1
+    command: ["-c", "/etc/frp/frpc.toml"]
+    restart: unless-stopped
+    depends_on: [web]
+    environment:
+      FRP_TOKEN: ${FRP_TOKEN:?Add FRP_TOKEN to .env}
+      RELAY_IP: ${RELAY_IP:?Add RELAY_IP to .env}
+    volumes:
+      - ./frpc.toml:/etc/frp/frpc.toml:ro
+    networks: [web]
+
+  web:
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    environment:
+      SHARE_DOMAIN: ${SHARE_DOMAIN:?Add SHARE_DOMAIN to .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # A Docker volume by default. Set CADDY_DATA in .env to use a folder.
+      - ${CADDY_DATA:-caddy_data}:/data
+    networks: [web]
+
+networks:
+  web:
+    ipam:
+      config:
+        - subnet: 172.30.50.0/24
+
+volumes:
+  caddy_data:
