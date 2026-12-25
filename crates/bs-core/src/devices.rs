@@ -1,0 +1,198 @@
+//! Devices this one has met. Everything is tied to the device ID, never to a name.
+
+use crate::store;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+/// SHA-256 fingerprint of the device certificate.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DeviceId(pub [u8; 32]);
+
+impl DeviceId {
+    /// The first 16 characters, for people and for discovery.
+    pub fn short(&self) -> String {
+        self.to_string()[..16].to_owned()
+    }
+}
+
+impl std::fmt::Display for DeviceId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.iter().try_for_each(|byte| write!(f, "{byte:02x}"))
+    }
+}
+
+impl std::fmt::Debug for DeviceId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.short())
+    }
+}
+
+impl std::str::FromStr for DeviceId {
+    type Err = &'static str;
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        parse_hex(text).map(Self).ok_or("a device ID has 64 hex characters")
+    }
+}
+
+pub fn to_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Reads exactly `N` bytes of hex text.
+pub fn parse_hex<const N: usize>(text: &str) -> Option<[u8; N]> {
+    let (pairs, rest) = text.as_bytes().as_chunks::<2>();
+    if pairs.len() != N || !rest.is_empty() {
+        return None;
+    }
+    let mut bytes = [0; N];
+    for (byte, [high, low]) in bytes.iter_mut().zip(pairs) {
+        let high = char::from(*high).to_digit(16)?;
+        let low = char::from(*low).to_digit(16)?;
+        *byte = (high * 16 + low) as u8;
+    }
+    Some(bytes)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Trust {
+    /// Asks before every transfer.
+    #[default]
+    Ask,
+    /// Accepts without asking.
+    Trusted,
+    /// Is refused without telling the owner.
+    Blocked,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Device {
+    pub name: String,
+    #[serde(default)]
+    pub trust: Trust,
+    #[serde(default)]
+    pub first_seen: i64,
+    #[serde(default)]
+    pub last_seen: i64,
+}
+
+/// What we know about a device that is talking to us.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Standing {
+    pub known: bool,
+    pub trust: Trust,
+    /// Another known device already uses this name, so this may be an impostor.
+    pub name_taken: bool,
+}
+
+pub struct Devices {
+    path: PathBuf,
+    list: BTreeMap<String, Device>,
+}
+
+impl Devices {
+    pub fn load(path: PathBuf) -> std::io::Result<Self> {
+        let list = store::load(&path)?;
+        Ok(Self { path, list })
+    }
+
+    /// Reads the list again, because another BulkShare program may have changed it.
+    pub fn reload(&mut self) -> std::io::Result<()> {
+        self.list = store::load(&self.path)?;
+        Ok(())
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (DeviceId, &Device)> {
+        self.list
+            .iter()
+            .filter_map(|(id, device)| Some((id.parse().ok()?, device)))
+    }
+
+    pub fn standing(&self, id: DeviceId, name: &str) -> Standing {
+        let device = self.list.get(&id.to_string());
+        let same = |other: &str| other.trim().to_lowercase() == name.trim().to_lowercase();
+        Standing {
+            known: device.is_some(),
+            trust: device.map_or(Trust::Ask, |device| device.trust),
+            name_taken: self.iter().any(|(other, device)| other != id && same(&device.name)),
+        }
+    }
+
+    /// Remembers a device after a transfer or text was accepted.
+    pub fn remember(&mut self, id: DeviceId, name: &str) -> std::io::Result<()> {
+        let now = crate::now_ms();
+        let device = self.list.entry(id.to_string()).or_insert_with(|| Device {
+            name: String::new(),
+            trust: Trust::Ask,
+            first_seen: now,
+            last_seen: now,
+        });
+        device.name = name.to_owned();
+        device.last_seen = now;
+        store::save(&self.path, &self.list)
+    }
+
+    /// Returns `false` if the device is not known.
+    pub fn set_trust(&mut self, id: DeviceId, trust: Trust) -> std::io::Result<bool> {
+        let Some(device) = self.list.get_mut(&id.to_string()) else {
+            return Ok(false);
+        };
+        device.trust = trust;
+        store::save(&self.path, &self.list)?;
+        Ok(true)
+    }
+
+    pub fn forget(&mut self, id: DeviceId) -> std::io::Result<bool> {
+        let found = self.list.remove(&id.to_string()).is_some();
+        store::save(&self.path, &self.list)?;
+        Ok(found)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trust_belongs_to_the_id_and_not_to_the_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("devices.json");
+        let (mac, fake) = (DeviceId([1; 32]), DeviceId([2; 32]));
+        let mut devices = Devices::load(path.clone()).unwrap();
+        assert!(!devices.standing(mac, "Mac").known);
+        assert!(
+            !devices.set_trust(mac, Trust::Trusted).unwrap(),
+            "unknown devices cannot be trusted"
+        );
+        devices.remember(mac, "Mac").unwrap();
+        assert_eq!(
+            devices.standing(mac, "Mac").trust,
+            Trust::Ask,
+            "trust is off by default"
+        );
+        devices.set_trust(mac, Trust::Trusted).unwrap();
+
+        let devices = Devices::load(path).unwrap();
+        assert_eq!(devices.standing(mac, "New name").trust, Trust::Trusted);
+        let standing = devices.standing(fake, " mac");
+        assert_eq!(
+            standing,
+            Standing {
+                known: false,
+                trust: Trust::Ask,
+                name_taken: true
+            }
+        );
+        assert!(!devices.standing(mac, "Mac").name_taken);
+    }
+
+    #[test]
+    fn ids_survive_text() {
+        let id = DeviceId(std::array::from_fn(|i| i as u8 * 7));
+        assert_eq!(id.to_string().parse(), Ok(id));
+        assert_eq!(id.short().len(), 16);
+        assert!("xyz".parse::<DeviceId>().is_err());
+        assert!("é".repeat(32).parse::<DeviceId>().is_err());
+    }
+}

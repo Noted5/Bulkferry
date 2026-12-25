@@ -17,12 +17,14 @@ You need [Rust](https://rustup.rs). The right version is installed by itself.
 
 ```
 cargo test --workspace
-cargo run -p bs-cli -- --version
+cargo run -p bs-cli -- --help
 ```
 
 ## More
 
 - [Plan and milestones](docs/plan.md)
+- [Results of milestone 1: the transfer engine](docs/m1-results.md)
+- [Local network protocol](docs/protocol-lan.md)
 - [Results of the first experiments](docs/experiments/README.md)
 - [Technical decisions](docs/decisions/)
 - [Contributing](CONTRIBUTING.md) and [security](SECURITY.md)

@@ -1,8 +1,38 @@
-//! Local network protocol "BS-LAN v1". It is described in `docs/protocol-lan.md`, which is
-//! written first in milestone 1.
+//! Local network protocol "BS-LAN v1", described in `docs/protocol-lan.md`.
+
+mod blocks;
+mod control;
+mod data;
+pub mod discovery;
+mod error;
+pub mod identity;
+mod incoming;
+mod journal;
+mod limiter;
+pub mod message;
+mod node;
+mod outgoing;
+mod platform;
+mod tls;
+
+pub use blocks::BLOCK;
+pub use error::Error;
+pub use node::{Answer, Config, Event, Listen, Node, Offered, OfferedFile, Peer, Received, Target};
+pub use outgoing::{Outgoing, Phase, Progress, Report, What};
 
 /// mDNS service that BulkShare devices announce.
 pub const SERVICE_TYPE: &str = "_bulkshare._tcp.local.";
 
 /// TLS application protocol name. A device that speaks another version refuses the connection.
 pub const ALPN: &[u8] = b"bulkshare/1";
+
+/// Version field of every message.
+pub const PROTOCOL_VERSION: u32 = 1;
+
+/// Inner parts for the fuzzer in `fuzz/` and for tests that break the rules on purpose.
+#[doc(hidden)]
+pub mod internals {
+    pub use crate::data::*;
+    pub use crate::incoming::check_offer;
+    pub use crate::tls::{Stream, Tls};
+}

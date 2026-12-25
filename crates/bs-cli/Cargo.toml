@@ -12,5 +12,12 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+blake3.workspace = true
 bs-core.workspace = true
+bs-lan.workspace = true
+jiff.workspace = true
+clap = { version = "4.6", features = ["derive"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-util.workspace = true
 

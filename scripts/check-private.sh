@@ -23,7 +23,14 @@ if [ ! -s "$list" ]; then
 fi
 
 failed=0
-hits=$(git grep --untracked -IniF -f "$list" | cut -d: -f1,2) || true
+status=0
+hits=$(git grep --untracked -IniF -f "$list") || status=$?
+# 1 means "nothing found". Anything above is an error and must never look like success.
+if [ "$status" -gt 1 ]; then
+  echo "The search failed, so nothing was checked."
+  exit 2
+fi
+hits=$(printf '%s' "$hits" | cut -d: -f1,2)
 if [ -n "$hits" ]; then
   echo "Private values found in:"
   printf '%s\n' "$hits"

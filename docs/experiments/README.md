@@ -1,6 +1,6 @@
 # M0: prove the risky parts
 
-Small throwaway experiments. The code is in `experiments/`, is not part of the product, and is deleted when M1 starts.
+Small throwaway experiments. The code is in `experiments/`, is not part of the product, and is deleted when the last open test is done.
 Each one stops at its time limit and reports what it knows. Results: [1](01-windows-window.md), [2](02-windows-menu.md), [3](03-tls-speed.md), [4](04-arc-in-docker.md), [5](05-velopack.md), [6](06-relay.md), [7](07-macos-ad-hoc.md).
 
 | # | Question | Counts as answered when | Time limit |

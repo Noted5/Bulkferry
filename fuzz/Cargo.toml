@@ -1,0 +1,35 @@
+[package]
+name = "bulkshare-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+bs-core = { path = "../crates/bs-core" }
+bs-lan = { path = "../crates/bs-lan" }
+libfuzzer-sys = "0.4"
+
+[[bin]]
+name = "message"
+path = "fuzz_targets/message.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "header"
+path = "fuzz_targets/header.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "filename"
+path = "fuzz_targets/filename.rs"
+test = false
+doc = false
+
+# Not part of the main workspace, because it needs a nightly compiler.
+[workspace]

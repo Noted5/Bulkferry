@@ -4,7 +4,9 @@ What gets built, in which order, and how we know a step is finished. The full sp
 
 ## Where we are
 
-**M0 is finished except for three tests that need the owner's devices.** None of them blocks M1.
+**M1 is built and tested on Windows and Linux.** The test between the PC and the Mac is still open. See the [results of M1](m1-results.md).
+
+**M0 is finished except for three tests that need the owner's devices.**
 
 | Experiment | Result | Still open |
 | --- | --- | --- |

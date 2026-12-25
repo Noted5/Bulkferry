@@ -1,0 +1,920 @@
+//! This device on the network: it listens, asks the person, and keeps track of transfers.
+
+use crate::control::Control;
+use crate::identity::Identity;
+use crate::incoming::{self, Incoming};
+use crate::journal;
+use crate::limiter::Limiter;
+use crate::message::{Accept, Hello, Hex, LARGE, MAX_TEXT, Message, Offer, Reason, SMALL, TransferId};
+use crate::tls::{Stream, Tls};
+use crate::{Error, Outgoing, What, data, platform};
+use bs_core::devices::{DeviceId, Devices, Standing, Trust};
+use bs_core::history::{Direction, Entry, History};
+use bs_core::settings::Settings;
+use std::collections::{HashMap, HashSet};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{Semaphore, mpsc, oneshot, watch};
+use tokio::task::JoinSet;
+use tokio::time::timeout;
+use tokio_util::sync::CancellationToken;
+
+const FIRST_WORDS: Duration = Duration::from_secs(10);
+const ANSWER_TIME: Duration = Duration::from_secs(120);
+const KEEP_UNFINISHED: Duration = Duration::from_secs(24 * 60 * 60);
+const MAX_UNFINISHED_CONNECTIONS: usize = 64;
+const MAX_CONTROLS_PER_DEVICE: usize = 8;
+const MAX_DATA_PER_DEVICE: usize = 40;
+const MAX_OFFERS_PER_DEVICE: usize = 3;
+const MAX_OFFERS: usize = 20;
+const MAX_TEXTS_PER_DEVICE: usize = 10;
+const MAX_TEXTS: usize = 30;
+const MAX_ADDRESSES: usize = 16;
+
+pub struct Config {
+    /// Folder for the identity, known devices, history and notes about unfinished transfers.
+    pub data_dir: PathBuf,
+    pub settings: Settings,
+    pub listen: Listen,
+    /// How long a broken transfer is tried again without progress.
+    pub retry_for: Duration,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Listen {
+    /// "Offline": nobody can send to this device, but it can send.
+    Off,
+    Everywhere,
+    /// Only at one address of this device.
+    Only(IpAddr),
+}
+
+impl Config {
+    pub fn new(data_dir: PathBuf, settings: Settings) -> Self {
+        Self {
+            data_dir,
+            settings,
+            listen: Listen::Everywhere,
+            retry_for: Duration::from_secs(600),
+        }
+    }
+}
+
+/// Another device, as far as we know it.
+#[derive(Debug, Clone)]
+pub struct Peer {
+    pub id: DeviceId,
+    pub name: String,
+    pub os: String,
+    pub standing: Standing,
+    pub(crate) addresses: Vec<SocketAddr>,
+}
+
+/// Where to send. The ID can be the short one from discovery.
+#[derive(Debug, Clone, Default)]
+pub struct Target {
+    pub addresses: Vec<SocketAddr>,
+    pub id: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct OfferedFile {
+    pub id: u32,
+    /// Safe to show, exactly as it will be saved.
+    pub path: String,
+    /// `None` for folders and for a zip that is still being created.
+    pub size: Option<u64>,
+    pub dir: bool,
+}
+
+/// Somebody wants to send files. Dropping it declines.
+pub struct Offered {
+    pub transfer: TransferId,
+    pub peer: Peer,
+    pub files: Vec<OfferedFile>,
+    pub total: u64,
+    /// Default folder and the free space there.
+    pub folder: PathBuf,
+    pub free: Option<u64>,
+    pub answer: oneshot::Sender<Answer>,
+}
+
+pub enum Answer {
+    Accept {
+        /// `None` for all files.
+        files: Option<Vec<u32>>,
+        /// `None` for the default folder.
+        folder: Option<PathBuf>,
+    },
+    Decline,
+}
+
+/// The result of an accepted transfer.
+#[derive(Debug, Clone)]
+pub struct Received {
+    pub transfer: TransferId,
+    pub peer_name: String,
+    pub files: usize,
+    pub bytes: u64,
+    pub folder: PathBuf,
+    /// Path and reason of every file that did not arrive.
+    pub failed: Vec<(String, String)>,
+}
+
+pub enum Event {
+    Offer(Offered),
+    /// The offer is not open any more: too late, or taken back.
+    OfferGone {
+        transfer: TransferId,
+    },
+    /// Accepted, by the person or because the device is trusted.
+    Started {
+        transfer: TransferId,
+        peer: Peer,
+        total: u64,
+        received: watch::Receiver<u64>,
+        cancel: CancellationToken,
+    },
+    /// The connection broke. The transfer continues when the sender comes back.
+    Paused {
+        transfer: TransferId,
+    },
+    Received(Received),
+    Failed {
+        transfer: TransferId,
+        reason: String,
+    },
+    Text {
+        peer: Peer,
+        body: String,
+    },
+}
+
+pub(crate) struct Inner {
+    identity: Identity,
+    tls: Tls,
+    settings: Mutex<Settings>,
+    devices: Mutex<Devices>,
+    history: Mutex<History>,
+    notes: PathBuf,
+    port: u16,
+    events: mpsc::UnboundedSender<Event>,
+    receiving: Mutex<HashMap<TransferId, Arc<Incoming>>>,
+    offers: Mutex<HashMap<DeviceId, usize>>,
+    /// Texts of the last minute.
+    texts: Mutex<Vec<(DeviceId, Instant)>>,
+    connections: Mutex<HashMap<(DeviceId, u8), usize>>,
+    pub(crate) sending: Mutex<HashSet<TransferId>>,
+    pub(crate) limiter: Limiter,
+    pub(crate) retry_for: Duration,
+}
+
+/// This device. Dropping it stops listening and ends all transfers that it receives.
+pub struct Node {
+    inner: Arc<Inner>,
+    stop: CancellationToken,
+}
+
+impl Drop for Node {
+    fn drop(&mut self) {
+        self.stop.cancel();
+        for incoming in self.inner.receiving.lock().unwrap().values() {
+            incoming.flush_notes();
+        }
+    }
+}
+
+impl Node {
+    pub async fn start(config: Config) -> Result<(Self, mpsc::UnboundedReceiver<Event>), Error> {
+        let Config {
+            data_dir,
+            settings,
+            listen,
+            retry_for,
+        } = config;
+        let local = |error: std::io::Error| Error::Local(error.to_string());
+        let identity = Identity::load_or_create(&data_dir).map_err(local)?;
+        let tls = Tls::new(&identity).map_err(|error| Error::Local(error.to_string()))?;
+        let listener = match listen {
+            Listen::Off => None,
+            Listen::Everywhere => Some(bind(
+                &[Ipv6Addr::UNSPECIFIED.into(), Ipv4Addr::UNSPECIFIED.into()],
+                settings.port,
+            )?),
+            Listen::Only(address) => Some(bind(&[address], settings.port)?),
+        };
+        let port = match &listener {
+            Some(listener) => listener.local_addr().map_err(local)?.port(),
+            None => 0,
+        };
+        let (events, receiver) = mpsc::unbounded_channel();
+        let limiter = Limiter::default();
+        limiter.set(settings.speed_limit);
+        let inner = Arc::new(Inner {
+            tls,
+            identity,
+            settings: Mutex::new(settings),
+            devices: Mutex::new(Devices::load(data_dir.join("devices.json")).map_err(local)?),
+            history: Mutex::new(History::new(data_dir.join("history.json"))),
+            notes: data_dir.join("unfinished"),
+            port,
+            events,
+            receiving: Mutex::default(),
+            offers: Mutex::default(),
+            texts: Mutex::default(),
+            connections: Mutex::default(),
+            sending: Mutex::default(),
+            limiter,
+            retry_for,
+        });
+        let stop = CancellationToken::new();
+        if let Some(listener) = listener {
+            inner.remove_old_notes();
+            tokio::spawn(inner.clone().listen(listener, stop.clone()));
+        }
+        Ok((Self { inner, stop }, receiver))
+    }
+
+    pub fn id(&self) -> DeviceId {
+        self.inner.identity.id
+    }
+
+    /// The port in use, 0 while offline.
+    pub fn port(&self) -> u16 {
+        self.inner.port
+    }
+
+    /// Starts a transfer. `selected` is what the person chose, for the history.
+    pub fn send(&self, target: Target, what: What, selected: Vec<PathBuf>) -> Outgoing {
+        Outgoing::start(self.inner.clone(), target, what, selected)
+    }
+
+    /// Asks a device for its name.
+    pub async fn look(&self, target: &Target) -> Result<Peer, Error> {
+        let (control, peer, _) = self.inner.open_control(target).await?;
+        control.close().await;
+        Ok(peer)
+    }
+
+    pub fn set_speed_limit(&self, limit: Option<u64>) {
+        self.inner.limiter.set(limit);
+    }
+
+    /// Works on the list of known devices.
+    pub fn devices<T>(&self, work: impl FnOnce(&mut Devices) -> T) -> T {
+        work(&mut self.inner.devices())
+    }
+
+    pub fn history<T>(&self, work: impl FnOnce(&History) -> T) -> T {
+        work(&self.inner.history.lock().unwrap())
+    }
+}
+
+/// Listens at the first address that works. An open IPv6 address also covers IPv4,
+/// so the second one is only needed on systems without IPv6.
+fn bind(addresses: &[IpAddr], port: u16) -> Result<TcpListener, Error> {
+    use socket2::{Domain, Protocol, Socket, Type};
+    let open = |address: SocketAddr| -> std::io::Result<TcpListener> {
+        let socket = Socket::new(Domain::for_address(address), Type::STREAM, Some(Protocol::TCP))?;
+        if address.is_ipv6() {
+            socket.set_only_v6(false)?;
+        }
+        // On Windows this option would let another program take over the port.
+        #[cfg(unix)]
+        socket.set_reuse_address(true)?;
+        socket.set_nonblocking(true)?;
+        socket.bind(&address.into())?;
+        socket.listen(128)?;
+        TcpListener::from_std(socket.into())
+    };
+    let mut problem = String::new();
+    for address in addresses {
+        match open(SocketAddr::new(*address, port)) {
+            Ok(listener) => return Ok(listener),
+            Err(error) => problem = error.to_string(),
+        }
+    }
+    Err(Error::Local(format!(
+        "Port {port} cannot be used ({problem}). Another program may use it, so choose another port"
+    )))
+}
+
+/// Counts something per key and counts down again when dropped.
+struct Counted<'a, K: std::hash::Hash + Eq + Copy>(&'a Mutex<HashMap<K, usize>>, K);
+
+impl<'a, K: std::hash::Hash + Eq + Copy> Counted<'a, K> {
+    fn new(counts: &'a Mutex<HashMap<K, usize>>, key: K, limit: usize, limit_for_all: usize) -> Option<Self> {
+        let mut map = counts.lock().unwrap();
+        if map.values().sum::<usize>() >= limit_for_all {
+            return None;
+        }
+        let count = map.entry(key).or_default();
+        if *count >= limit {
+            return None;
+        }
+        *count += 1;
+        drop(map);
+        Some(Self(counts, key))
+    }
+}
+
+impl<K: std::hash::Hash + Eq + Copy> Drop for Counted<'_, K> {
+    fn drop(&mut self) {
+        let mut map = self.0.lock().unwrap();
+        if let Some(count) = map.get_mut(&self.1) {
+            *count -= 1;
+            if *count == 0 {
+                map.remove(&self.1);
+            }
+        }
+    }
+}
+
+impl Inner {
+    fn devices(&self) -> MutexGuard<'_, Devices> {
+        let mut devices = self.devices.lock().unwrap();
+        // An unreadable file keeps the list from before, so a blocked device stays blocked.
+        _ = devices.reload();
+        devices
+    }
+
+    fn emit(&self, event: Event) {
+        // Nobody listens while the program ends.
+        _ = self.events.send(event);
+    }
+
+    pub(crate) fn remember(&self, peer: &Peer) {
+        // The list is a convenience here, so a full disk must not stop the transfer.
+        _ = self.devices().remember(peer.id, &peer.name);
+    }
+
+    pub(crate) fn write_history(&self, entry: Entry) {
+        _ = self.history.lock().unwrap().add(entry);
+    }
+
+    fn folder(&self) -> PathBuf {
+        let chosen = self.settings.lock().unwrap().download_dir.clone();
+        chosen
+            .or_else(bs_core::dirs::download_dir)
+            .unwrap_or_else(|| "Downloads".into())
+    }
+
+    // Outgoing connections
+
+    pub(crate) async fn dial(&self, address: SocketAddr) -> Result<(Stream, DeviceId), Error> {
+        let work = async {
+            let socket = TcpStream::connect(address).await.map_err(Error::lost)?;
+            socket.set_nodelay(true).map_err(Error::lost)?;
+            self.tls.connect(socket).await
+        };
+        timeout(Duration::from_secs(5), work)
+            .await
+            .map_err(|_| Error::lost("no answer within 5 seconds"))?
+    }
+
+    /// Connects to whichever address answers first and says hello.
+    pub(crate) async fn open_control(self: &Arc<Self>, target: &Target) -> Result<(Control, Peer, SocketAddr), Error> {
+        let mut attempts = JoinSet::new();
+        let addresses: HashSet<SocketAddr> = target.addresses.iter().copied().collect();
+        for address in addresses {
+            let this = self.clone();
+            attempts.spawn(async move { this.dial(address).await.map(|(stream, id)| (stream, id, address)) });
+        }
+        let mut problem = Error::Unreachable("no address is known".into());
+        let (mut stream, id, address) = loop {
+            match attempts.join_next().await {
+                None => return Err(problem),
+                Some(Ok(Ok(found))) => {
+                    if target
+                        .id
+                        .as_ref()
+                        .is_none_or(|expected| found.1.to_string().starts_with(expected.as_str()))
+                    {
+                        break found;
+                    }
+                    problem = Error::WrongDevice;
+                }
+                Some(Ok(Err(Error::Lost(why)))) => {
+                    if !matches!(problem, Error::WrongDevice) {
+                        problem = Error::Unreachable(why);
+                    }
+                }
+                Some(Ok(Err(error))) => problem = error,
+                Some(Err(_)) => {}
+            }
+        };
+        if id == self.identity.id {
+            return Err(Error::Local("This is your own device".into()));
+        }
+        stream.write_u8(data::KIND_CONTROL).await.map_err(Error::lost)?;
+        let (control, peer) = self.greet(stream, id, address, SMALL).await?;
+        Ok((control, peer, address))
+    }
+
+    // Both directions
+
+    /// Both sides send `hello` at the same time. `limit` is for the messages after it.
+    async fn greet(
+        &self,
+        stream: Stream,
+        id: DeviceId,
+        address: SocketAddr,
+        limit: usize,
+    ) -> Result<(Control, Peer), Error> {
+        let mut control = Control::new(stream, limit);
+        let hello = Hello {
+            name: self.settings.lock().unwrap().name.clone(),
+            os: std::env::consts::OS.into(),
+            app: bs_core::VERSION.into(),
+            port: self.port,
+            addresses: own_addresses(),
+        };
+        control.send(Message::Hello(hello)).await?;
+        let hello = match timeout(FIRST_WORDS, control.receive()).await {
+            Ok(Ok(Message::Hello(hello))) => hello,
+            Ok(Ok(Message::Error { code, .. })) => return Err(Error::Declined(code)),
+            Ok(Ok(_)) => return Err(Error::protocol("a message before hello")),
+            Ok(Err(Error::Declined(code))) => {
+                _ = control
+                    .send(Message::Error {
+                        code,
+                        message: String::new(),
+                    })
+                    .await;
+                control.close().await;
+                return Err(Error::Declined(code));
+            }
+            Ok(Err(error)) => return Err(error),
+            Err(_) => return Err(Error::lost("no hello")),
+        };
+        let name = hello.shown_name();
+        let mut addresses: Vec<SocketAddr> = vec![address];
+        for ip in hello.addresses.iter().take(MAX_ADDRESSES).filter(|ip| is_useful(ip)) {
+            let other = SocketAddr::new(*ip, address.port());
+            if !addresses.contains(&other) {
+                addresses.push(other);
+            }
+        }
+        let peer = Peer {
+            id,
+            standing: self.devices().standing(id, &name),
+            name,
+            os: bs_core::filename::local_name(&hello.os).chars().take(16).collect(),
+            addresses,
+        };
+        Ok((control, peer))
+    }
+
+    // Incoming connections
+
+    async fn listen(self: Arc<Self>, listener: TcpListener, stop: CancellationToken) {
+        let unfinished = Arc::new(Semaphore::new(MAX_UNFINISHED_CONNECTIONS));
+        let mut connections = JoinSet::new();
+        loop {
+            let accepted = tokio::select! {
+                () = stop.cancelled() => break,
+                Some(_) = connections.join_next() => continue,
+                accepted = listener.accept() => accepted,
+            };
+            let Ok((socket, address)) = accepted else {
+                // Too many open files, for example. Wait instead of spinning.
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                continue;
+            };
+            // Too many strangers at the door: the newest one has to come back later.
+            let Ok(permit) = unfinished.clone().try_acquire_owned() else {
+                continue;
+            };
+            let this = self.clone();
+            connections.spawn(async move {
+                let start = async {
+                    socket.set_nodelay(true).map_err(Error::lost)?;
+                    let (mut stream, id) = this.tls.accept(socket).await?;
+                    let kind = stream.read_u8().await.map_err(Error::lost)?;
+                    let mut head = [0; 48];
+                    if kind == data::KIND_DATA {
+                        stream.read_exact(&mut head).await.map_err(Error::lost)?;
+                    }
+                    Ok::<_, Error>((stream, id, kind, head))
+                };
+                let Ok(Ok((stream, id, kind, head))) = timeout(FIRST_WORDS, start).await else {
+                    return;
+                };
+                drop(permit);
+                let limit = if kind == data::KIND_DATA {
+                    MAX_DATA_PER_DEVICE
+                } else {
+                    MAX_CONTROLS_PER_DEVICE
+                };
+                let Some(_counted) = Counted::new(&this.connections, (id, kind), limit, 1024) else {
+                    return;
+                };
+                // Errors here belong to the sender. What matters to the person arrives as an event.
+                _ = match kind {
+                    data::KIND_CONTROL => this.serve_control(stream, id, address).await,
+                    data::KIND_DATA => this.serve_data(stream, id, &head).await,
+                    _ => Ok(()),
+                };
+            });
+        }
+    }
+
+    async fn serve_data(&self, stream: Stream, id: DeviceId, head: &[u8; 48]) -> Result<(), Error> {
+        let (transfer, token) = head.split_at(16);
+        let transfer = Hex(transfer.try_into().expect("16 bytes"));
+        let token = Hex(token.try_into().expect("32 bytes"));
+        let incoming = self.receiving.lock().unwrap().get(&transfer).cloned();
+        match incoming.filter(|incoming| incoming.peer == id) {
+            Some(incoming) => incoming.serve_data(stream, token).await,
+            None => Err(Error::protocol("an unknown transfer")),
+        }
+    }
+
+    async fn serve_control(self: &Arc<Self>, stream: Stream, id: DeviceId, address: SocketAddr) -> Result<(), Error> {
+        let address = SocketAddr::new(address.ip().to_canonical(), address.port());
+        let (mut control, peer) = self.greet(stream, id, address, LARGE).await?;
+        let result = match control.receive().await {
+            Ok(Message::Offer(offer)) => self.serve_offer(&mut control, peer, offer).await,
+            Ok(Message::Text { body }) => {
+                let answer = if peer.standing.trust == Trust::Blocked {
+                    Message::Decline {
+                        reason: Reason::Declined,
+                    }
+                } else if body.len() > MAX_TEXT {
+                    Message::Decline {
+                        reason: Reason::Invalid,
+                    }
+                } else if !self.may_send_text(peer.id) {
+                    Message::Decline { reason: Reason::Busy }
+                } else {
+                    self.emit(Event::Text { peer, body });
+                    Message::Complete { failed: Vec::new() }
+                };
+                control.send(answer).await
+            }
+            // Somebody only wanted to know the name.
+            Ok(_) => Ok(()),
+            Err(error) => Err(error),
+        };
+        if let Err(Error::Declined(code)) = &result {
+            _ = control
+                .send(Message::Error {
+                    code: *code,
+                    message: String::new(),
+                })
+                .await;
+        }
+        control.close().await;
+        result
+    }
+
+    /// Nobody can bury the owner in texts.
+    fn may_send_text(&self, id: DeviceId) -> bool {
+        let mut texts = self.texts.lock().unwrap();
+        texts.retain(|(_, time)| time.elapsed() < Duration::from_secs(60));
+        let same = texts.iter().filter(|(other, _)| *other == id).count();
+        let fine = same < MAX_TEXTS_PER_DEVICE && texts.len() < MAX_TEXTS;
+        if fine {
+            texts.push((id, Instant::now()));
+        }
+        fine
+    }
+
+    async fn serve_offer(self: &Arc<Self>, control: &mut Control, peer: Peer, offer: Offer) -> Result<(), Error> {
+        control.allow(SMALL);
+        let transfer = offer.transfer;
+        if peer.standing.trust == Trust::Blocked {
+            return control
+                .send(Message::Decline {
+                    reason: Reason::Declined,
+                })
+                .await;
+        }
+        let incoming = match self.find(&peer, &offer).await {
+            Some(incoming) => incoming,
+            None => match self.ask(control, &peer, offer).await? {
+                Ok(incoming) => incoming,
+                Err(reason) => return control.send(Message::Decline { reason }).await,
+            },
+        };
+        // The newest connection wins, see `Incoming::new_session`.
+        let (token, end) = incoming.new_session();
+        let accept = Accept {
+            token,
+            files: incoming.accepted().to_vec(),
+            have: incoming.have(),
+        };
+        control.send(Message::Accept(accept)).await?;
+        self.emit(Event::Started {
+            transfer,
+            peer,
+            total: incoming.total,
+            received: incoming.received.subscribe(),
+            cancel: incoming.cancel.clone(),
+        });
+        let result = tokio::select! {
+            result = self.receive(control, &incoming) => result,
+            () = end.cancelled() => Ok(()),
+        };
+        // Data connections of this session have nothing left to do.
+        end.cancel();
+        result
+    }
+
+    /// An accepted transfer that was interrupted. The offer must be exactly the same.
+    async fn find(self: &Arc<Self>, peer: &Peer, offer: &Offer) -> Option<Arc<Incoming>> {
+        let same = |incoming: &Incoming| incoming.peer == peer.id && incoming.offer == *offer;
+        if let Some(incoming) = self.receiving.lock().unwrap().get(&offer.transfer) {
+            return same(incoming).then(|| incoming.clone());
+        }
+        let (this, transfer) = (self.clone(), offer.transfer);
+        let restored = tokio::task::spawn_blocking(move || {
+            let plans = journal::plans(&this.notes);
+            let plan = plans
+                .into_iter()
+                .find(|plan| plan.offer.as_ref().is_some_and(|o| o.transfer == transfer))?;
+            Incoming::restore(plan, &this.notes)
+        });
+        let incoming = Arc::new(restored.await.ok()??);
+        if !same(&incoming) {
+            return None;
+        }
+        Some(
+            self.receiving
+                .lock()
+                .unwrap()
+                .entry(transfer)
+                .or_insert(incoming)
+                .clone(),
+        )
+    }
+
+    /// Asks the person, or decides alone for trusted devices.
+    async fn ask(
+        self: &Arc<Self>,
+        control: &mut Control,
+        peer: &Peer,
+        offer: Offer,
+    ) -> Result<Result<Arc<Incoming>, Reason>, Error> {
+        let transfer = offer.transfer;
+        let paths = match incoming::check_offer(&offer) {
+            Ok(paths) => paths,
+            Err(reason) => return Ok(Err(reason)),
+        };
+        // Another device cannot take over a running transfer by guessing its ID.
+        if self.receiving.lock().unwrap().contains_key(&transfer) {
+            return Ok(Err(Reason::Invalid));
+        }
+        let Some(_counted) = Counted::new(&self.offers, peer.id, MAX_OFFERS_PER_DEVICE, MAX_OFFERS) else {
+            return Ok(Err(Reason::Busy));
+        };
+        let folder = self.folder();
+        let answer = if peer.standing.trust == Trust::Trusted {
+            Answer::Accept {
+                files: None,
+                folder: None,
+            }
+        } else {
+            let files = (0..)
+                .zip(&offer.files)
+                .zip(&paths)
+                .map(|((id, file), path)| OfferedFile {
+                    id,
+                    path: path.parts().join("/"),
+                    size: file.size,
+                    dir: file.dir,
+                });
+            let (answer, decision) = oneshot::channel();
+            self.emit(Event::Offer(Offered {
+                transfer,
+                peer: peer.clone(),
+                files: files.collect(),
+                total: offer.files.iter().map(crate::message::File::expected).sum(),
+                free: existing(&folder).and_then(platform::free_space),
+                folder: folder.clone(),
+                answer,
+            }));
+            let decision = tokio::select! {
+                decision = decision => Ok(decision.unwrap_or(Answer::Decline)),
+                () = tokio::time::sleep(ANSWER_TIME) => Err(Ok(Reason::Expired)),
+                message = control.receive() => Err(Err(match message {
+                    Ok(_) => Error::Cancelled { by_other: true },
+                    Err(error) => error,
+                })),
+            };
+            match decision {
+                Ok(answer) => answer,
+                Err(gone) => {
+                    self.emit(Event::OfferGone { transfer });
+                    return gone.map(Err);
+                }
+            }
+        };
+        let Answer::Accept { files, folder: chosen } = answer else {
+            return Ok(Err(Reason::Declined));
+        };
+        let folder = chosen.unwrap_or(folder);
+        let everything = || (0..offer.files.len() as u32).collect();
+        let accepted = incoming::choose(files.unwrap_or_else(everything), offer.files.len());
+        let needed: u64 = incoming::ids(&accepted, offer.files.len())
+            .map(|id| offer.files[id as usize].expected())
+            .sum();
+        if existing(&folder)
+            .and_then(platform::free_space)
+            .is_some_and(|free| free < needed)
+        {
+            let reason = format!("There is not enough free space in {}", folder.display());
+            self.emit(Event::Failed { transfer, reason });
+            return Ok(Err(Reason::NoSpace));
+        }
+        self.remember(peer);
+        let (id, name, notes) = (peer.id, peer.name.clone(), self.notes.clone());
+        let created = tokio::task::spawn_blocking(move || Incoming::create(id, name, offer, accepted, folder, &notes));
+        match created.await {
+            Ok(Ok(incoming)) => {
+                let incoming = Arc::new(incoming);
+                self.receiving.lock().unwrap().insert(transfer, incoming.clone());
+                Ok(Ok(incoming))
+            }
+            Ok(Err(error)) => {
+                self.emit(Event::Failed {
+                    transfer,
+                    reason: error.to_string(),
+                });
+                Ok(Err(Reason::Failed))
+            }
+            Err(_) => Ok(Err(Reason::Failed)),
+        }
+    }
+
+    /// Follows an accepted transfer on the control connection.
+    async fn receive(self: &Arc<Self>, control: &mut Control, incoming: &Arc<Incoming>) -> Result<(), Error> {
+        let mut progress = incoming.received.subscribe();
+        // After a break the sender wants to know at once how much is there.
+        progress.mark_changed();
+        let mut tick = tokio::time::interval(Duration::from_millis(500));
+        loop {
+            tokio::select! {
+                message = control.receive() => match message {
+                    Ok(Message::Finish) => match incoming.result() {
+                        None => control.send(Message::Missing { have: incoming.have() }).await?,
+                        Some(failed) => {
+                            let bytes = *progress.borrow_and_update();
+                            self.finished(incoming, &failed, bytes);
+                            control.send(Message::Progress { bytes }).await?;
+                            return control.send(Message::Complete { failed }).await;
+                        }
+                    },
+                    Ok(Message::Skip { file, reason }) => {
+                        incoming.fail(file, &bs_core::filename::local_name(&reason));
+                    }
+                    Ok(Message::Cancel) => {
+                        self.gave_up(incoming, &Error::Cancelled { by_other: true }).await;
+                        return Ok(());
+                    }
+                    Ok(_) => {
+                        let error = Error::protocol("a message at the wrong time");
+                        self.gave_up(incoming, &error).await;
+                        return Err(error);
+                    }
+                    Err(error) => {
+                        incoming.flush_notes();
+                        self.emit(Event::Paused { transfer: incoming.transfer() });
+                        self.forget_later(incoming);
+                        return Err(error);
+                    }
+                },
+                _ = tick.tick() => {
+                    if progress.has_changed().unwrap_or(false) {
+                        incoming.flush_notes();
+                        let bytes = *progress.borrow_and_update();
+                        control.send(Message::Progress { bytes }).await?;
+                    }
+                }
+                () = incoming.cancel.cancelled() => {
+                    control.send(Message::Cancel).await?;
+                    self.gave_up(incoming, &Error::Cancelled { by_other: false }).await;
+                    return Ok(());
+                }
+                () = incoming.broke.cancelled() => {
+                    let error = incoming.broken.get().expect("set before");
+                    let message = Message::Error { code: Reason::NoSpace, message: "The disk there is full".into() };
+                    _ = control.send(message).await;
+                    self.gave_up(incoming, error).await;
+                    return Ok(());
+                }
+            }
+        }
+    }
+
+    fn finished(&self, incoming: &Incoming, failed: &[crate::message::Failure], bytes: u64) {
+        self.receiving.lock().unwrap().remove(&incoming.transfer());
+        let failed: Vec<_> = failed
+            .iter()
+            .map(|f| (incoming.offer.files[f.file as usize].path.clone(), f.reason.clone()))
+            .map(|(path, reason)| {
+                (
+                    bs_core::filename::SafePath::parse(&path).map_or(path, |p| p.parts().join("/")),
+                    reason,
+                )
+            })
+            .collect();
+        let files = incoming.accepted_files().count() - failed.len();
+        let problem = (!failed.is_empty()).then(|| format!("{} files did not arrive", failed.len()));
+        self.record(incoming, bytes, problem);
+        incoming.close();
+        self.emit(Event::Received(Received {
+            transfer: incoming.transfer(),
+            peer_name: incoming.peer_name.clone(),
+            files,
+            bytes,
+            folder: incoming.folder.clone(),
+            failed,
+        }));
+    }
+
+    async fn gave_up(&self, incoming: &Arc<Incoming>, error: &Error) {
+        self.receiving.lock().unwrap().remove(&incoming.transfer());
+        let bytes = *incoming.received.borrow();
+        self.record(incoming, bytes, Some(error.to_string()));
+        let cleaned = incoming.clone();
+        _ = tokio::task::spawn_blocking(move || cleaned.discard()).await;
+        self.emit(Event::Failed {
+            transfer: incoming.transfer(),
+            reason: error.to_string(),
+        });
+    }
+
+    fn record(&self, incoming: &Incoming, bytes: u64, problem: Option<String>) {
+        let names = incoming
+            .accepted_files()
+            .take(bs_core::history::MAX_NAMES)
+            .map(|file| file.path.clone());
+        self.write_history(Entry {
+            time: bs_core::now_ms(),
+            direction: Direction::Received,
+            device: incoming.peer.to_string(),
+            device_name: incoming.peer_name.clone(),
+            names: names.collect(),
+            files: incoming.accepted_files().count(),
+            bytes,
+            sources: Vec::new(),
+            folder: Some(incoming.folder.clone()),
+            problem,
+        });
+    }
+
+    /// Deletes unfinished data if the sender does not come back within a day.
+    fn forget_later(self: &Arc<Self>, incoming: &Arc<Incoming>) {
+        let (this, incoming) = (Arc::downgrade(self), Arc::downgrade(incoming));
+        tokio::spawn(async move {
+            let Some(before) = incoming.upgrade().map(|incoming| *incoming.received.borrow()) else {
+                return;
+            };
+            tokio::time::sleep(KEEP_UNFINISHED).await;
+            let (Some(this), Some(incoming)) = (this.upgrade(), incoming.upgrade()) else {
+                return;
+            };
+            if *incoming.received.borrow() == before {
+                this.gave_up(&incoming, &Error::lost("the sender did not come back"))
+                    .await;
+            }
+        });
+    }
+
+    fn remove_old_notes(&self) {
+        let oldest = bs_core::now_ms() - KEEP_UNFINISHED.as_millis() as i64;
+        for plan in journal::plans(&self.notes)
+            .into_iter()
+            .filter(|plan| plan.created < oldest)
+        {
+            if let Some(incoming) = Incoming::restore(plan, &self.notes) {
+                incoming.discard();
+            }
+        }
+    }
+}
+
+/// The folder, or the closest one above it that exists already.
+fn existing(folder: &std::path::Path) -> Option<&std::path::Path> {
+    folder.ancestors().find(|folder| folder.is_dir())
+}
+
+fn is_useful(ip: &IpAddr) -> bool {
+    let link_local = matches!(ip, IpAddr::V6(v6) if v6.is_unicast_link_local());
+    !(ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() || link_local)
+}
+
+/// Addresses of this device on its networks.
+fn own_addresses() -> Vec<IpAddr> {
+    let interfaces = if_addrs::get_if_addrs().unwrap_or_default();
+    let mut addresses: Vec<IpAddr> = interfaces.iter().map(|i| i.ip()).filter(is_useful).collect();
+    addresses.sort_unstable();
+    addresses.dedup();
+    addresses.truncate(MAX_ADDRESSES);
+    addresses
+}
