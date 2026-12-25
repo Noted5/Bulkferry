@@ -1,0 +1,178 @@
+//! The icon next to the clock and its menu.
+
+use crate::agent::Handle;
+use bs_ipc::{Command, Place, Show, State};
+use logo::{BLUE, Mark};
+use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, IDYES, MB_ICONWARNING, MB_YESNO, SM_CXSMICON};
+
+#[path = "../../../../assets/logo.rs"]
+pub mod logo;
+
+/// The part of the state that the tray shows.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct View {
+    online: bool,
+    wants_online: bool,
+    problem: Option<String>,
+    waiting: usize,
+    /// IDs of the transfers that are not over.
+    running: Vec<String>,
+}
+
+impl View {
+    pub fn new(state: &State) -> Self {
+        let running = state.transfers.iter().filter(|transfer| !transfer.stage.is_over());
+        Self {
+            online: state.online,
+            wants_online: state.settings.online,
+            problem: state.problem.clone(),
+            waiting: state.offers.len(),
+            running: running.map(|transfer| transfer.id.clone()).collect(),
+        }
+    }
+
+    fn words(&self) -> String {
+        let state = match self {
+            Self { waiting: 1.., .. } => "Somebody wants to send you files".to_owned(),
+            Self { running, .. } if running.len() == 1 => "1 transfer is running".into(),
+            Self { running, .. } if !running.is_empty() => format!("{} transfers are running", running.len()),
+            Self {
+                problem: Some(problem), ..
+            } => problem.clone(),
+            Self { online: true, .. } => "Online".into(),
+            _ => "Offline".into(),
+        };
+        // Windows cuts longer texts off.
+        format!("BulkShare: {state}").chars().take(120).collect()
+    }
+
+    fn mark(&self, light: bool) -> Mark {
+        let plain = if light { [20, 20, 20, 255] } else { [255, 255, 255, 255] };
+        let slabs = if self.online || !self.running.is_empty() {
+            plain
+        } else {
+            [plain[0], plain[1], plain[2], 110]
+        };
+        let attention = self.waiting > 0 || self.problem.is_some();
+        Mark {
+            back: None,
+            slabs,
+            middle: if self.running.is_empty() { slabs } else { BLUE },
+            dot: attention.then_some([0xF5, 0x9E, 0x0B, 255]),
+        }
+    }
+}
+
+pub struct Tray {
+    agent: Handle,
+    icon: TrayIcon,
+    view: View,
+    /// What the icon shows now, and on which colour.
+    drawn: Option<(View, bool)>,
+    online: CheckMenuItem,
+    send: MenuItem,
+    active: MenuItem,
+    settings: MenuItem,
+    quit: MenuItem,
+}
+
+/// The taskbar has its own setting, separate from the one for apps.
+fn light() -> bool {
+    windows_registry::CURRENT_USER
+        .open(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
+        .and_then(|key| key.get_u32("SystemUsesLightTheme"))
+        .is_ok_and(|light| light == 1)
+}
+
+impl Tray {
+    pub fn new(agent: Handle) -> Result<Self, Box<dyn std::error::Error>> {
+        let online = CheckMenuItem::new("Online", true, true, None);
+        let send = MenuItem::new("Send files...", true, None);
+        let active = MenuItem::new("Active transfers", true, None);
+        let settings = MenuItem::new("Settings", true, None);
+        let quit = MenuItem::new("Quit BulkShare", true, None);
+        let menu = Menu::new();
+        menu.append_items(&[
+            &online,
+            &PredefinedMenuItem::separator(),
+            &send,
+            &active,
+            &settings,
+            &PredefinedMenuItem::separator(),
+            &quit,
+        ])?;
+        let icon = TrayIconBuilder::new()
+            .with_menu(Box::new(menu))
+            .with_menu_on_left_click(false)
+            .build()?;
+        Ok(Self {
+            agent,
+            icon,
+            view: View::default(),
+            drawn: None,
+            online,
+            send,
+            active,
+            settings,
+            quit,
+        })
+    }
+
+    pub fn show(&mut self, view: &View) {
+        let now = (view.clone(), light());
+        if self.drawn.as_ref() == Some(&now) {
+            return;
+        }
+        // SAFETY: only reads a number.
+        let size = unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16) as u32;
+        let icon = Icon::from_rgba(logo::draw(size, &view.mark(now.1)), size, size);
+        _ = self.icon.set_icon(icon.ok());
+        _ = self.icon.set_tooltip(Some(view.words()));
+        self.online.set_checked(view.wants_online);
+        self.active.set_enabled(!view.running.is_empty());
+        self.view = view.clone();
+        self.drawn = Some(now);
+    }
+
+    /// Clicks since the last call.
+    pub fn events(&mut self) {
+        while let Ok(event) = TrayIconEvent::receiver().try_recv() {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                self.agent.send(Command::Open(Show::Home, Place::Tray));
+            }
+        }
+        while let Ok(MenuEvent { id }) = MenuEvent::receiver().try_recv() {
+            let open = |show| Command::Open(show, Place::Tray);
+            let command = if id == *self.online.id() {
+                Command::Online(!self.view.wants_online)
+            } else if id == *self.send.id() {
+                open(Show::Home)
+            } else if id == *self.active.id() {
+                open(Show::Transfer(match self.view.running.as_slice() {
+                    [one] => Some(one.clone()),
+                    _ => None,
+                }))
+            } else if id == *self.settings.id() {
+                open(Show::Settings)
+            } else if id == *self.quit.id() && self.may_quit() {
+                Command::Quit
+            } else {
+                continue;
+            };
+            self.agent.send(command);
+        }
+    }
+
+    fn may_quit(&self) -> bool {
+        let question = "Files are still on their way. Quit anyway?\n\nIf both sides start BulkShare again \
+                        within a day, sending the same files again continues where it stopped.";
+        self.view.running.is_empty() || super::say(question, MB_YESNO | MB_ICONWARNING) == IDYES
+    }
+}

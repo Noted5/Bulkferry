@@ -35,4 +35,4 @@ Arc's real components in WebView2 were tried first. Medians of 7 to 10 starts. T
 
 ## Not tested
 
-Windows 10, high contrast, a real screen reader, display scaling above 100 %, and dropping real files by hand.
+High contrast, a real screen reader, display scaling above 100 %, and dropping real files by hand.

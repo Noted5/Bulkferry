@@ -106,6 +106,7 @@ pub fn yes(offer: Offered) {
     _ = offer.answer.send(Answer::Accept {
         files: None,
         folder: None,
+        replace: false,
     });
 }
 

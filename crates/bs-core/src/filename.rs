@@ -5,6 +5,7 @@
 
 use std::fmt;
 use std::path::{Path, PathBuf};
+use unicode_normalization::UnicodeNormalization as _;
 
 const MAX_PATH_BYTES: usize = 4096;
 const MAX_DEPTH: usize = 65;
@@ -77,7 +78,8 @@ impl SafePath {
 /// and that shows what it really is.
 pub fn local_name(part: &str) -> String {
     let mut name = String::with_capacity(part.len());
-    for c in part.chars() {
+    // macOS often stores "ü" as "u" plus dots. Other systems see that as a different name.
+    for c in part.nfc() {
         match c {
             // These reorder text, so "exe.jpg" could really be "gpj.exe".
             '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' => {
@@ -267,6 +269,12 @@ mod tests {
     }
 
     #[test]
+    fn letters_from_macos_are_put_together() {
+        assert_eq!(local_name("Mu\u{308}ll.txt"), "Müll.txt");
+        assert_eq!(local_name("か\u{3099}.txt"), "が.txt");
+    }
+
+    #[test]
     fn direction_characters_become_visible() {
         assert_eq!(local_name("holiday\u{202E}gpj.exe"), "holiday[U+202E]gpj.exe");
     }
@@ -314,7 +322,7 @@ mod tests {
 
         #[test]
         fn accepted_paths_are_always_safe_with_nasty_parts(
-            parts in proptest::collection::vec("(\\.\\.|\\.|CON|nul|[a-c. ]{0,4}|[:/\\\\\u{202E}*?\u{0}-\u{1F}]|é{100,130}){1,3}", 1..5)
+            parts in proptest::collection::vec("(\\.\\.|\\.|CON|nul|[eu<]\u{338}?\u{308}|[a-c. ]{0,4}|[:/\\\\\u{202E}*?\u{0}-\u{1F}]|é{100,130}){1,3}", 1..5)
         ) {
             check(&parts.join("/"));
         }

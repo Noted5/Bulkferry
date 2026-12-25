@@ -1,0 +1,73 @@
+//! The part of BulkShare that always runs. It works the same on every system.
+//! Everything that a system does in its own way goes through [`Host`].
+
+mod agent;
+mod server;
+mod transfers;
+#[cfg(windows)]
+pub mod windows;
+
+pub use agent::{Handle, Options, Problem, start};
+
+use bs_core::settings::Happening;
+use bs_ipc::State;
+use std::path::Path;
+
+/// What the agent needs from the system around it. The calls come from one thread and must be quick.
+pub trait Host: Send + 'static {
+    /// Starts the window program. It connects back by itself.
+    /// `front` allows it to take the keyboard, because the person asked for it.
+    fn open_window(&mut self, _front: bool) -> Result<(), String> {
+        Ok(())
+    }
+    /// Allows the window program to come to the front.
+    fn hand_over(&mut self, _process: u32) {}
+    /// Something changed, for the tray icon.
+    fn changed(&mut self, _state: &State) {}
+    fn notify(&mut self, _note: Note) {}
+    /// Takes a notification back.
+    fn withdraw(&mut self, _id: &str) {}
+    /// `volume` is 0 to 100.
+    fn play(&mut self, _what: Happening, _volume: u8) {}
+    /// A full-screen program or a presentation must not be disturbed.
+    fn busy(&self) -> bool {
+        false
+    }
+    /// Shows a file or folder in the file manager.
+    fn reveal(&mut self, _path: &Path) -> Result<(), String> {
+        Err("This does not work on this system yet".into())
+    }
+    fn autostart(&self) -> bool {
+        false
+    }
+    fn set_autostart(&mut self, _on: bool) -> Result<(), String> {
+        Err("This does not work on this system yet".into())
+    }
+    /// Whether the right-click entry is there and complete.
+    fn menu(&self) -> bool {
+        false
+    }
+    fn set_menu(&mut self, _on: bool) -> Result<(), String> {
+        Err("This does not work on this system yet".into())
+    }
+    /// Everything has stopped.
+    fn quit(&mut self) {}
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Note {
+    /// ID of the offer, transfer or text.
+    pub id: String,
+    pub title: String,
+    pub body: String,
+    pub buttons: Buttons,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Buttons {
+    None,
+    /// Accept, Decline and Show.
+    Offer,
+    OpenFolder,
+    Retry,
+}

@@ -29,7 +29,7 @@ pub struct Entry {
     /// What was selected on this device, for "Send again". Empty for received files.
     #[serde(default)]
     pub sources: Vec<PathBuf>,
-    /// Folder with the received files.
+    /// A received file or folder, or the folder around it, to show it again.
     #[serde(default)]
     pub folder: Option<PathBuf>,
     /// `None` if everything worked.

@@ -17,7 +17,7 @@ use bs_core::zip_stream;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -64,6 +64,8 @@ pub struct Report {
     pub peer: Peer,
     pub files: usize,
     pub bytes: u64,
+    /// Part of `bytes` that was there already, from an attempt before this one.
+    pub resumed: u64,
     /// Path and reason of every file that did not arrive.
     pub failed: Vec<(String, String)>,
     /// Time since the other person accepted.
@@ -73,6 +75,8 @@ pub struct Report {
 /// A running transfer.
 pub struct Outgoing {
     pub progress: watch::Receiver<Progress>,
+    /// Position in the list of the file that is being read.
+    pub current: Arc<AtomicU32>,
     pub cancel: CancellationToken,
     pub result: JoinHandle<Result<Report, Error>>,
 }
@@ -89,21 +93,24 @@ impl Outgoing {
         };
         let (progress, watch) = watch::channel(first);
         let stop = cancel.clone();
+        let current = Arc::<AtomicU32>::default();
+        let reading = current.clone();
         let result = tokio::spawn(async move {
             match what {
                 What::Text(text) => send_text(&node, &target, text, &progress, &stop).await,
                 What::Files(files) => {
-                    let job = Job::new(node, target, files, None, selected, progress, stop)?;
+                    let job = Job::new(node, target, files, None, selected, progress, stop, reading)?;
                     job.run().await
                 }
                 What::Zip(name, files) => {
-                    let job = Job::new(node, target, files, Some(name), selected, progress, stop)?;
+                    let job = Job::new(node, target, files, Some(name), selected, progress, stop, reading)?;
                     job.run().await
                 }
             }
         });
         Self {
             progress: watch,
+            current,
             cancel,
             result,
         }
@@ -137,6 +144,7 @@ async fn send_text(
             peer,
             files: 0,
             bytes: body.len() as u64,
+            resumed: 0,
             failed: Vec::new(),
             time: started.elapsed(),
         })
@@ -174,6 +182,7 @@ struct Files {
     sources: Vec<Source>,
     zip: bool,
     offered: Vec<File>,
+    current: Arc<AtomicU32>,
 }
 
 impl Files {
@@ -192,6 +201,7 @@ impl Drop for Running<'_> {
 }
 
 impl Job {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         node: Arc<Inner>,
         target: Target,
@@ -200,6 +210,7 @@ impl Job {
         selected: Vec<PathBuf>,
         progress: watch::Sender<Progress>,
         cancel: CancellationToken,
+        current: Arc<AtomicU32>,
     ) -> Result<Self, Error> {
         if sources.is_empty() {
             return Err(Error::Local("There is nothing to send".into()));
@@ -240,6 +251,7 @@ impl Job {
             sources,
             zip: zip.is_some(),
             offered,
+            current,
         });
         progress.send_modify(|p| p.total = files.total());
         Ok(Self {
@@ -257,6 +269,7 @@ impl Job {
         let mut state = Attempt {
             peer: None,
             accepted: None,
+            resumed: 0,
             best: 0,
             gained: Instant::now(),
         };
@@ -395,7 +408,8 @@ impl Job {
             other => return Err(unexpected(other)),
         };
         control.allow(SMALL);
-        if state.accepted.is_none() {
+        let first = state.accepted.is_none();
+        if first {
             state.accepted = Some(Instant::now());
             self.node.remember(peer);
         }
@@ -406,15 +420,19 @@ impl Job {
             have,
         } = accept;
         let wanted: Vec<u32> = crate::incoming::ids(&accepted, self.files.offered.len()).collect();
-        let total = wanted
+        let total: u64 = wanted
             .iter()
             .map(|&id| self.files.offered[id as usize].expected())
             .sum();
-        self.progress
-            .send_modify(|p| (p.phase, p.total) = (Phase::Sending, total));
-
         let queue = Arc::new(Queue::default());
         queue.fill(&self.files, &wanted, &have);
+        if first {
+            state.resumed = total.saturating_sub(queue.bytes(&self.files));
+            state.best = state.resumed;
+        }
+        self.progress
+            .send_modify(|p| (p.phase, p.total, p.bytes) = (Phase::Sending, total, p.bytes.max(state.best)));
+
         let road = Road {
             node: self.node.clone(),
             id: peer.id,
@@ -470,6 +488,7 @@ impl Job {
             peer: peer.clone(),
             files: wanted.len() - failed.len().min(wanted.len()),
             bytes: state.best,
+            resumed: state.resumed,
             failed,
             time: state.accepted.map_or(Duration::ZERO, |accepted| accepted.elapsed()),
         }
@@ -546,6 +565,7 @@ impl Job {
 struct Attempt {
     peer: Option<Peer>,
     accepted: Option<Instant>,
+    resumed: u64,
     /// Most bytes the other side has confirmed.
     best: u64,
     gained: Instant,
@@ -803,6 +823,7 @@ struct Reader<'a> {
 impl Reader<'_> {
     fn run(&mut self) {
         while let Some((id, block)) = self.queue.next() {
+            self.files.current.store(id, Ordering::Relaxed);
             let result = if self.files.zip {
                 self.zip(id)
             } else {

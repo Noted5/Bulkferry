@@ -11,7 +11,7 @@ use bs_core::{dirs, store};
 use bs_lan::discovery::{Change, Discovery};
 use bs_lan::{Config, Event, Listen, Node, Target};
 use clap::{Args, Parser, Subcommand};
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -240,19 +240,6 @@ async fn nearby(time: Duration) -> Result<(), Problem> {
 
 /// Turns what somebody typed after `--to` into addresses.
 async fn resolve(node: &Node, text: &str) -> Result<Target, Problem> {
-    if let Ok(address) = text.parse::<SocketAddr>() {
-        return Ok(Target {
-            addresses: vec![address],
-            id: None,
-        });
-    }
-    let port = bs_core::settings::DEFAULT_PORT;
-    if let Ok(address) = text.parse::<IpAddr>() {
-        return Ok(Target {
-            addresses: vec![(address, port).into()],
-            id: None,
-        });
-    }
     let id = text.to_lowercase();
     if matches!(id.len(), 16 | 64) && id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         let discovery = Discovery::new(node.id())?;
@@ -276,16 +263,5 @@ async fn resolve(node: &Node, text: &str) -> Result<Target, Problem> {
             .flatten()
             .ok_or(format!("{text} was not found. Is it online? Try its IP address"))?);
     }
-    let named = if text.contains(':') {
-        text.to_owned()
-    } else {
-        format!("{text}:{port}")
-    };
-    let addresses = tokio::net::lookup_host(named)
-        .await
-        .map_err(|_| format!("There is no device called {text}"))?;
-    Ok(Target {
-        addresses: addresses.collect(),
-        id: None,
-    })
+    Ok(Target::from_address(text).await?)
 }

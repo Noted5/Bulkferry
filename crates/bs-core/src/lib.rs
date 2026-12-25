@@ -4,9 +4,11 @@ pub mod devices;
 pub mod dirs;
 pub mod filename;
 pub mod history;
+pub mod kind;
 pub mod settings;
 pub mod sources;
 pub mod store;
+pub mod text;
 pub mod zip_stream;
 
 /// Name shown to people.

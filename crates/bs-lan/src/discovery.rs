@@ -25,8 +25,11 @@ pub struct Search {
 
 impl Discovery {
     pub fn new(own: DeviceId) -> Result<Self, Error> {
+        let daemon = ServiceDaemon::new().map_err(problem)?;
+        // Looks for new network addresses. The usual 5 seconds would keep an idle computer awake.
+        daemon.set_ip_check_interval(60).map_err(problem)?;
         Ok(Self {
-            daemon: ServiceDaemon::new().map_err(problem)?,
+            daemon,
             own: own.short(),
         })
     }
@@ -38,6 +41,11 @@ impl Discovery {
         let host = format!("bulkshare-{}.local.", self.own);
         let service = ServiceInfo::new(SERVICE_TYPE, &self.own, &host, "", port, &text[..]).map_err(problem)?;
         self.daemon.register(service.enable_addr_auto()).map_err(problem)
+    }
+
+    /// Takes the announcement back.
+    pub fn silence(&self) {
+        _ = self.daemon.unregister(&format!("{}.{SERVICE_TYPE}", self.own));
     }
 
     pub fn search(&self) -> Result<Search, Error> {

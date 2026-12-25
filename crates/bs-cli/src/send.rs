@@ -143,13 +143,16 @@ pub async fn follow(outgoing: Vec<Outgoing>) -> Vec<Option<Report>> {
         let name = name(&outgoing);
         reports.push(match outgoing.result.await {
             Ok(Ok(report)) => {
-                let speed = report.bytes as f64 / report.time.as_secs_f64().max(0.001);
+                let speed = (report.bytes - report.resumed) as f64 / report.time.as_secs_f64().max(0.001);
                 let (size, seconds) = (show::size(report.bytes), report.time.as_secs_f64());
                 println!(
                     "{name}: {} files, {size} in {seconds:.2} s, {}/s",
                     report.files,
                     show::size(speed as u64)
                 );
+                if report.resumed > 0 {
+                    println!("  {} of it were there already", show::size(report.resumed));
+                }
                 for (path, reason) in &report.failed {
                     println!("  not sent: {path}: {reason}");
                 }

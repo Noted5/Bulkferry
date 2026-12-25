@@ -34,6 +34,9 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+      # The final build links differently from the one for development
+      - if: runner.os == 'Windows'
+        run: cargo test --release --workspace --locked --test windows_10
 
   dependencies:
     runs-on: ubuntu-latest

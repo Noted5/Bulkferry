@@ -49,8 +49,8 @@ async fn files_and_folders_arrive_complete() {
 
     let report = finish(outgoing).await.unwrap();
     assert_eq!(
-        (report.files, report.bytes, report.failed.len()),
-        (5, (5 * MB + 22) as u64, 0)
+        (report.files, report.bytes, report.resumed, report.failed.len()),
+        (5, (5 * MB + 22) as u64, 0, 0)
     );
     let received = receiver.received().await;
     assert_eq!(
@@ -104,6 +104,7 @@ async fn the_answer_decides() {
     _ = offer.answer.send(Answer::Accept {
         files: Some(vec![3, 1, 3, 99]),
         folder: Some(folder.clone()),
+        replace: false,
     });
     assert_eq!(finish(outgoing).await.unwrap().files, 2);
     receiver.received().await;
@@ -119,6 +120,7 @@ async fn the_answer_decides() {
     _ = offer.answer.send(Answer::Accept {
         files: Some(vec![]),
         folder: None,
+        replace: false,
     });
     assert_eq!(finish(outgoing).await.unwrap().files, 0);
 }
@@ -239,6 +241,9 @@ async fn a_transfer_survives_a_restart_of_both_sides() {
     assert!(report.failed.is_empty());
     receiver.received().await;
     assert_eq!(list(&receiver.downloads()), list(&from));
+    assert_eq!(report.bytes, 83 * MB as u64 + 10);
+    let resumed = report.resumed / MB as u64;
+    assert!((25..83).contains(&resumed), "{resumed} MB were there already");
     let carried = wire.carried.load(Ordering::Relaxed);
     assert!(carried < 60 * MB as u64, "sent {} MB again", carried / MB as u64);
 }
@@ -395,4 +400,122 @@ async fn several_receivers_and_a_speed_limit() {
     first.received().await;
     second.received().await;
     assert_eq!(list(&first.downloads()), list(&second.downloads()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn files_are_sorted_replaced_or_kept() {
+    use bs_core::settings::{Settings, Sort};
+    let (dir, sender, mut receiver) = pair().await;
+    let from = dir.path().join("from");
+    let paths = [
+        write(&from, "photo.jpg", 100),
+        write(&from, "notes.xyz", 5),
+        write(&from, "Trip/film.mp4", 50),
+    ];
+    let paths = [paths[0].clone(), paths[1].clone(), from.join("Trip")];
+    let base = receiver.downloads();
+    let settings = |sort| Settings {
+        name: "Receiver".into(),
+        download_dir: Some(base.clone()),
+        sort,
+        ..Settings::default()
+    };
+    let content = |name: &str| std::fs::read(base.join(name)).map_or(0, |bytes| bytes.len());
+
+    receiver.node.set_settings(settings(Sort::Type));
+    for (replace, taken) in [(false, 0), (true, 3), (false, 3)] {
+        let outgoing = sender.node.send(receiver.target(), files(&paths), vec![]);
+        let offer = receiver.offer().await;
+        assert_eq!(offer.taken, taken);
+        std::fs::write(base.join("Pictures/photo.jpg"), "old").ok();
+        _ = offer.answer.send(Answer::Accept {
+            files: None,
+            folder: None,
+            replace,
+        });
+        finish(outgoing).await.unwrap();
+        let received = receiver.received().await;
+        assert_eq!((received.files, received.failed.len()), (3, 0));
+        assert!(received.saved.starts_with(&base) && received.saved.exists());
+        assert_eq!(content("Pictures/photo (2).jpg") > 0, taken == 3 && !replace);
+        // The third round keeps the old picture and adds a second one.
+        assert_eq!(
+            content("Pictures/photo.jpg"),
+            if replace || taken == 0 { 100 } else { 3 }
+        );
+        assert_eq!((content("Other/notes.xyz"), content("Trip/film.mp4")), (5, 50));
+    }
+
+    // A folder that somebody picked by hand is used as it is.
+    let outgoing = sender.node.send(receiver.target(), files(&paths[..1]), vec![]);
+    let mut offer = receiver.offer().await;
+    let other = dir.path().join("other");
+    offer.choose_folder(other.clone());
+    assert_eq!((offer.taken, &offer.folder), (0, &other));
+    _ = offer.answer.send(Answer::Accept {
+        files: None,
+        folder: Some(other.clone()),
+        replace: false,
+    });
+    finish(outgoing).await.unwrap();
+    assert_eq!(receiver.received().await.saved, other.join("photo.jpg"));
+
+    receiver.node.set_settings(settings(Sort::Date));
+    let outgoing = sender.node.send(receiver.target(), files(&paths[..1]), vec![]);
+    yes(receiver.offer().await);
+    finish(outgoing).await.unwrap();
+    let day = receiver.received().await.folder;
+    assert_eq!(
+        (day.parent(), day.join("photo.jpg").exists()),
+        (Some(base.as_path()), true)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_can_change_while_it_runs() {
+    use bs_core::settings::Settings;
+    use bs_lan::Listen;
+    let (dir, sender, mut receiver) = pair().await;
+    let mut picture = b"\xFF\xD8\xFF".to_vec();
+    picture.resize(60_000, 7);
+    receiver.node.set_picture(Some(&picture));
+    let target = receiver.target();
+    let peer = sender.node.look(&target).await.unwrap();
+    assert_eq!(peer.picture.as_deref(), Some(&picture[..]));
+    receiver.node.set_picture(Some(b"<svg onload='bad()'/>"));
+    assert_eq!(sender.node.look(&target).await.unwrap().picture, None);
+
+    receiver.node.set_picture(Some(&picture));
+    let port = receiver.node.port();
+    receiver.node.set_settings(Settings {
+        name: "Secret name".into(),
+        anonymous: true,
+        port,
+        download_dir: Some(receiver.downloads()),
+        ..Settings::default()
+    });
+    let peer = sender.node.look(&target).await.unwrap();
+    assert_eq!((peer.name.as_str(), peer.picture.is_none()), ("Anonymous", true));
+
+    receiver.node.listen(Listen::Off).await.unwrap();
+    assert_eq!(receiver.node.port(), 0);
+    assert!(sender.node.look(&target).await.is_err());
+    receiver.node.listen(Listen::Only(HERE)).await.unwrap();
+    assert_eq!(receiver.node.port(), port);
+
+    // Offline in the middle of a transfer only pauses it.
+    let big = write(dir.path(), "big.bin", 40 * MB);
+    sender.node.set_speed_limit(Some(30 * MB as u64));
+    let mut outgoing = sender.node.send(target, files(&[big]), vec![]);
+    yes(receiver.offer().await);
+    outgoing.progress.wait_for(|p| p.bytes > 5 * MB as u64).await.unwrap();
+    receiver.node.listen(Listen::Off).await.unwrap();
+    outgoing
+        .progress
+        .wait_for(|p| p.phase == Phase::Reconnecting)
+        .await
+        .unwrap();
+    receiver.node.listen(Listen::Only(HERE)).await.unwrap();
+    finish(outgoing).await.unwrap();
+    assert_eq!(receiver.received().await.bytes, 40 * MB as u64);
 }

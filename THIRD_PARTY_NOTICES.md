@@ -15,7 +15,19 @@ The libraries that BulkShare uses directly:
 | zip, flate2, zlib-rs | Zip files | MIT, Apache-2.0 and Zlib |
 | jiff | Local time | MIT or Unlicense |
 | clap, tempfile | Command line | MIT or Apache-2.0 |
+| interprocess, widestring, base64 | Messages between the parts of the app | 0BSD, MIT or Apache-2.0 |
+| unicode-normalization | File names | MIT or Apache-2.0 |
+| windows, windows-reactor, windows-registry | Window, notifications and other parts of Windows | MIT or Apache-2.0 |
+| tray-icon | Icon next to the clock | MIT or Apache-2.0 |
+| winresource | Icon and version in the Windows programs, only while building | MIT |
 | windows-sys, rustix, xattr | Files on Windows, Linux and macOS | MIT or Apache-2.0 |
+
+Two fonts lie next to the Windows program, unchanged and with their licence files in `crates/bs-ui-windows/fonts`:
+
+| Font | Licence |
+| --- | --- |
+| [Geist](https://github.com/vercel/geist-font) | SIL Open Font License 1.1 |
+| [Inter](https://github.com/rsms/inter) | SIL Open Font License 1.1 |
 
 The files in `relay/` download these programs as separate Docker images:
 

@@ -69,12 +69,21 @@ pub enum Trust {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Device {
     pub name: String,
+    /// What the person here calls it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own_name: Option<String>,
     #[serde(default)]
     pub trust: Trust,
     #[serde(default)]
     pub first_seen: i64,
     #[serde(default)]
     pub last_seen: i64,
+}
+
+impl Device {
+    pub fn shown_name(&self) -> &str {
+        self.own_name.as_deref().unwrap_or(&self.name)
+    }
 }
 
 /// What we know about a device that is talking to us.
@@ -115,7 +124,9 @@ impl Devices {
         Standing {
             known: device.is_some(),
             trust: device.map_or(Trust::Ask, |device| device.trust),
-            name_taken: self.iter().any(|(other, device)| other != id && same(&device.name)),
+            name_taken: self
+                .iter()
+                .any(|(other, device)| other != id && (same(&device.name) || same(device.shown_name()))),
         }
     }
 
@@ -124,6 +135,7 @@ impl Devices {
         let now = crate::now_ms();
         let device = self.list.entry(id.to_string()).or_insert_with(|| Device {
             name: String::new(),
+            own_name: None,
             trust: Trust::Ask,
             first_seen: now,
             last_seen: now,
@@ -139,6 +151,17 @@ impl Devices {
             return Ok(false);
         };
         device.trust = trust;
+        store::save(&self.path, &self.list)?;
+        Ok(true)
+    }
+
+    /// Gives a device an own name here. The one it calls itself no longer matters then.
+    pub fn rename(&mut self, id: DeviceId, name: &str) -> std::io::Result<bool> {
+        let Some(device) = self.list.get_mut(&id.to_string()) else {
+            return Ok(false);
+        };
+        let name = name.trim();
+        device.own_name = (!name.is_empty()).then(|| name.to_owned());
         store::save(&self.path, &self.list)?;
         Ok(true)
     }
@@ -185,6 +208,12 @@ mod tests {
             }
         );
         assert!(!devices.standing(mac, "Mac").name_taken);
+
+        let mut devices = devices;
+        devices.rename(mac, " My Mac ").unwrap();
+        assert!(devices.standing(fake, "my mac").name_taken && devices.standing(fake, "Mac").name_taken);
+        devices.remember(mac, "Mac").unwrap();
+        assert_eq!(devices.iter().next().unwrap().1.shown_name(), "My Mac");
     }
 
     #[test]

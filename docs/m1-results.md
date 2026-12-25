@@ -55,11 +55,11 @@ These worked in both directions, and SHA-256 was the same on both sides wherever
 - Umlauts and empty files. Japanese names and empty folders were tried from the PC only, hidden files from the Mac only. `CON.txt` and `what?.txt` from the Mac arrive as `CON_.txt` and `what_.txt`.
 - Received files carry the download mark of each system.
 
-Small flaws it showed, not fixed yet:
+Three small flaws it showed, fixed at the start of M2:
 
-- After a resume in a new `send`, the reported speed counts the part that was already there, for example 143 MB/s on a network that manages 84.
-- A zip made on the Mac keeps names such as `what?.txt` and `CON.txt`, which Windows may refuse to unpack.
-- Names that a Mac program stores with a separate accent (`u` and two dots) keep that form on Windows. They look right, but a search for the normal `ü` may miss them.
+- After a resume in a new `send`, the reported speed counted the part that was already there.
+- A zip made on the Mac kept names such as `what?.txt` and `CON.txt`, which Windows may refuse to unpack.
+- Names that a Mac program stores with a separate accent (`u` and two dots) kept that form on Windows, where a search for the normal `ü` may miss them.
 
 Still open: a speed test with a cable on the Mac, unplugging the network between PC and Mac, an Intel Mac, and macOS asking for access to the local network, which did not happen over SSH. The automatic tests were not started on this Mac.
 

@@ -2,7 +2,7 @@
 
 Send files to someone on your network, or get a link for everyone else. Right-click, choose BulkShare, done.
 
-> **Early development.** There is nothing to install yet. The first usable version is described in the [plan](docs/plan.md).
+> **Early development.** There is no release yet. The Windows app can be built and tried, see below. The first public version is described in the [plan](docs/plan.md).
 
 ## What it will be
 
@@ -19,6 +19,15 @@ You need [Rust](https://rustup.rs). The right version is installed by itself.
 cargo test --workspace
 cargo run -p bs-cli -- --help
 ```
+
+**The Windows app** is made for Windows 11 and Windows 10 (2004 or newer), but it has not run on Windows 10 yet. This builds it and installs it for your user, without administrator rights. The same script with `-Remove` removes it again.
+
+```
+cargo build --release --workspace
+powershell -ExecutionPolicy Bypass -File packaging\windows\install.ps1
+```
+
+Then right-click a file, choose **Show more options** and **BulkShare**.
 
 ## More
 

@@ -14,4 +14,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Discovery with mDNS that does not reveal the name of the device.
 - `bs-cli` with `receive`, `send`, `text`, `nearby`, `history`, `bench` and more.
 - Fuzzers for messages, block headers and file names, and checks of all dependencies for security problems and licences.
-- Results of the seven M0 experiments, seven decision notes and the plan.
+- **Windows app:** a tray program and a window in the style of Arc, light and dark. Send, receive, accept only some files, zip, cancel, try again, "Open folder", received texts.
+- Notifications with buttons, five original sounds with volume, and an icon in the tray that shows what is going on.
+- Right-click entry for any mix of files and folders, under "Show more options".
+- Settings for profile, receiving, sounds, notifications, known devices, start with Windows and theme.
+- Setup and complete removal for the current user, and the Windows App Runtime from Microsoft if it is missing.
+- Results of the seven M0 experiments, eight decision notes and the plan.
+
+### Fixed
+
+- The window could not start on Windows 10, and no program could start without the Visual C++ runtime.
+- The speed after a resume counted what was already there.
+- Zips from a Mac could contain names that Windows cannot unpack.
+- Names from a Mac kept accents as separate characters.

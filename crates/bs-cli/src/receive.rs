@@ -96,7 +96,7 @@ pub async fn run(options: Options) -> Result<bool, Problem> {
             event = events.recv() => match event {
                 None => return Ok(false),
                 Some(Event::Offer(offer)) if options.yes => {
-                    _ = offer.answer.send(Answer::Accept { files: None, folder: None });
+                    _ = offer.answer.send(Answer::Accept { files: None, folder: None, replace: false });
                 }
                 Some(Event::Offer(offer)) => {
                     // One question at a time.
@@ -109,7 +109,7 @@ pub async fn run(options: Options) -> Result<bool, Problem> {
                     println!("The offer is gone");
                     offers.retain(|offer| offer.transfer != transfer);
                 }
-                Some(Event::Started { transfer, peer, total, received, cancel }) => {
+                Some(Event::Started { transfer, peer, total, received, cancel, .. }) => {
                     println!("{}: receiving {}", peer.name, show::size(total));
                     running.retain(|running| running.transfer != transfer);
                     running.push(Running { transfer, name: peer.name, total, received, cancel });
@@ -168,11 +168,13 @@ fn answer(line: &str, files: usize) -> Option<Answer> {
         "y" | "yes" => Some(Answer::Accept {
             files: None,
             folder: None,
+            replace: false,
         }),
         "n" | "no" => Some(Answer::Decline),
         numbers => show::parse_choice(numbers, files).map(|files| Answer::Accept {
             files: Some(files),
             folder: None,
+            replace: false,
         }),
     }
 }

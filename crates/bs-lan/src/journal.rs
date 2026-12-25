@@ -23,6 +23,12 @@ pub struct Plan {
     pub folder: PathBuf,
     /// Where each folder at the top of the offer went.
     pub tops: BTreeMap<String, PathBuf>,
+    /// Single files go to a folder for their type.
+    #[serde(default)]
+    pub by_type: bool,
+    /// Existing files are replaced instead of getting a number.
+    #[serde(default)]
+    pub replace: bool,
     pub created: i64,
 }
 

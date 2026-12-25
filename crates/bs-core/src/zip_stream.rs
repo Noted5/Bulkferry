@@ -1,6 +1,8 @@
 //! Creates a zip while it is being sent. Nothing is written to a temporary file.
 
+use crate::filename::{local_name, numbered};
 use crate::sources::Source;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read as _, Write};
 use zip::CompressionMethod;
 use zip::write::{SimpleFileOptions, ZipWriter};
@@ -20,12 +22,40 @@ fn method(path: &str) -> CompressionMethod {
     }
 }
 
+/// Names for the inside of the zip that every system can unpack. Nobody cleans them on the
+/// other side, so "what?.txt" from a Mac has to change here. Two names never become one.
+fn names(files: &[Source]) -> Vec<String> {
+    let mut given: HashMap<&str, String> = HashMap::new();
+    let mut used = HashSet::new();
+    let name = |file| {
+        let Source { path, dir, .. }: &Source = file;
+        let ends = path.match_indices('/').map(|(end, _)| end).chain([path.len()]);
+        let (mut start, mut parent) = (0, String::new());
+        for end in ends {
+            let name = given.entry(&path[..end]).or_insert_with(|| {
+                let clean = local_name(&path[start..end]);
+                let folder = *dir || end < path.len();
+                (1..)
+                    .map(|number| format!("{parent}{}", numbered(&clean, number, folder)))
+                    .find(|name| used.insert(name.to_lowercase()))
+                    .expect("there is always another number")
+            });
+            parent = format!("{name}/");
+            start = end + 1;
+        }
+        parent.pop();
+        parent
+    };
+    files.iter().map(name).collect()
+}
+
 /// The most a zip of these files can need, for progress and the free space check.
 pub fn upper_limit(files: &[Source]) -> u64 {
     // Headers, ZIP64 fields and the path twice, plus the 5 bytes Deflate adds per 16 KiB.
     files
         .iter()
-        .map(|file| file.size + file.size / 3000 + 300 + 2 * file.path.len() as u64)
+        .zip(names(files))
+        .map(|(file, name)| file.size + file.size / 3000 + 300 + 2 * name.len() as u64)
         .sum::<u64>()
         + 200
 }
@@ -35,8 +65,8 @@ pub fn upper_limit(files: &[Source]) -> u64 {
 pub fn write(files: &[Source], out: impl Write) -> std::io::Result<()> {
     let mut zip = ZipWriter::new_stream(out);
     let mut buffer = vec![0; 256 * 1024];
-    for file in files {
-        let method = method(&file.path);
+    for (file, name) in files.iter().zip(names(files)) {
+        let method = method(&name);
         let mut options = SimpleFileOptions::default()
             .compression_method(method)
             .large_file(file.size > 0xF000_0000)
@@ -48,12 +78,10 @@ pub fn write(files: &[Source], out: impl Write) -> std::io::Result<()> {
             options = options.last_modified_time(time);
         }
         if file.dir {
-            zip.add_directory(file.path.as_str(), options)
-                .map_err(std::io::Error::from)?;
+            zip.add_directory(name, options).map_err(std::io::Error::from)?;
             continue;
         }
-        zip.start_file(file.path.as_str(), options)
-            .map_err(std::io::Error::from)?;
+        zip.start_file(name, options).map_err(std::io::Error::from)?;
         let mut input = std::fs::File::open(&file.disk)?;
         let mut left = file.size;
         loop {
@@ -116,6 +144,42 @@ mod tests {
         assert_eq!(text.len(), 600_000);
         let photo = zip.by_name("Ünï/photo.JPG").unwrap();
         assert_eq!((photo.compression(), photo.size()), (CompressionMethod::Stored, 1000));
+    }
+
+    #[test]
+    fn names_inside_the_zip_work_everywhere() {
+        let file = |path: &str| Source {
+            disk: Default::default(),
+            path: path.into(),
+            size: 0,
+            modified: None,
+            dir: path.ends_with("empty"),
+        };
+        let paths = [
+            "x/what?.txt",
+            "x/what_.txt",
+            "x/CON.txt",
+            "x/A.txt",
+            "x/a.txt",
+            "a_",
+            "a?/b",
+            "a?/c",
+            "x/end. /empty",
+        ];
+        assert_eq!(
+            names(&paths.map(file)),
+            [
+                "x/what_.txt",
+                "x/what_ (2).txt",
+                "x/CON_.txt",
+                "x/A.txt",
+                "x/a (2).txt",
+                "a_",
+                "a_ (2)/b",
+                "a_ (2)/c",
+                "x/end__/empty"
+            ]
+        );
     }
 
     #[test]

@@ -12,14 +12,19 @@ publish = false
 
 [workspace.dependencies]
 bs-core = { path = "crates/bs-core" }
+bs-ipc = { path = "crates/bs-ipc" }
 bs-lan = { path = "crates/bs-lan" }
+base64 = "0.22"
 blake3 = "1.8"
+interprocess = "2.4"
 jiff = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
 tokio = "1.55"
 tokio-util = { version = "0.7", default-features = false }
+windows = "0.101"
+winresource = "0.1"
 
 [workspace.lints.rust]
 unsafe_code = "deny"

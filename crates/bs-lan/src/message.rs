@@ -1,6 +1,7 @@
 //! Control messages. See section 4 of `docs/protocol-lan.md`.
 
 use crate::{Error, PROTOCOL_VERSION};
+use base64::prelude::{BASE64_STANDARD, Engine as _};
 use bs_core::devices::{parse_hex, to_hex};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -11,6 +12,8 @@ pub const SMALL: usize = 128 << 10;
 pub const MAX_FILES: usize = 100_000;
 pub const MAX_TEXT: usize = 64 << 10;
 const MAX_NAME_CHARS: usize = 64;
+/// Bytes of a profile picture.
+pub const MAX_PICTURE: usize = 64 << 10;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
@@ -38,9 +41,22 @@ pub struct Hello {
     pub app: String,
     pub port: u16,
     pub addresses: Vec<std::net::IpAddr>,
+    /// JPEG or PNG as Base64.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
+}
+
+/// Only pictures of the two expected types and sizes get through.
+pub fn is_picture(bytes: &[u8]) -> bool {
+    bytes.len() <= MAX_PICTURE && (bytes.starts_with(b"\xFF\xD8\xFF") || bytes.starts_with(b"\x89PNG\r\n\x1A\n"))
 }
 
 impl Hello {
+    pub fn shown_picture(&self) -> Option<Vec<u8>> {
+        let bytes = BASE64_STANDARD.decode(self.picture.as_ref()?).ok()?;
+        is_picture(&bytes).then_some(bytes)
+    }
+
     /// The name in a form that is safe to show in one line.
     pub fn shown_name(&self) -> String {
         let name: String = bs_core::filename::local_name(self.name.trim())

@@ -8,9 +8,10 @@ use crate::tls::Stream;
 use crate::{Error, platform};
 use bs_core::devices::DeviceId;
 use bs_core::filename::{self, SafePath};
+use bs_core::kind::Kind;
 use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -67,12 +68,42 @@ struct Target {
     part: PathBuf,
 }
 
+/// Where accepted files go.
+#[derive(Debug, Clone)]
+pub struct Place {
+    pub folder: PathBuf,
+    pub by_type: bool,
+    pub replace: bool,
+}
+
+impl Place {
+    /// How many items at the top of the offer have a name that is taken there.
+    pub fn taken(&self, paths: &[SafePath]) -> usize {
+        let mut tops = std::collections::BTreeSet::new();
+        for path in paths {
+            let top = &path.parts()[0];
+            let single = path.parts().len() == 1 && self.by_type;
+            tops.insert(if single {
+                self.folder.join(Kind::of(top).folder()).join(top)
+            } else {
+                self.folder.join(top)
+            });
+        }
+        tops.iter().filter(|path| path.exists()).count()
+    }
+}
+
 /// One accepted transfer. It outlives connections.
 pub struct Incoming {
     pub peer: DeviceId,
     pub peer_name: String,
     pub offer: Offer,
     pub folder: PathBuf,
+    /// The first item at the top, to show it when everything is done.
+    saved: OnceLock<PathBuf>,
+    replace: bool,
+    /// The file that got data last.
+    pub current: Arc<AtomicU32>,
     pub received: watch::Sender<u64>,
     /// Bytes that are expected for the accepted files.
     pub total: u64,
@@ -104,9 +135,14 @@ impl Incoming {
         peer_name: String,
         offer: Offer,
         accepted: Vec<Range>,
-        folder: PathBuf,
+        place: Place,
         notes: &Path,
     ) -> Result<Self, Error> {
+        let Place {
+            folder,
+            by_type,
+            replace,
+        } = place;
         let problem = |error: std::io::Error| {
             Error::Local(format!(
                 "Files cannot be saved in {}: {error}. Choose another folder",
@@ -121,10 +157,13 @@ impl Incoming {
             if path.parts().len() > 1 || offer.files[id as usize].dir {
                 let top = &path.parts()[0];
                 if !tops.contains_key(top) {
-                    tops.insert(
-                        top.clone(),
-                        filename::create_unique_folder(&folder, top).map_err(problem)?,
-                    );
+                    let existing = folder.join(top);
+                    let new = if replace && existing.is_dir() {
+                        existing
+                    } else {
+                        filename::create_unique_folder(&folder, top).map_err(problem)?
+                    };
+                    tops.insert(top.clone(), new);
                 }
             }
         }
@@ -135,6 +174,8 @@ impl Incoming {
             accepted,
             folder: folder.clone(),
             tops,
+            by_type,
+            replace,
             created: bs_core::now_ms(),
         };
         let transfer = plan.offer.as_ref().expect("just set").transfer;
@@ -214,6 +255,9 @@ impl Incoming {
         for (id, (path, file)) in paths.iter().zip(&offer.files).enumerate() {
             let (name, folders) = path.parts().split_last().ok_or(Reason::Invalid)?;
             let mut folder = plan.folder.clone();
+            if plan.by_type && folders.is_empty() && !file.dir {
+                folder.push(Kind::of(name).folder());
+            }
             for (depth, part) in folders.iter().enumerate() {
                 match plan.tops.get(part) {
                     Some(top) if depth == 0 => folder = top.clone(),
@@ -246,6 +290,9 @@ impl Incoming {
             peer: plan.device.parse().map_err(|_| Reason::Invalid)?,
             peer_name: plan.device_name,
             folder: plan.folder,
+            saved: plan.tops.into_values().next().map(OnceLock::from).unwrap_or_default(),
+            replace: plan.replace,
+            current: Arc::default(),
             received: watch::Sender::new(0),
             total,
             cancel: CancellationToken::new(),
@@ -268,12 +315,25 @@ impl Incoming {
         self.offer.transfer
     }
 
+    /// Something to point at when all is done: a folder or file at the top, or the folder around it.
+    pub fn saved(&self) -> PathBuf {
+        self.saved.get().unwrap_or(&self.folder).clone()
+    }
+
     pub fn accepted(&self) -> &[Range] {
         &self.accepted
     }
 
     pub fn accepted_files(&self) -> impl Iterator<Item = &crate::message::File> {
         ids(&self.accepted, self.offer.files.len()).map(|id| &self.offer.files[id as usize])
+    }
+
+    pub fn shown_files(&self) -> Vec<crate::OfferedFile> {
+        let files = ids(&self.accepted, self.offer.files.len()).filter_map(|id| {
+            let file = &self.offer.files[id as usize];
+            Some(crate::OfferedFile::new(id, file, &SafePath::parse(&file.path).ok()?))
+        });
+        files.collect()
     }
 
     /// Replaces the previous session. Its connections end, which also covers a sender
@@ -446,8 +506,15 @@ impl Incoming {
                 // Some times cannot be stored everywhere, which is no reason to fail.
                 _ = part.set_modified(time);
             }
-            let path = filename::move_to_unique(&target.part, &target.folder, &target.name)?;
+            let existing = target.folder.join(&target.name);
+            let path = if self.replace && existing.is_file() {
+                std::fs::rename(&target.part, &existing)?;
+                existing
+            } else {
+                filename::move_to_unique(&target.part, &target.folder, &target.name)?
+            };
             platform::set_hidden(&path, false);
+            _ = self.saved.set(path);
             Ok::<_, std::io::Error>(())
         })();
         match result {
@@ -468,6 +535,7 @@ impl Incoming {
         if file.dir {
             return Err(Error::protocol("data for a folder"));
         }
+        self.current.store(id, Ordering::Relaxed);
         let mut slot = slot.lock().unwrap();
         match slot.state {
             State::Open => {}

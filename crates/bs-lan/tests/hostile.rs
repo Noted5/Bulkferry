@@ -306,6 +306,7 @@ async fn data_connections_get_nothing_for_free() {
     _ = question.answer.send(bs_lan::Answer::Accept {
         files: Some(vec![0, 2]),
         folder: None,
+        replace: false,
     });
     let Some(Message::Accept(Accept { token, files, have })) = read(&mut control).await else {
         panic!()

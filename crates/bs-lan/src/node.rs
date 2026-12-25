@@ -2,18 +2,21 @@
 
 use crate::control::Control;
 use crate::identity::Identity;
-use crate::incoming::{self, Incoming};
+use crate::incoming::{self, Incoming, Place};
 use crate::journal;
 use crate::limiter::Limiter;
 use crate::message::{Accept, Hello, Hex, LARGE, MAX_TEXT, Message, Offer, Reason, SMALL, TransferId};
 use crate::tls::{Stream, Tls};
 use crate::{Error, Outgoing, What, data, platform};
+use base64::prelude::{BASE64_STANDARD, Engine as _};
 use bs_core::devices::{DeviceId, Devices, Standing, Trust};
+use bs_core::filename::SafePath;
 use bs_core::history::{Direction, Entry, History};
-use bs_core::settings::Settings;
+use bs_core::settings::{Existing, Settings, Sort};
 use std::collections::{HashMap, HashSet};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU16, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -53,6 +56,16 @@ pub enum Listen {
     Only(IpAddr),
 }
 
+impl Listen {
+    fn open(self, port: u16) -> Result<Option<TcpListener>, Error> {
+        match self {
+            Self::Off => Ok(None),
+            Self::Everywhere => bind(&[Ipv6Addr::UNSPECIFIED.into(), Ipv4Addr::UNSPECIFIED.into()], port).map(Some),
+            Self::Only(address) => bind(&[address], port).map(Some),
+        }
+    }
+}
+
 impl Config {
     pub fn new(data_dir: PathBuf, settings: Settings) -> Self {
         Self {
@@ -71,7 +84,19 @@ pub struct Peer {
     pub name: String,
     pub os: String,
     pub standing: Standing,
+    /// JPEG or PNG of up to 64 KB. A claim, like the name.
+    pub picture: Option<Arc<[u8]>>,
     pub(crate) addresses: Vec<SocketAddr>,
+}
+
+impl Peer {
+    /// Where to reach exactly this device again.
+    pub fn target(&self) -> Target {
+        Target {
+            addresses: self.addresses.clone(),
+            id: Some(self.id.to_string()),
+        }
+    }
 }
 
 /// Where to send. The ID can be the short one from discovery.
@@ -79,6 +104,30 @@ pub struct Peer {
 pub struct Target {
     pub addresses: Vec<SocketAddr>,
     pub id: Option<String>,
+}
+
+impl Target {
+    /// Understands what a person types: an IP address or a computer name, with or without a port.
+    pub async fn from_address(text: &str) -> Result<Self, Error> {
+        let port = bs_core::settings::DEFAULT_PORT;
+        let text = text.trim();
+        let addresses = if let Ok(address) = text.parse::<SocketAddr>() {
+            vec![address]
+        } else if let Ok(address) = text.parse::<IpAddr>() {
+            vec![(address, port).into()]
+        } else {
+            let named = if text.contains(':') {
+                text.to_owned()
+            } else {
+                format!("{text}:{port}")
+            };
+            let found = tokio::net::lookup_host(named).await;
+            found
+                .map_err(|_| Error::Local(format!("There is no device called {text}")))?
+                .collect()
+        };
+        Ok(Self { addresses, id: None })
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -91,6 +140,17 @@ pub struct OfferedFile {
     pub dir: bool,
 }
 
+impl OfferedFile {
+    pub(crate) fn new(id: u32, file: &crate::message::File, path: &SafePath) -> Self {
+        Self {
+            id,
+            path: path.parts().join("/"),
+            size: file.size,
+            dir: file.dir,
+        }
+    }
+}
+
 /// Somebody wants to send files. Dropping it declines.
 pub struct Offered {
     pub transfer: TransferId,
@@ -100,7 +160,24 @@ pub struct Offered {
     /// Default folder and the free space there.
     pub folder: PathBuf,
     pub free: Option<u64>,
+    /// How many items at the top have a name that is taken in that folder.
+    pub taken: usize,
     pub answer: oneshot::Sender<Answer>,
+    paths: Vec<SafePath>,
+}
+
+impl Offered {
+    /// Looks at another folder that the person chose. Files are not sorted there.
+    pub fn choose_folder(&mut self, folder: PathBuf) {
+        self.free = existing(&folder).and_then(platform::free_space);
+        let place = Place {
+            folder,
+            by_type: false,
+            replace: false,
+        };
+        self.taken = place.taken(&self.paths);
+        self.folder = place.folder;
+    }
 }
 
 pub enum Answer {
@@ -109,6 +186,8 @@ pub enum Answer {
         files: Option<Vec<u32>>,
         /// `None` for the default folder.
         folder: Option<PathBuf>,
+        /// Replace files with the same name instead of keeping both.
+        replace: bool,
     },
     Decline,
 }
@@ -121,6 +200,8 @@ pub struct Received {
     pub files: usize,
     pub bytes: u64,
     pub folder: PathBuf,
+    /// A file or folder at the top of the transfer, to show it to the person.
+    pub saved: PathBuf,
     /// Path and reason of every file that did not arrive.
     pub failed: Vec<(String, String)>,
 }
@@ -136,6 +217,9 @@ pub enum Event {
         transfer: TransferId,
         peer: Peer,
         total: u64,
+        files: Vec<OfferedFile>,
+        /// ID of the file that got data last.
+        current: Arc<AtomicU32>,
         received: watch::Receiver<u64>,
         cancel: CancellationToken,
     },
@@ -161,7 +245,8 @@ pub(crate) struct Inner {
     devices: Mutex<Devices>,
     history: Mutex<History>,
     notes: PathBuf,
-    port: u16,
+    picture: Mutex<Option<String>>,
+    port: AtomicU16,
     events: mpsc::UnboundedSender<Event>,
     receiving: Mutex<HashMap<TransferId, Arc<Incoming>>>,
     offers: Mutex<HashMap<DeviceId, usize>>,
@@ -173,15 +258,18 @@ pub(crate) struct Inner {
     pub(crate) retry_for: Duration,
 }
 
+pub type BoxFuture<T> = std::pin::Pin<Box<dyn Future<Output = T> + Send>>;
+
 /// This device. Dropping it stops listening and ends all transfers that it receives.
 pub struct Node {
     inner: Arc<Inner>,
-    stop: CancellationToken,
+    /// Ends the current listener.
+    stop: Mutex<CancellationToken>,
 }
 
 impl Drop for Node {
     fn drop(&mut self) {
-        self.stop.cancel();
+        self.stop.lock().unwrap().cancel();
         for incoming in self.inner.receiving.lock().unwrap().values() {
             incoming.flush_notes();
         }
@@ -199,18 +287,7 @@ impl Node {
         let local = |error: std::io::Error| Error::Local(error.to_string());
         let identity = Identity::load_or_create(&data_dir).map_err(local)?;
         let tls = Tls::new(&identity).map_err(|error| Error::Local(error.to_string()))?;
-        let listener = match listen {
-            Listen::Off => None,
-            Listen::Everywhere => Some(bind(
-                &[Ipv6Addr::UNSPECIFIED.into(), Ipv4Addr::UNSPECIFIED.into()],
-                settings.port,
-            )?),
-            Listen::Only(address) => Some(bind(&[address], settings.port)?),
-        };
-        let port = match &listener {
-            Some(listener) => listener.local_addr().map_err(local)?.port(),
-            None => 0,
-        };
+        let listener = listen.open(settings.port)?;
         let (events, receiver) = mpsc::unbounded_channel();
         let limiter = Limiter::default();
         limiter.set(settings.speed_limit);
@@ -221,7 +298,8 @@ impl Node {
             devices: Mutex::new(Devices::load(data_dir.join("devices.json")).map_err(local)?),
             history: Mutex::new(History::new(data_dir.join("history.json"))),
             notes: data_dir.join("unfinished"),
-            port,
+            picture: Mutex::default(),
+            port: AtomicU16::new(0),
             events,
             receiving: Mutex::default(),
             offers: Mutex::default(),
@@ -231,12 +309,55 @@ impl Node {
             limiter,
             retry_for,
         });
-        let stop = CancellationToken::new();
+        let node = Self {
+            inner,
+            stop: Mutex::default(),
+        };
         if let Some(listener) = listener {
-            inner.remove_old_notes();
-            tokio::spawn(inner.clone().listen(listener, stop.clone()));
+            node.inner.remove_old_notes();
+            node.serve(listener);
         }
-        Ok((Self { inner, stop }, receiver))
+        Ok((node, receiver))
+    }
+
+    fn serve(&self, listener: TcpListener) {
+        let port = listener.local_addr().map_or(0, |address| address.port());
+        self.inner.port.store(port, Ordering::Relaxed);
+        let stop = self.stop.lock().unwrap().clone();
+        tokio::spawn(self.inner.clone().listen(listener, stop));
+    }
+
+    /// Goes online or offline, or changes the port. Files that are arriving stop here and
+    /// continue when the sender finds this device again. Sending is not affected.
+    pub async fn listen(&self, listen: Listen) -> Result<(), Error> {
+        std::mem::take(&mut *self.stop.lock().unwrap()).cancel();
+        self.inner.port.store(0, Ordering::Relaxed);
+        let port = self.inner.settings.lock().unwrap().port;
+        // The old listener needs a moment to let go of the port.
+        let mut tries = 0;
+        let listener = loop {
+            match listen.open(port) {
+                Err(_) if tries < 20 => tries += 1,
+                result => break result?,
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        };
+        listener.into_iter().for_each(|listener| self.serve(listener));
+        Ok(())
+    }
+
+    /// Takes over new settings. A new port counts from the next [`Node::listen`].
+    pub fn set_settings(&self, settings: Settings) {
+        self.inner.limiter.set(settings.speed_limit);
+        *self.inner.settings.lock().unwrap() = settings;
+    }
+
+    /// The picture others see. Anything that is not a small JPEG or PNG is ignored.
+    pub fn set_picture(&self, picture: Option<&[u8]>) {
+        let text = picture
+            .filter(|bytes| crate::message::is_picture(bytes))
+            .map(|bytes| BASE64_STANDARD.encode(bytes));
+        *self.inner.picture.lock().unwrap() = text;
     }
 
     pub fn id(&self) -> DeviceId {
@@ -245,7 +366,23 @@ impl Node {
 
     /// The port in use, 0 while offline.
     pub fn port(&self) -> u16 {
-        self.inner.port
+        self.inner.port.load(Ordering::Relaxed)
+    }
+
+    /// Where others can reach this device, for people who have to type it.
+    pub fn addresses(&self) -> Vec<SocketAddr> {
+        let port = self.port();
+        let mut addresses = own_addresses();
+        // Addresses that a device gives itself without a router help nobody.
+        addresses.retain(|ip| !matches!(ip, IpAddr::V4(ip) if ip.is_link_local()));
+        // First the one that leads to the internet. The rest is often a virtual network.
+        // Nothing is sent here. The system only looks up the way.
+        let main = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).and_then(|socket| {
+            socket.connect((Ipv4Addr::new(192, 0, 2, 1), 9))?;
+            socket.local_addr()
+        });
+        addresses.sort_by_key(|ip| main.as_ref().map_or(true, |main| main.ip() != *ip));
+        addresses.into_iter().map(|ip| (ip, port).into()).collect()
     }
 
     /// Starts a transfer. `selected` is what the person chose, for the history.
@@ -255,9 +392,16 @@ impl Node {
 
     /// Asks a device for its name.
     pub async fn look(&self, target: &Target) -> Result<Peer, Error> {
-        let (control, peer, _) = self.inner.open_control(target).await?;
-        control.close().await;
-        Ok(peer)
+        self.inner.look(target).await
+    }
+
+    /// The same as [`Node::look`], for tasks in the background.
+    pub fn finder(&self) -> impl Fn(Target) -> BoxFuture<Result<Peer, Error>> + Send + Sync + 'static {
+        let inner = self.inner.clone();
+        move |target| {
+            let inner = inner.clone();
+            Box::pin(async move { inner.look(&target).await })
+        }
     }
 
     pub fn set_speed_limit(&self, limit: Option<u64>) {
@@ -335,6 +479,12 @@ impl<K: std::hash::Hash + Eq + Copy> Drop for Counted<'_, K> {
 }
 
 impl Inner {
+    async fn look(self: &Arc<Self>, target: &Target) -> Result<Peer, Error> {
+        let (control, peer, _) = self.open_control(target).await?;
+        control.close().await;
+        Ok(peer)
+    }
+
     fn devices(&self) -> MutexGuard<'_, Devices> {
         let mut devices = self.devices.lock().unwrap();
         // An unreadable file keeps the list from before, so a blocked device stays blocked.
@@ -354,13 +504,6 @@ impl Inner {
 
     pub(crate) fn write_history(&self, entry: Entry) {
         _ = self.history.lock().unwrap().add(entry);
-    }
-
-    fn folder(&self) -> PathBuf {
-        let chosen = self.settings.lock().unwrap().download_dir.clone();
-        chosen
-            .or_else(bs_core::dirs::download_dir)
-            .unwrap_or_else(|| "Downloads".into())
     }
 
     // Outgoing connections
@@ -426,11 +569,17 @@ impl Inner {
         limit: usize,
     ) -> Result<(Control, Peer), Error> {
         let mut control = Control::new(stream, limit);
+        let (name, anonymous) = {
+            let settings = self.settings.lock().unwrap();
+            (settings.shown_name().to_owned(), settings.anonymous)
+        };
+        let picture = self.picture.lock().unwrap().clone().filter(|_| !anonymous);
         let hello = Hello {
-            name: self.settings.lock().unwrap().name.clone(),
+            name,
+            picture,
             os: std::env::consts::OS.into(),
             app: bs_core::VERSION.into(),
-            port: self.port,
+            port: self.port.load(Ordering::Relaxed),
             addresses: own_addresses(),
         };
         control.send(Message::Hello(hello)).await?;
@@ -462,6 +611,7 @@ impl Inner {
         let peer = Peer {
             id,
             standing: self.devices().standing(id, &name),
+            picture: hello.shown_picture().map(Arc::from),
             name,
             os: bs_core::filename::local_name(&hello.os).chars().take(16).collect(),
             addresses,
@@ -613,6 +763,8 @@ impl Inner {
             transfer,
             peer,
             total: incoming.total,
+            files: incoming.shown_files(),
+            current: incoming.current.clone(),
             received: incoming.received.subscribe(),
             cancel: incoming.cancel.clone(),
         });
@@ -672,31 +824,36 @@ impl Inner {
         let Some(_counted) = Counted::new(&self.offers, peer.id, MAX_OFFERS_PER_DEVICE, MAX_OFFERS) else {
             return Ok(Err(Reason::Busy));
         };
-        let folder = self.folder();
+        let mut place = {
+            let settings = self.settings.lock().unwrap();
+            Place {
+                folder: settings.folder_now(),
+                by_type: settings.sort == Sort::Type,
+                replace: settings.existing == Existing::Replace,
+            }
+        };
         let answer = if peer.standing.trust == Trust::Trusted {
             Answer::Accept {
                 files: None,
                 folder: None,
+                replace: place.replace,
             }
         } else {
             let files = (0..)
                 .zip(&offer.files)
                 .zip(&paths)
-                .map(|((id, file), path)| OfferedFile {
-                    id,
-                    path: path.parts().join("/"),
-                    size: file.size,
-                    dir: file.dir,
-                });
+                .map(|((id, file), path)| OfferedFile::new(id, file, path));
             let (answer, decision) = oneshot::channel();
             self.emit(Event::Offer(Offered {
                 transfer,
                 peer: peer.clone(),
                 files: files.collect(),
                 total: offer.files.iter().map(crate::message::File::expected).sum(),
-                free: existing(&folder).and_then(platform::free_space),
-                folder: folder.clone(),
+                free: existing(&place.folder).and_then(platform::free_space),
+                taken: place.taken(&paths),
+                folder: place.folder.clone(),
                 answer,
+                paths,
             }));
             let decision = tokio::select! {
                 decision = decision => Ok(decision.unwrap_or(Answer::Decline)),
@@ -714,26 +871,29 @@ impl Inner {
                 }
             }
         };
-        let Answer::Accept { files, folder: chosen } = answer else {
+        let Answer::Accept { files, folder, replace } = answer else {
             return Ok(Err(Reason::Declined));
         };
-        let folder = chosen.unwrap_or(folder);
+        place.replace = replace;
+        if let Some(folder) = folder.filter(|folder| *folder != place.folder) {
+            (place.folder, place.by_type) = (folder, false);
+        }
         let everything = || (0..offer.files.len() as u32).collect();
         let accepted = incoming::choose(files.unwrap_or_else(everything), offer.files.len());
         let needed: u64 = incoming::ids(&accepted, offer.files.len())
             .map(|id| offer.files[id as usize].expected())
             .sum();
-        if existing(&folder)
+        if existing(&place.folder)
             .and_then(platform::free_space)
             .is_some_and(|free| free < needed)
         {
-            let reason = format!("There is not enough free space in {}", folder.display());
+            let reason = format!("There is not enough free space in {}", place.folder.display());
             self.emit(Event::Failed { transfer, reason });
             return Ok(Err(Reason::NoSpace));
         }
         self.remember(peer);
         let (id, name, notes) = (peer.id, peer.name.clone(), self.notes.clone());
-        let created = tokio::task::spawn_blocking(move || Incoming::create(id, name, offer, accepted, folder, &notes));
+        let created = tokio::task::spawn_blocking(move || Incoming::create(id, name, offer, accepted, place, &notes));
         match created.await {
             Ok(Ok(incoming)) => {
                 let incoming = Arc::new(incoming);
@@ -833,6 +993,7 @@ impl Inner {
             files,
             bytes,
             folder: incoming.folder.clone(),
+            saved: incoming.saved(),
             failed,
         }));
     }
@@ -863,7 +1024,7 @@ impl Inner {
             files: incoming.accepted_files().count(),
             bytes,
             sources: Vec::new(),
-            folder: Some(incoming.folder.clone()),
+            folder: Some(incoming.saved()),
             problem,
         });
     }

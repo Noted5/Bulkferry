@@ -1,0 +1,685 @@
+//! What the window knows, and what happens when somebody does something.
+
+use crate::look::{HEIGHT, Look, WIDTH};
+use crate::system::{self, Pick};
+use bs_core::kind::Kind;
+use bs_core::settings::{Happening, Settings, Theme};
+use bs_ipc::{Command, Offer, Place, Push, Show, State, Transfer, Watch};
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::Duration;
+use windows_reactor::*;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Screen {
+    Welcome,
+    Home,
+    Send,
+    Nearby,
+    Address,
+    Offer(String),
+    Transfer(String),
+    Text(String),
+    Settings,
+    Profile,
+    Receiving,
+    Sounds,
+    Notifications,
+    Devices,
+    Device(String),
+    General,
+}
+
+/// What comes after an answer from the agent.
+#[derive(Debug, Clone, PartialEq)]
+pub enum After {
+    Nothing,
+    Go(Screen),
+    /// Go to the transfer that the answer names.
+    Sent,
+    /// The offer was declined.
+    Declined,
+    Say(&'static str),
+}
+
+#[derive(Clone)]
+pub enum Message {
+    /// `None` when the agent has ended.
+    Push(Option<Push>),
+    Answer(After, Result<Option<String>, String>),
+    Go(Screen),
+    Back,
+    Scheme(ColorScheme),
+    Handle(isize),
+    /// The window is on the screen.
+    Open,
+    Drop(DroppedData),
+    Hover(bool),
+    Pick(Pick),
+    Picked(Pick, Vec<PathBuf>),
+    /// Somebody from the first screen gets the next files.
+    To(String),
+    Measured(PathBuf, u64, usize),
+    Remove(usize),
+    Zip(bool),
+    Field(String),
+    /// The main action of a screen with a text field.
+    Enter,
+    Untick(u32),
+    Replace(bool),
+    Accept,
+    Expand,
+    Volume(f64),
+    SaveVolume,
+    Copy(String),
+    Link(&'static str),
+    Set(fn(&mut Settings)),
+    Do(Command, After),
+}
+
+pub struct Item {
+    pub path: PathBuf,
+    pub name: String,
+    pub kind: Kind,
+    /// `None` while a folder is being counted.
+    pub size: Option<u64>,
+    pub files: usize,
+}
+
+pub struct Window {
+    pub look: Look,
+    dark: bool,
+    pub state: State,
+    pub screen: Screen,
+    handle: isize,
+    /// On top of everything, because somebody waits for an answer.
+    on_top: bool,
+    /// Until an unasked window is open.
+    behind: Option<(system::StayBehind, Option<ComponentTimer>)>,
+    place: Place,
+    pub items: Vec<Item>,
+    pub zip: bool,
+    pub to: Option<String>,
+    pub hover: bool,
+    pub field: String,
+    /// What went wrong or worked last, in words.
+    pub notice: Option<String>,
+    /// The agent is working on the last request.
+    pub busy: bool,
+    /// Files of the current offer that are not wanted.
+    pub without: Vec<u32>,
+    pub replace: bool,
+    /// The offer that this window has answered itself.
+    answered: Option<String>,
+    pub expanded: bool,
+    pub volume: Option<f64>,
+    timer: Option<ComponentTimer>,
+    /// The first control of a screen gets the keyboard.
+    pub first: ElementRef,
+}
+
+/// The connection to the agent. It is read on a background thread.
+static AGENT: Mutex<Option<Watch>> = Mutex::new(None);
+static START: Mutex<Option<(State, Show, Place)>> = Mutex::new(None);
+
+pub fn run() {
+    let Some(mut watch) = bs_core::dirs::data_dir().and_then(|dir| bs_ipc::watch(&dir).ok()) else {
+        return start_agent();
+    };
+    // The first news come at once, so the window opens with the right screen.
+    let mut state = State::default();
+    for push in &mut watch {
+        match push {
+            Push::State(new) => state = *new,
+            Push::Show(show, place) => {
+                *START.lock().unwrap() = Some((state, show, place));
+                break;
+            }
+        }
+    }
+    *AGENT.lock().unwrap() = Some(watch);
+    let start = START.lock().unwrap().is_some();
+    if start && let Err(error) = App::run_component::<Window>(()) {
+        system::say(&format!(
+            "The BulkShare window does not start ({}). Install BulkShare again. If that does not help, \
+             get the Windows App Runtime from Microsoft.",
+            error.message()
+        ));
+    }
+}
+
+/// Somebody started the window itself. The agent does everything else.
+fn start_agent() {
+    if let Ok(own) = std::env::current_exe() {
+        _ = std::process::Command::new(own.with_file_name("bulkshare-agent.exe")).spawn();
+    }
+}
+
+impl Component for Window {
+    type Input = ();
+    type Message = Message;
+
+    fn create(_input: &(), context: &ComponentContext<Self>) -> Self {
+        let start = START.lock().unwrap().take();
+        let (state, show, place) = start.unwrap_or((State::default(), Show::Home, Place::Centre));
+        let dark = match state.settings.theme {
+            Theme::Dark => true,
+            Theme::Light => false,
+            Theme::System => system::dark(),
+        };
+        let mut window = Self {
+            look: Look::new(dark),
+            dark,
+            screen: Screen::Home,
+            state,
+            handle: 0,
+            on_top: false,
+            behind: (place == Place::Quiet)
+                .then(system::StayBehind::new)
+                .flatten()
+                .map(|hook| (hook, None)),
+            place,
+            items: Vec::new(),
+            zip: false,
+            to: None,
+            hover: false,
+            field: String::new(),
+            notice: None,
+            busy: false,
+            without: Vec::new(),
+            replace: false,
+            answered: None,
+            expanded: false,
+            volume: None,
+            timer: None,
+            first: ElementRef::new(),
+        };
+        _ = context.run_window(|handle| Message::Handle(handle.as_raw() as isize));
+        window.show(show, place, context);
+        if !window.state.settings.welcomed {
+            window.screen = Screen::Welcome;
+        }
+        listen(context);
+        window
+    }
+
+    fn update(&mut self, message: Message, context: &ComponentContext<Self>) {
+        match message {
+            Message::Push(None) => _ = context.close_window(),
+            Message::Push(Some(push)) => {
+                listen(context);
+                match push {
+                    Push::State(state) => self.news(*state, context),
+                    Push::Show(show, place) => {
+                        self.show(show, place, context);
+                        if place != Place::Quiet {
+                            if let Some(position) = system::position(WIDTH, HEIGHT, true)
+                                && place == Place::Tray
+                            {
+                                system::move_to(self.handle, position);
+                            }
+                            system::to_front(self.handle);
+                        }
+                    }
+                }
+            }
+            Message::Handle(handle) => {
+                self.handle = handle;
+                if let Some((_, timer)) = &mut self.behind {
+                    // By then the window is on the screen.
+                    *timer = Some(context.set_timeout(Duration::from_millis(700), Message::Open));
+                } else {
+                    system::to_front(handle);
+                }
+            }
+            Message::Open => self.behind = None,
+            Message::Answer(after, result) => {
+                if after != After::Nothing {
+                    self.busy = false;
+                }
+                match (result, after) {
+                    (Err(problem), _) => {
+                        self.answered = None;
+                        self.notice = Some(problem);
+                    }
+                    (Ok(_), After::Nothing) => {}
+                    (Ok(_), After::Say(words)) => self.notice = Some(words.into()),
+                    (Ok(_), After::Go(screen)) => self.go(screen, context),
+                    (Ok(_), After::Declined) => self.next(context),
+                    (Ok(id), After::Sent) => {
+                        self.clear();
+                        self.go(id.map_or(Screen::Home, Screen::Transfer), context);
+                    }
+                }
+            }
+            Message::Go(screen) => self.go(screen, context),
+            Message::Back => {
+                if let Some(screen) = self.back() {
+                    if screen == Screen::Home {
+                        self.clear();
+                    }
+                    self.go(screen, context);
+                }
+            }
+            Message::Scheme(scheme) => {
+                if self.state.settings.theme == Theme::System {
+                    self.dark = scheme == ColorScheme::Dark;
+                }
+                self.look = Look::new(self.dark);
+            }
+            Message::Hover(on) => self.hover = on,
+            Message::Drop(data) => {
+                self.hover = false;
+                if let DroppedData::StorageItems(files) = data
+                    && self.screen != Screen::Welcome
+                {
+                    let paths = files.into_iter().map(|file| PathBuf::from(&*file.path)).collect();
+                    self.add(paths, context);
+                }
+            }
+            Message::To(person) => {
+                self.to = Some(person);
+                self.pick(Pick::Files, context);
+            }
+            Message::Pick(what) => self.pick(what, context),
+            Message::Picked(what, paths) => self.picked(what, paths, context),
+            Message::Measured(path, size, files) => {
+                if let Some(item) = self.items.iter_mut().find(|item| item.path == path) {
+                    (item.size, item.files) = (Some(size), files);
+                }
+            }
+            Message::Remove(index) => {
+                self.items.remove(index);
+                if self.items.is_empty() {
+                    self.clear();
+                    self.go(Screen::Home, context);
+                }
+            }
+            Message::Zip(zip) => self.zip = zip,
+            Message::Field(text) => self.field = text,
+            Message::Enter => self.enter(context),
+            Message::Untick(file) => match self.without.iter().position(|id| *id == file) {
+                Some(at) => _ = self.without.remove(at),
+                None => self.without.push(file),
+            },
+            Message::Replace(replace) => self.replace = replace,
+            Message::Accept => self.accept(context),
+            Message::Expand => self.expanded = !self.expanded,
+            Message::Volume(volume) => {
+                self.volume = Some(volume);
+                self.timer = Some(context.set_timeout(Duration::from_millis(300), Message::SaveVolume));
+            }
+            Message::SaveVolume => {
+                if let Some(volume) = self.volume {
+                    self.state.settings.volume = volume as u8;
+                    self.save(context);
+                    ask(context, Command::Play(Happening::Received), After::Nothing);
+                }
+            }
+            Message::Copy(text) => {
+                let copied = system::copy_text(self.handle, &text);
+                self.notice = Some(
+                    if copied {
+                        "Copied"
+                    } else {
+                        "This cannot be copied right now"
+                    }
+                    .into(),
+                );
+            }
+            Message::Link(link) => system::open_link(link),
+            Message::Set(change) => {
+                change(&mut self.state.settings);
+                self.save(context);
+                self.theme();
+            }
+            Message::Do(command, after) => {
+                self.busy = after != After::Nothing;
+                self.notice = None;
+                match &command {
+                    Command::Decline(offer) => {
+                        self.answered = Some(offer.clone());
+                        self.on_top = false;
+                    }
+                    Command::Trust { device, trust } => {
+                        // Shows the choice at once, and the agent confirms it.
+                        for known in self.state.devices.iter_mut().filter(|known| known.id == *device) {
+                            known.trust = *trust;
+                        }
+                    }
+                    _ => {}
+                }
+                ask(context, command, after);
+            }
+        }
+    }
+
+    fn view(&self, _input: &(), context: &mut ViewContext<Self>) -> View {
+        context.window_title("BulkShare");
+        context.on_color_scheme(context.callback(Message::Scheme));
+        let visuals = WindowVisuals::new()
+            .client_size(WIDTH, HEIGHT)
+            .constraints(WindowConstraints {
+                min_width: Some(WIDTH),
+                max_width: Some(WIDTH),
+                min_height: Some(480.0),
+                max_height: Some(760.0),
+            })
+            .maximizable(false)
+            .always_on_top(self.on_top)
+            .theme(match self.state.settings.theme {
+                Theme::System => WindowTheme::System,
+                Theme::Light => WindowTheme::Light,
+                Theme::Dark => WindowTheme::Dark,
+            });
+        let position = system::position(WIDTH, HEIGHT, self.place != Place::Centre);
+        context.window_visuals(match position {
+            Some((x, y)) => visuals.initial_position(ScreenPoint::new(x, y)),
+            None => visuals,
+        });
+        let (first, title) = (self.first.clone(), self.title());
+        context.use_effect("focus", self.screen.clone(), move || {
+            _ = first.request_focus();
+            _ = first.request_notification(AutomationNotification::new(title));
+            None
+        });
+        self.frame(context)
+    }
+}
+
+impl Window {
+    pub fn theme_key(&self) -> String {
+        format!("{:?} {}", self.screen, self.look == Look::new(true))
+    }
+
+    fn theme(&mut self) {
+        self.dark = match self.state.settings.theme {
+            Theme::System => system::dark(),
+            theme => theme == Theme::Dark,
+        };
+        self.look = Look::new(self.dark);
+    }
+
+    pub fn offer(&self) -> Option<&Offer> {
+        let Screen::Offer(id) = &self.screen else { return None };
+        self.state.offers.iter().find(|offer| offer.id == *id)
+    }
+
+    pub fn transfer(&self) -> Option<&Transfer> {
+        let Screen::Transfer(id) = &self.screen else {
+            return None;
+        };
+        self.state.transfers.iter().find(|transfer| transfer.id == *id)
+    }
+
+    /// Where "Back" leads.
+    pub fn back(&self) -> Option<Screen> {
+        Some(match self.screen {
+            Screen::Welcome | Screen::Home | Screen::Offer(_) => return None,
+            Screen::Send | Screen::Transfer(_) | Screen::Text(_) | Screen::Settings => Screen::Home,
+            Screen::Nearby => Screen::Send,
+            Screen::Address => Screen::Nearby,
+            Screen::Device(_) => Screen::Devices,
+            _ => Screen::Settings,
+        })
+    }
+
+    /// Forgets the selection.
+    fn clear(&mut self) {
+        self.items.clear();
+        (self.zip, self.to) = (false, None);
+    }
+
+    fn go(&mut self, screen: Screen, context: &ComponentContext<Self>) {
+        self.field = match &screen {
+            Screen::Profile => self.state.settings.name.clone(),
+            Screen::Device(id) => {
+                let known = self.state.devices.iter().find(|known| known.id == *id);
+                known.map(|known| known.name.clone()).unwrap_or_default()
+            }
+            _ => String::new(),
+        };
+        if let Screen::Offer(_) = screen {
+            (self.replace, self.answered) = (false, None);
+            self.without.clear();
+        }
+        (self.notice, self.expanded) = (None, false);
+        // The agent does not have to announce what is on screen.
+        let viewing = match &screen {
+            Screen::Offer(id) | Screen::Transfer(id) | Screen::Text(id) => Some(id.clone()),
+            _ => None,
+        };
+        ask(context, Command::Viewing(viewing), After::Nothing);
+        self.screen = screen;
+    }
+
+    /// Does what the agent wants to see.
+    fn show(&mut self, show: Show, place: Place, context: &ComponentContext<Self>) {
+        self.on_top = place == Place::Quiet;
+        ask(context, Command::Shown, After::Nothing);
+        if self.screen == Screen::Welcome {
+            if let Show::Send(paths) = show {
+                self.collect(paths, context);
+            }
+            return;
+        }
+        match show {
+            // Whatever is open stays, it only comes to the front.
+            Show::Home => {}
+            Show::Send(paths) => {
+                if !matches!(self.screen, Screen::Send | Screen::Nearby | Screen::Address) {
+                    self.clear();
+                }
+                self.add(paths, context);
+            }
+            // A click meant for one offer must not answer another. The new one waits as a notification.
+            Show::Offer(_) if place == Place::Quiet && self.offer().is_some() => {}
+            Show::Offer(id) => self.go(Screen::Offer(id), context),
+            Show::Transfer(Some(id)) if id.starts_with("text-") => self.go(Screen::Text(id), context),
+            Show::Transfer(Some(id)) => self.go(Screen::Transfer(id), context),
+            Show::Transfer(None) => self.go(Screen::Home, context),
+            Show::Settings => self.go(Screen::Settings, context),
+        }
+    }
+
+    fn news(&mut self, state: State, context: &ComponentContext<Self>) {
+        self.state = state;
+        self.theme();
+        let gone = match &self.screen {
+            Screen::Offer(id) => self.offer().is_none().then(|| id.clone()),
+            _ => None,
+        };
+        if let Some(id) = gone {
+            // Otherwise the answer of the agent says how it goes on.
+            if self.answered.as_ref() != Some(&id) {
+                self.on_top = false;
+                self.next(context);
+                self.notice = Some("The offer is gone. The sender took it back, or it was open for too long".into());
+            }
+        }
+    }
+
+    /// After an offer: the next one, then what the person did before.
+    fn next(&mut self, context: &ComponentContext<Self>) {
+        let mut open = self
+            .state
+            .offers
+            .iter()
+            .filter(|offer| self.answered.as_ref() != Some(&offer.id));
+        let next = match open.next() {
+            Some(offer) => Screen::Offer(offer.id.clone()),
+            None if !self.items.is_empty() => Screen::Send,
+            None => Screen::Home,
+        };
+        self.go(next, context);
+    }
+
+    /// Adds files and goes to the list.
+    fn add(&mut self, paths: Vec<PathBuf>, context: &ComponentContext<Self>) {
+        self.collect(paths, context);
+        if !self.items.is_empty() && self.screen != Screen::Send {
+            self.go(Screen::Send, context);
+        }
+    }
+
+    fn collect(&mut self, paths: Vec<PathBuf>, context: &ComponentContext<Self>) {
+        for path in paths {
+            if self.items.iter().any(|item| item.path == path) {
+                continue;
+            }
+            let Ok(info) = std::fs::metadata(&path) else {
+                self.notice = Some(format!("{} cannot be read", path.display()));
+                continue;
+            };
+            let name = path
+                .file_name()
+                .unwrap_or(path.as_os_str())
+                .to_string_lossy()
+                .into_owned();
+            let folder = info.is_dir();
+            if folder {
+                // Counting a large folder takes a while.
+                let path = path.clone();
+                context.spawn_background(move |_| {
+                    let found = bs_core::sources::collect(std::slice::from_ref(&path));
+                    let files = found.files.iter().filter(|file| !file.dir).count();
+                    Message::Measured(path, found.total(), files)
+                });
+            }
+            self.items.push(Item {
+                kind: if folder { Kind::Folder } else { Kind::of(&name) },
+                size: (!folder).then_some(info.len()),
+                files: 1,
+                name,
+                path,
+            });
+        }
+    }
+
+    fn pick(&mut self, what: Pick, context: &ComponentContext<Self>) {
+        let owner = self.handle;
+        context.spawn_background(move |_| Message::Picked(what, system::pick(owner, what)));
+    }
+
+    fn picked(&mut self, what: Pick, mut paths: Vec<PathBuf>, context: &ComponentContext<Self>) {
+        if paths.is_empty() {
+            if self.items.is_empty() {
+                self.to = None;
+            }
+            return;
+        }
+        match what {
+            Pick::Files | Pick::Folders => self.add(paths, context),
+            Pick::Picture => {
+                let Some(to) = bs_core::dirs::data_dir().map(|dir| dir.join("picture.jpg")) else {
+                    return;
+                };
+                context.spawn_background(move |_| {
+                    let saved = system::save_picture(paths.remove(0), to).and_then(|()| send(Command::Picture));
+                    Message::Answer(After::Nothing, saved)
+                });
+            }
+            Pick::Target => {
+                let folder = paths.remove(0);
+                match self.offer() {
+                    Some(offer) => {
+                        let offer = offer.id.clone();
+                        ask(context, Command::Folder { offer, folder }, After::Nothing);
+                    }
+                    None => {
+                        self.state.settings.download_dir = Some(folder);
+                        self.save(context);
+                    }
+                }
+            }
+        }
+    }
+
+    fn save(&mut self, context: &ComponentContext<Self>) {
+        self.notice = None;
+        let settings = Box::new(self.state.settings.clone());
+        ask(context, Command::Save(settings), After::Nothing);
+    }
+
+    fn enter(&mut self, context: &ComponentContext<Self>) {
+        let text = self.field.trim().to_owned();
+        let settings = |change: &dyn Fn(&mut Settings)| {
+            let mut settings = self.state.settings.clone();
+            change(&mut settings);
+            Command::Save(Box::new(settings))
+        };
+        let (command, after) = match &self.screen {
+            Screen::Welcome => {
+                let next = if self.items.is_empty() {
+                    Screen::Home
+                } else {
+                    Screen::Send
+                };
+                let start = |settings: &mut Settings| {
+                    settings.welcomed = true;
+                    settings.anonymous = text.is_empty();
+                    if !text.is_empty() {
+                        settings.name.clone_from(&text);
+                    }
+                };
+                (settings(&start), After::Go(next))
+            }
+            Screen::Profile => (
+                settings(&|settings| settings.name.clone_from(&text)),
+                After::Say("Saved"),
+            ),
+            Screen::Address if text.is_empty() => return,
+            Screen::Address => (Command::Find(text), After::Go(Screen::Nearby)),
+            Screen::Device(id) => {
+                let device = id.clone();
+                (Command::Rename { device, name: text }, After::Say("Saved"))
+            }
+            _ => return,
+        };
+        (self.busy, self.notice) = (true, None);
+        ask(context, command, after);
+    }
+
+    fn accept(&mut self, context: &ComponentContext<Self>) {
+        let asks = self.state.settings.existing == bs_core::settings::Existing::Ask;
+        let Some(offer) = self.offer() else { return };
+        let wanted = offer
+            .files
+            .iter()
+            .map(|file| file.id)
+            .filter(|id| !self.without.contains(id));
+        let command = Command::Accept {
+            offer: offer.id.clone(),
+            files: (!self.without.is_empty()).then(|| wanted.collect()),
+            replace: asks.then_some(self.replace),
+        };
+        let after = After::Go(Screen::Transfer(offer.id.clone()));
+        self.answered = Some(offer.id.clone());
+        (self.on_top, self.notice) = (false, None);
+        self.busy = true;
+        ask(context, command, after);
+    }
+
+    /// The choice is only a question if there is more than one file.
+    pub fn can_zip(&self) -> bool {
+        self.items.len() > 1 || self.items.iter().any(|item| item.kind == Kind::Folder)
+    }
+}
+
+/// Waits for the next news on another thread.
+fn listen(context: &ComponentContext<Window>) {
+    context.spawn_background(|_| Message::Push(AGENT.lock().unwrap().as_mut().and_then(Iterator::next)));
+}
+
+fn send(command: Command) -> Result<Option<String>, String> {
+    let dir = bs_core::dirs::data_dir().ok_or("Windows does not say where settings belong")?;
+    let reply = bs_ipc::send(&dir, command).map_err(|problem| problem.to_string())?;
+    Ok(reply.id)
+}
+
+/// Asks the agent on another thread, so the window never waits.
+fn ask(context: &ComponentContext<Window>, command: Command, after: After) {
+    context.spawn_background(move |_| Message::Answer(after, send(command)));
+}
+
+pub type Click = Callback<()>;

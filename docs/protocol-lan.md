@@ -40,7 +40,7 @@ One message is a 4-byte length (big endian) and a JSON object. Every object has 
 
 | Message | Direction | Fields |
 | --- | --- | --- |
-| `hello` | both, first | `name`, `os`, `app` (version), `port`, `addresses` |
+| `hello` | both, first | `name`, `os`, `app` (version), `port`, `addresses`, `picture` (optional: JPEG or PNG of up to 64 KB, as Base64) |
 | `offer` | sender | `transfer` (32 hex characters), `files` |
 | `text` | sender | `body` |
 | `accept` | receiver | `token` (64 hex characters), `files`, `have` |
@@ -124,6 +124,9 @@ Then the sender writes records. All numbers are big endian.
 - reserved Windows names such as `CON` or `nul.txt` get a `_` after the name
 - characters that change the writing direction become visible, such as `[U+202E]`
 - parts that are too long are shortened in the middle, so the extension stays
+- letters with a separate accent become one character (Unicode NFC), so a name from a Mac looks the same to a search on Windows
+
+The same rules apply to the names inside a zip that BulkShare creates.
 
 This happens on every system, so a folder can be moved to another one later.
 

@@ -2,21 +2,7 @@
 
 use bs_core::devices::{Standing, Trust};
 use bs_core::history::{Direction, Entry};
-
-pub fn size(bytes: u64) -> String {
-    let mut value = bytes as f64;
-    for unit in ["B", "KB", "MB", "GB"] {
-        if value < 999.5 {
-            return if unit == "B" {
-                format!("{bytes} B")
-            } else {
-                format!("{value:.1} {unit}")
-            };
-        }
-        value /= 1000.0;
-    }
-    format!("{value:.2} TB")
-}
+pub use bs_core::text::size;
 
 /// Reads sizes such as 500K, 10M or 4G.
 pub fn parse_size(text: &str) -> Result<u64, String> {
@@ -112,10 +98,6 @@ mod tests {
 
     #[test]
     fn sizes() {
-        assert_eq!(
-            [size(0), size(999), size(1500), size(4_000_000_000)],
-            ["0 B", "999 B", "1.5 KB", "4.0 GB"]
-        );
         assert_eq!(
             [parse_size("10M"), parse_size("4gb"), parse_size("7")],
             [Ok(10_000_000), Ok(4_000_000_000), Ok(7)]
