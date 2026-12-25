@@ -67,7 +67,7 @@ With the first dependencies, `cargo audit` and `cargo deny` join the checks.
 
 ## What M0 changed for later milestones
 
-- **M2:** test a clean Windows without the runtime first. Leave Mica off. Hand over the foreground explicitly.
+- **M2:** test a clean Windows without the runtime first. Leave Mica off. Hand over the foreground explicitly. Build the window in the style of [decision 0007](decisions/0007-native-window-in-arc-style.md).
 - **M3:** put users, roles and ownership into the first database schema. Test the arm64 image with SQLite early.
 - **M4:** load the public page separately from the admin pages. Five Arc components already use 123 of 200 KB.
 - **M8:** our own signature on every release, because Velopack does not check who made an update. See [decision 0003](decisions/0003-sign-updates-ourselves.md).

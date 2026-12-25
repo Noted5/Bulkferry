@@ -14,4 +14,4 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Discovery with mDNS that does not reveal the name of the device.
 - `bs-cli` with `receive`, `send`, `text`, `nearby`, `history`, `bench` and more.
 - Fuzzers for messages, block headers and file names, and checks of all dependencies for security problems and licences.
-- Results of the seven M0 experiments, six decision notes and the plan.
+- Results of the seven M0 experiments, seven decision notes and the plan.
