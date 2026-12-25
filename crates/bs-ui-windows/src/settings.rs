@@ -47,7 +47,7 @@ impl Window {
             Screen::General => self.general(context),
             _ => self.topics(context),
         };
-        let content = StackPanel::new().spacing(16.0).children(content);
+        let content = self.moving(StackPanel::new().spacing(16.0)).children(content);
         self.page(context, "", scroll(content), vec![])
     }
 
@@ -320,10 +320,10 @@ impl Window {
                     pressed
                 }))
                 .content(field);
-            limit.push(field.into());
+            limit.push(self.joining(field));
         }
         vec![
-            StackPanel::new().spacing(8.0).children(limit).into(),
+            self.moving(StackPanel::new().spacing(8.0)).children(limit).into(),
             look.note("Slower sending leaves room for calls and games. It counts for all transfers together.")
                 .into(),
             look.group(rows).into(),

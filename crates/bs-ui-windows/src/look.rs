@@ -1,11 +1,11 @@
 //! The look: colours, fonts and the few shapes every screen is made of.
 //! The values follow Arc's design. The controls are normal Windows controls.
 
+use crate::motion::{self, spring};
 use crate::system;
 use bs_core::kind::Kind;
 use bs_ipc::Person;
 use std::path::Path;
-use std::time::Duration;
 use windows_reactor::*;
 
 // The name after # is the family alone. Windows 10 does not find "Inter Medium".
@@ -39,8 +39,10 @@ pub struct Look {
     /// Text on [`Look::text`] as a background.
     pub inverse: Color,
     pub danger: Color,
-    /// Zero when Windows animations are off.
-    pub glide: Duration,
+    /// Behind the sign of a failure, with [`Look::on_text`] on it.
+    pub alarm: Color,
+    /// Windows animations are off.
+    pub still: bool,
 }
 
 const fn hex(value: u32) -> Color {
@@ -63,7 +65,8 @@ const DARK: Look = Look {
     track: hex(0x303030),
     inverse: hex(0x0E0E0F),
     danger: hex(0xFF8A80),
-    glide: Duration::from_millis(240),
+    alarm: hex(0xD92D20),
+    still: false,
 };
 
 const LIGHT: Look = Look {
@@ -82,7 +85,8 @@ const LIGHT: Look = Look {
     track: hex(0xE2E2E2),
     inverse: hex(0xFCFCFC),
     danger: hex(0xB3261E),
-    glide: Duration::from_millis(240),
+    alarm: hex(0xD92D20),
+    still: false,
 };
 
 impl Look {
@@ -94,11 +98,10 @@ impl Look {
             (look.background, look.surface, look.muted, look.track) = (back, back, back, back);
             (look.text, look.secondary, look.quiet, look.danger) = (text, text, text, text);
             (look.border, look.strong, look.accent, look.on) = (border, border, on, on);
+            look.alarm = on;
             (look.pressed, look.inverse, look.on_text) = (back, back, on_text);
         }
-        if !system::animations() {
-            look.glide = Duration::ZERO;
-        }
+        look.still = !system::animations();
         look
     }
 }
@@ -243,21 +246,35 @@ impl Look {
 
     /// One bordered group. Thin lines separate its rows.
     pub fn group(&self, rows: Vec<View>) -> Border {
-        let mut parts: Vec<View> = Vec::new();
-        for row in rows {
-            if !parts.is_empty() {
-                let line = Border::new().height(1.0).margin(Thickness::xy(16.0, 0.0));
-                parts.push(line.background(self.border).into());
-            }
-            parts.push(row);
-        }
+        let rows = rows.into_iter().enumerate();
+        self.list(rows.map(|(index, row)| (index.to_string(), row)).collect(), false)
+    }
+
+    /// The same for rows that come and go. Each one has a name of its own, and while the list is `lively`, a new one
+    /// comes in and the others make room.
+    pub fn list(&self, rows: Vec<(String, View)>, lively: bool) -> Border {
+        let join = if lively { motion::JOIN } else { motion::HERE };
+        let parts = rows.into_iter().enumerate().map(|(index, (key, row))| {
+            let line = Border::new().height(1.0).margin(Thickness::xy(16.0, 0.0));
+            let line = line.background(if index == 0 { Color::transparent() } else { self.border });
+            let row = StackPanel::new().children((line, row));
+            keyed(key, motion::play(join, self.still, row))
+        });
+        let rows = StackPanel::new()
+            .margin(Thickness::new(4.0, 3.0, 4.0, 4.0))
+            .keyed_children(parts);
+        let rows = if lively {
+            rows.children_transitions(motion::ROWS)
+        } else {
+            rows
+        };
         Border::new()
             .background(self.surface)
             .border_brush(self.border)
             .border_thickness(1.0)
             .corner_radius(PANEL)
             .vertical_alignment(VerticalAlignment::Top)
-            .content(ScrollViewer::new().content(StackPanel::new().margin(4.0).children(parts)))
+            .content(ScrollViewer::new().content(rows))
     }
 
     /// Icon, two lines of text, and something at the end.
@@ -266,11 +283,11 @@ impl Look {
             .height(56.0)
             .margin(Thickness::new(12.0, 0.0, 8.0, 0.0))
             .columns([GridLength::Auto, GridLength::STAR, GridLength::Auto])
-            .column_spacing(14.0)
+            .column_spacing(12.0)
             .children((
                 // Some icons are narrower, but the words after them stay in line.
                 Border::new()
-                    .min_width(18.0)
+                    .min_width(20.0)
                     .vertical_alignment(VerticalAlignment::Center)
                     .content(start),
                 middle.grid_column(1),
@@ -342,8 +359,12 @@ impl Look {
 
     /// A row that leads to another screen.
     pub fn next(&self, glyph: &str, title: &str, detail: &str, click: Callback<()>) -> Button {
+        self.next_with(icon(glyph, 18.0, self.secondary), title, detail, click)
+    }
+
+    pub fn next_with(&self, sign: impl Into<View>, title: &str, detail: &str, click: Callback<()>) -> Button {
         let row = self.row(
-            icon(glyph, 18.0, self.secondary),
+            sign,
             lines(self.strong(title), self.small(detail)),
             icon("\u{E76C}", 11.0, self.quiet).margin(Thickness::xy(8.0, 0.0)),
         );
@@ -367,7 +388,7 @@ impl Look {
             })
     }
 
-    /// The switcher: a raised plate glides to the chosen option. Arrow keys work too.
+    /// The switcher: a raised plate springs to the chosen option. Arrow keys work too.
     pub fn switcher(&self, options: &[&str], chosen: usize, choose: Callback<usize>) -> Border {
         const PAD: f64 = 4.0;
         let count = options.len();
@@ -379,9 +400,8 @@ impl Look {
             .border_brush(self.strong)
             .border_thickness(1.0)
             .corner_radius(CONTROL - PAD)
-            .is_hit_test_visible(false)
-            .translation(width * chosen as f64, 0.0)
-            .translation_transition(self.glide);
+            .is_hit_test_visible(false);
+        let plate = spring(width * chosen as f64, 0.0, self.still, plate);
         let labels = options.iter().enumerate().map(|(index, label)| -> View {
             let choose = choose.clone();
             let on = index == chosen;
@@ -415,7 +435,7 @@ impl Look {
                 true
             }))
             .content(Grid::new().children(vec![
-                plate.into(),
+                plate,
                 Grid::new()
                     .columns(columns)
                     .children(labels.collect::<Vec<View>>())
@@ -429,9 +449,8 @@ impl Look {
             .height(18.0)
             .corner_radius(9.0)
             .background(hex(0xFFFFFF))
-            .horizontal_alignment(HorizontalAlignment::Left)
-            .translation(if on { 18.0 } else { 0.0 }, 0.0)
-            .translation_transition(self.glide);
+            .horizontal_alignment(HorizontalAlignment::Left);
+        let thumb = spring(if on { 18.0 } else { 0.0 }, 0.0, self.still, thumb);
         Border::new()
             .width(42.0)
             .height(24.0)
@@ -483,11 +502,10 @@ impl Look {
     }
 
     pub fn bar(&self, share: f64, width: f64) -> Border {
-        let filled = Border::new()
-            .width((width * share.clamp(0.0, 1.0)).max(6.0))
-            .corner_radius(3.0)
-            .horizontal_alignment(HorizontalAlignment::Left)
-            .background(self.on);
+        // The whole bar lies there and is pushed in from the left, so it flows instead of jumping with every number.
+        let missing = width - (width * share.clamp(0.0, 1.0)).max(6.0);
+        let filled = Border::new().width(width).corner_radius(3.0).background(self.on);
+        let filled = motion::flow(missing, self.still, filled);
         Border::new()
             .height(6.0)
             .width(width)
@@ -536,21 +554,52 @@ impl Look {
             .on_text_changed(change)
     }
 
-    /// A round mark for the end of a transfer.
-    pub fn mark(&self, good: bool) -> Border {
-        Border::new()
-            .width(72.0)
-            .height(72.0)
-            .corner_radius(36.0)
-            .background(if good { self.on } else { self.muted })
-            .border_brush(self.border)
-            .border_thickness(if good { 0.0 } else { 1.0 })
+    /// Something has failed: large at the end of a transfer, small in lists. It is drawn here, because the signs of the
+    /// font do not sit in the middle.
+    pub fn alarm(&self, large: bool) -> Border {
+        let (size, width, height, gap) = if large {
+            (72.0, 6.0, 23.0, 5.0)
+        } else {
+            (20.0, 2.0, 7.0, 1.0)
+        };
+        let part = |height: f64| {
+            Border::new()
+                .width(width)
+                .height(height)
+                .corner_radius(width / 2.0)
+                .background(self.on_text)
+        };
+        let sign = StackPanel::new()
+            .spacing(gap)
+            .vertical_alignment(VerticalAlignment::Center)
             .horizontal_alignment(HorizontalAlignment::Center)
-            .content(if good {
-                icon("\u{E73E}", 30.0, self.on_text)
-            } else {
-                icon("\u{E783}", 30.0, self.danger)
-            })
+            .children((part(height), part(width)));
+        Border::new()
+            .width(size)
+            .height(size)
+            .corner_radius(size / 2.0)
+            .background(self.alarm)
+            .content(sign)
+    }
+
+    /// A round mark for the end of a transfer.
+    pub fn mark(&self, good: bool, above: f64) -> View {
+        let mark = if good {
+            Border::new()
+                .width(72.0)
+                .height(72.0)
+                .corner_radius(36.0)
+                .background(self.on)
+                .content(icon("\u{E73E}", 30.0, self.on_text))
+        } else {
+            self.alarm(true)
+        };
+        let mark = mark.horizontal_alignment(HorizontalAlignment::Center);
+        let phases = if good { motion::LAND } else { motion::SHAKE };
+        Border::new()
+            .margin(Thickness::new(0.0, above, 0.0, 6.0))
+            .content(motion::play(phases, self.still, mark))
+            .into()
     }
 
     /// Dashed frame of the drop area. Shapes have no dashes here, a small drawing has.

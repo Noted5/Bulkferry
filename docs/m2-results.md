@@ -91,9 +91,27 @@ Found and fixed during the test:
 - The connection check gave up too early on a busy computer.
 - Files from the right-click menu closed the page for a phone that was connected.
 
+## Movement
+
+Filmed in the real window at about 100 pictures per second, and measured from the pictures. The rules are in [decision 0010](decisions/0010-movement.md).
+
+| Movement | Measured |
+| --- | --- |
+| New page | Fades in between 130 and 180 ms after the click, slows down gently, and rests after about 330 ms. The window is never empty in between. The same in eight changes, and no problem with twelve changes 40 ms apart |
+| Page that pops up | From 91 to 100 % within about 150 ms, without a halt, then still |
+| Sign of a failure | Exactly in the middle of its circle, large and small. The one of the icon font was 1 pixel off |
+| Switcher over two places (153 pixels) | 5 pixels past the target after 180 ms, at rest after 260 ms |
+| Field for an own speed limit | Visible after about 140 ms. The first version, with a transition of Windows, took 570 ms |
+| Progress bar at 60 MB per second | About 5 pixels every 60 ms, without stops. The first version moved 18 pixels and then nearly stood still |
+| Finish mark | 80, 70 and 72 pixels wide, within 250 ms after it can be seen |
+| Mark of a failure | 7 pixels to the left, 6 to the right, 3 to the left, and back |
+| Open window without movement | 0.08 % of one core over 20 seconds |
+| Animations switched off, on Windows 10 | A page changes in one step |
+
 ## Not tested
 
 - On Windows 11, by hand: the buttons in a notification, the right-click menu, the tray menu and dropping files. All of them work on Windows 10.
+- The arrow that lifts while files are above the window, and the breathing sign while nobody is nearby. They are built like the parts that were filmed.
 - The sounds, by ear. Their loudness, length, highs and ends were measured, and Windows plays the files.
 - A real phone: scanning the code, and what Safari and Chrome do with downloads and with a locked screen.
 - Waking a real computer. It also has to allow it in its firmware and network card.

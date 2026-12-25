@@ -28,10 +28,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Quiet mode: during games, films and presentations everything waits, also the time to answer.
 - A connection check that shows the real speed to a device, and whether both ends use cable or Wi-Fi. Also as `bs-cli check`.
 - Windows 10, with a script that fetches the small loader from Microsoft that it needs.
-- Results of the seven M0 experiments, eight decision notes and the plan.
+- Movement that explains what changed: pages pop up from the main screen or glide in the direction of travel, switches spring, the progress bar glides, and the finish mark lands. None of it if animations are off in Windows.
+- Results of the seven M0 experiments, the decision notes and the plan.
 
 ### Fixed
 
+- The sign of a failed transfer was pale and not quite in the middle. Now it is as strong as the one for success, also in lists.
 - Speed limits above about 4 MB per second sent much slower than the limit.
 - A device that does not answer any more stayed in the list of people nearby.
 - Somebody still counted as new right after the first transfer.

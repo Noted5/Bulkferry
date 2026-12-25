@@ -1,12 +1,14 @@
 //! What the window knows, and what happens when somebody does something.
 
 use crate::look::{HEIGHT, Look, WIDTH};
+use crate::motion::Arrive;
 use crate::settings::LIMITS;
 use crate::system::{self, Pick};
 use bs_core::history::{Entry, History};
 use bs_core::kind::Kind;
 use bs_core::settings::{Happening, Settings, Shortcut, Theme, parse_limit, show_limit};
 use bs_ipc::{Command, Offer, Place, Push, Show, State, Transfer, Watch};
+use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -41,6 +43,33 @@ pub enum Screen {
     General,
 }
 
+impl Screen {
+    /// How many steps it lies behind the first screen.
+    fn depth(&self) -> u8 {
+        match self {
+            Self::Welcome => 0,
+            Self::Home => 1,
+            Self::Nearby
+            | Self::Past(_)
+            | Self::Profile
+            | Self::Receiving
+            | Self::Sending
+            | Self::Sounds
+            | Self::Notifications
+            | Self::Devices
+            | Self::General => 3,
+            Self::Address | Self::Kinds | Self::Device(_) => 4,
+            // Everything that the first screen leads to.
+            _ => 2,
+        }
+    }
+
+    /// Opens from the main screen like something that pops up. The settings are a place of their own, beside it.
+    fn pops_up(&self) -> bool {
+        self.depth() == 2 && *self != Self::Settings
+    }
+}
+
 /// What comes after an answer from the agent.
 #[derive(Debug, Clone, PartialEq)]
 pub enum After {
@@ -73,6 +102,8 @@ pub enum Message {
     Handle(isize),
     /// The window is on the screen.
     Open,
+    /// The page has arrived.
+    Settled,
     Drop(DroppedData),
     Hover(bool),
     Pick(Pick),
@@ -132,6 +163,13 @@ pub struct Window {
     dark: bool,
     pub state: State,
     pub screen: Screen,
+    /// How the page comes in, and whether it is there. Before that, its rows do not move on their own.
+    pub arrive: Arrive,
+    /// The page on screen with its name, and the one before it, for as long as it fades out.
+    pub shown: RefCell<Option<(String, View)>>,
+    pub leaving: Option<(String, View)>,
+    pub settled: bool,
+    settling: Option<ComponentTimer>,
     handle: isize,
     /// On top of everything, because somebody waits for an answer.
     on_top: bool,
@@ -224,6 +262,12 @@ impl Component for Window {
             look: Look::new(dark),
             dark,
             screen: Screen::Home,
+            // The window itself just opened, which is enough movement.
+            arrive: Arrive::Here,
+            shown: RefCell::new(None),
+            leaving: None,
+            settled: true,
+            settling: None,
             state,
             handle: 0,
             on_top: false,
@@ -293,6 +337,7 @@ impl Component for Window {
                 }
             }
             Message::Open => self.behind = None,
+            Message::Settled => (self.settled, self.settling, self.leaving) = (true, None, None),
             Message::Answer(after, result) => {
                 if after != After::Nothing {
                     self.busy = false;
@@ -552,12 +597,21 @@ impl Window {
         format!("{:?} {}", self.screen, self.look == Look::new(true))
     }
 
+    /// Rows may come and go with movement.
+    pub fn lively(&self) -> bool {
+        self.settled && !self.look.still
+    }
+
     fn theme(&mut self) {
+        let before = self.look;
         self.dark = match self.state.settings.theme {
             Theme::System => system::dark(),
             theme => theme == Theme::Dark,
         };
         self.look = Look::new(self.dark);
+        if self.look != before {
+            self.arrive = Arrive::Recoloured;
+        }
     }
 
     pub fn offer(&self) -> Option<&Offer> {
@@ -631,6 +685,19 @@ impl Window {
             _ => None,
         };
         ask(context, Command::Viewing(viewing), After::Nothing);
+        if screen != self.screen {
+            self.arrive = match (&self.screen, &screen) {
+                (Screen::Home, to) if to.pops_up() => Arrive::Pop,
+                (from, Screen::Home) if from.pops_up() => Arrive::Close,
+                (from, to) if to.depth() >= from.depth() => Arrive::Deeper,
+                _ => Arrive::Back,
+            };
+            self.settled = false;
+            // The old page keeps its own parts until it is gone.
+            (self.first, self.limit_field) = (ElementRef::new(), ElementRef::new());
+            self.leaving = self.shown.take().filter(|_| !self.look.still);
+            self.settling = Some(context.set_timeout(Duration::from_millis(450), Message::Settled));
+        }
         self.screen = screen;
     }
 

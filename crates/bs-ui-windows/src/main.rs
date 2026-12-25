@@ -4,6 +4,8 @@
 #[cfg(windows)]
 mod look;
 #[cfg(windows)]
+mod motion;
+#[cfg(windows)]
 mod older;
 #[cfg(windows)]
 mod screens;

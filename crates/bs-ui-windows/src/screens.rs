@@ -1,6 +1,7 @@
 //! Everything about sending and receiving.
 
 use crate::look::*;
+use crate::motion::{self, Page, Turning, spring};
 use crate::system::Pick;
 use crate::window::{After, Click, Item, Message, Screen, Window};
 use bs_core::devices::Trust;
@@ -47,16 +48,26 @@ impl Window {
         let name = text("BulkShare", 12.0, MEDIUM, self.look.quiet)
             .margin(Thickness::new(EDGE, 0.0, 0.0, 0.0))
             .is_hit_test_visible(false);
-        let mut page = Border::new().content(self.screen(context));
-        if !self.look.glide.is_zero() {
-            page = page.transitions([ThemeTransition::Entrance]);
-        }
+        let (arrive, still) = (self.arrive, self.look.still);
+        let turning = |key: String, content: View, leaving: bool| {
+            let page = Page {
+                arrive,
+                leaving,
+                still,
+                content,
+            };
+            keyed(key, View::component::<Turning>(page))
+        };
         // Windows does not repaint a reused button when its colours change, so a new screen
         // or theme gets new controls.
+        let (key, content) = (self.theme_key(), self.screen(context));
+        self.shown.replace(Some((key.clone(), content.clone())));
+        let old = self.leaving.clone().filter(|(old, _)| *old != key);
+        let old = old.map(|(old, content)| turning(old, content, true));
         let page = Grid::new()
             .grid_row(1)
             .margin(Thickness::new(EDGE, 12.0, EDGE, EDGE))
-            .keyed_children([keyed(self.theme_key(), page)]);
+            .keyed_children(old.into_iter().chain([turning(key, content, false)]));
         let back = context.message(Message::Back);
         let (recording, keys) = (self.recording, context.callback(Message::Keys));
         let stop = context.message(Message::Record(false));
@@ -234,6 +245,21 @@ impl Window {
         }
     }
 
+    /// Something that can appear while the page is open.
+    pub fn joining(&self, content: impl Into<View>) -> View {
+        let phases = if self.lively() { motion::JOIN } else { motion::HERE };
+        motion::play(phases, self.look.still, content)
+    }
+
+    /// Children of this panel make room for each other.
+    pub fn moving(&self, panel: StackPanel) -> StackPanel {
+        if self.lively() {
+            panel.children_transitions(motion::ROWS)
+        } else {
+            panel
+        }
+    }
+
     pub fn enter_on(&self, context: &Context, field: TextBox) -> Border {
         let enter = context.message(Message::Enter);
         Border::new()
@@ -283,7 +309,10 @@ impl Window {
         for offer in &state.offers {
             let go = context.message(Message::Go(Screen::Offer(offer.id.clone())));
             let title = format!("{} wants to send you files", offer.from.name);
-            now.push(look.next("\u{E896}", &title, &files(offer.count), go).into());
+            now.push((
+                offer.id.clone(),
+                look.next("\u{E896}", &title, &files(offer.count), go).into(),
+            ));
         }
         if let Some(guest) = &state.guest {
             let go = context.message(Message::Go(Screen::Guest));
@@ -291,20 +320,21 @@ impl Window {
                 Some(browser) => format!("{browser} is connected"),
                 None => "Waiting for a phone".into(),
             };
-            now.push(look.next("\u{ED14}", "The page for phones is open", &detail, go).into());
+            let row = look.next("\u{ED14}", "The page for phones is open", &detail, go);
+            now.push(("guest".to_owned(), row.into()));
         }
         for transfer in state.transfers.iter().rev() {
             if !transfer.stage.is_over() {
-                now.push(self.transfer_row(context, transfer));
+                now.push((transfer.id.clone(), self.transfer_row(context, transfer)));
             } else if before.len() < 3 {
-                before.push(self.transfer_row(context, transfer));
+                before.push((transfer.id.clone(), self.transfer_row(context, transfer)));
             }
         }
         for words in state.texts.iter().rev().take(3) {
             let go = context.message(Message::Go(Screen::Text(words.id.clone())));
             let start = words.body.lines().next().unwrap_or_default();
             let title = format!("Text from {}", words.from.name);
-            before.push(look.next("\u{E8BD}", &title, start, go).into());
+            before.push((words.id.clone(), look.next("\u{E8BD}", &title, start, go).into()));
         }
         let height = if now.is_empty() && before.is_empty() && state.nearby.is_empty() {
             168.0
@@ -313,7 +343,7 @@ impl Window {
         };
         let mut parts: Vec<View> = vec![self.drop_area(height).into()];
         if !now.is_empty() {
-            parts.push(look.group(now).into());
+            parts.push(look.list(now, self.lively()).into());
         }
         if state.online || !state.nearby.is_empty() {
             parts.push(self.people(context));
@@ -335,7 +365,7 @@ impl Window {
                 .into(),
         );
         if !before.is_empty() {
-            parts.push(look.group(before).into());
+            parts.push(look.list(before, self.lively()).into());
         }
         let pick = |what| context.message(Message::Pick(what));
         let note = match (&state.problem, state.online) {
@@ -351,7 +381,7 @@ impl Window {
                 choose,
                 look.secondary("Choose folder", pick(Pick::Folders)).grid_column(1),
             ));
-        let content = scroll(StackPanel::new().spacing(16.0).children(parts));
+        let content = scroll(self.moving(StackPanel::new().spacing(16.0)).children(parts));
         self.page(context, &note, content, vec![buttons.into()])
     }
 
@@ -369,7 +399,13 @@ impl Window {
                 .vertical_alignment(VerticalAlignment::Center)
                 .horizontal_alignment(HorizontalAlignment::Center)
                 .children((
-                    icon("\u{E898}", 26.0, look.accent).margin(Thickness::new(0.0, 0.0, 0.0, 8.0)),
+                    // Files above the window lift it, so everybody sees that they can be dropped.
+                    spring(
+                        0.0,
+                        if self.hover { -8.0 } else { 0.0 },
+                        look.still,
+                        icon("\u{E898}", 26.0, look.accent).margin(Thickness::new(0.0, 0.0, 0.0, 8.0)),
+                    ),
                     text(words, 15.0, MEDIUM, look.text).horizontal_alignment(HorizontalAlignment::Center),
                     wide_note(look.note("Anywhere in this window")),
                 )),
@@ -382,7 +418,7 @@ impl Window {
         if people.is_empty() {
             return wide_note(look.note("Nobody nearby yet. Open BulkShare on the other device")).into();
         }
-        let faces = people.iter().take(5).map(|person| -> View {
+        let faces = people.iter().take(5).map(|person| {
             let face = StackPanel::new().spacing(6.0).children((
                 look.avatar(person, 44.0)
                     .horizontal_alignment(HorizontalAlignment::Center),
@@ -392,19 +428,17 @@ impl Window {
                     .text_trimming(TextTrimming::CharacterEllipsis),
             ));
             let send = context.message(Message::To(person.id.clone()));
-            look.row_button(&format!("Send files to {}, {}", person.name, about(person)), face, send)
-                .width(INNER / 5.0)
-                .height(84.0)
-                .into()
+            let name = format!("Send files to {}, {}", person.name, about(person));
+            let button = look.row_button(&name, face, send).width(INNER / 5.0).height(84.0);
+            keyed(person.id.clone(), self.joining(button))
         });
+        let row = StackPanel::new().orientation(Orientation::Horizontal);
         StackPanel::new()
             .spacing(6.0)
             .children((
                 look.label("Nearby"),
                 // Five of them fill the row from edge to edge, so no highlight leaves it.
-                StackPanel::new()
-                    .orientation(Orientation::Horizontal)
-                    .children(faces.collect::<Vec<_>>()),
+                self.moving(row).keyed_children(faces),
             ))
             .into()
     }
@@ -438,14 +472,14 @@ impl Window {
 
     fn send(&self, context: &Context) -> View {
         let look = &self.look;
-        let rows = self.items.iter().enumerate().map(|(index, item)| -> View {
+        let rows = self.items.iter().enumerate().map(|(index, item)| {
             let remove = context.message(Message::Remove(index));
             let row = look.row(
                 icon(glyph(item.kind), 18.0, look.secondary),
                 lines(look.strong(&item.name), look.small(item_detail(item))),
                 look.icon_button("\u{E711}", &format!("Remove {}", item.name), remove),
             );
-            row.into()
+            (item.path.to_string_lossy().into_owned(), View::from(row))
         });
         let mut below = StackPanel::new().grid_row(1).spacing(10.0);
         if self.can_zip() {
@@ -478,7 +512,7 @@ impl Window {
         let content = Grid::new()
             .rows([GridLength::STAR, GridLength::Auto])
             .row_spacing(16.0)
-            .children((look.group(rows.collect()), below));
+            .children((look.list(rows.collect(), self.lively()), below));
         let main = usable(main, !self.busy);
         self.page(context, &note, content, vec![main.into(), more.into()])
     }
@@ -510,7 +544,7 @@ impl Window {
 
     fn nearby(&self, context: &Context) -> View {
         let look = &self.look;
-        let row = |person: &Person, detail: String| -> View {
+        let entry = |person: &Person, detail: String| -> View {
             let words = lines(look.strong(&person.name), look.small(&detail));
             let face = look.avatar(person, 36.0);
             if let Some(several) = &self.several {
@@ -529,12 +563,9 @@ impl Window {
             let name = format!("Send to {}, {detail}", person.name);
             look.row_button(&name, row, self.send_to(context, person)).into()
         };
-        let here: Vec<_> = self
-            .state
-            .nearby
-            .iter()
-            .map(|person| row(person, about(person)))
-            .collect();
+        let here = self.state.nearby.iter();
+        let here = here.map(|person| (person.id.clone(), entry(person, about(person))));
+        let here: Vec<_> = here.collect();
         // Files can wait for a device. A text would be old news by then.
         let known = self
             .state
@@ -552,7 +583,7 @@ impl Window {
             } else {
                 "The files wait until it is there"
             };
-            row(&person, detail.into())
+            (known.id.clone(), entry(&person, detail.into()))
         });
         let away: Vec<_> = away.collect();
         let people = here.len() + away.len();
@@ -562,7 +593,11 @@ impl Window {
                 .spacing(12.0)
                 .margin(Thickness::xy(0.0, if away.is_empty() { 60.0 } else { 12.0 }))
                 .children((
-                    icon("\u{E701}", 28.0, look.quiet).horizontal_alignment(HorizontalAlignment::Center),
+                    motion::play(
+                        motion::BREATHE,
+                        look.still,
+                        icon("\u{E701}", 28.0, look.quiet).horizontal_alignment(HorizontalAlignment::Center),
+                    ),
                     wide_note(look.strong("Looking for devices")),
                     wide_note(look.note(
                         "Open BulkShare on the other computer and check that it is online. Both have to be in the \
@@ -571,11 +606,11 @@ impl Window {
                 ));
             parts.push(empty.into());
         } else {
-            parts.push(look.group(here).into());
+            parts.push(look.list(here, self.lively()).into());
         }
         if !away.is_empty() {
             parts.push(look.label("Not here right now").into());
-            parts.push(look.group(away).into());
+            parts.push(look.list(away, self.lively()).into());
         }
         if people > 1 {
             let words = if self.several.is_some() {
@@ -669,7 +704,7 @@ impl Window {
         let mut parts: Vec<View> = Vec::new();
         let mut buttons: Vec<View> = Vec::new();
         if guest.browser.is_some() {
-            parts.push(look.mark(true).margin(Thickness::new(0.0, 24.0, 0.0, 8.0)).into());
+            parts.push(look.mark(true, 24.0));
             parts.push(wide_note(look.note(files)).into());
             parts.push(wide_note(look.note("Keep this open until everything is done there.")).into());
             let new = look.secondary("New code for another phone", context.message(Message::Invite));
@@ -708,9 +743,12 @@ impl Window {
         }
         let rows = self.past.iter().take(100).enumerate().map(|(index, entry)| -> View {
             let glyph = match entry.direction {
-                _ if entry.problem.is_some() => "\u{E783}",
                 Direction::Sent => "\u{E898}",
                 Direction::Received => "\u{E896}",
+            };
+            let sign = match entry.problem {
+                Some(_) => View::from(look.alarm(false)),
+                None => icon(glyph, 18.0, look.secondary).into(),
             };
             let way = match entry.direction {
                 Direction::Sent => "To",
@@ -723,7 +761,7 @@ impl Window {
                 when(entry.time)
             );
             let go = context.message(Message::Go(Screen::Past(index)));
-            look.next(glyph, &past_names(entry), &detail, go).into()
+            look.next_with(sign, &past_names(entry), &detail, go).into()
         });
         let clear = if self.expanded {
             look.secondary(
@@ -912,7 +950,7 @@ impl Window {
         let mut note = String::new();
         if transfer.stage.is_over() {
             let good = transfer.stage == Stage::Done && transfer.failed.is_empty();
-            parts.push(look.mark(good).margin(Thickness::new(0.0, 8.0, 0.0, 4.0)).into());
+            parts.push(look.mark(good, 8.0));
             let words = match &transfer.stage {
                 Stage::Done => format!("{}, {}", files(transfer.count), size(transfer.total)),
                 Stage::Failed(reason) => reason.clone(),
@@ -985,8 +1023,7 @@ impl Window {
         if !transfer.failed.is_empty() {
             let rows = transfer.failed.iter().take(100).map(|(path, reason)| -> View {
                 let words = lines(look.strong(path), look.small(reason));
-                look.row(icon("\u{E783}", 18.0, look.danger), words, Border::new())
-                    .into()
+                look.row(look.alarm(false), words, Border::new()).into()
             });
             parts.push(look.label(format!("{} missing", files(transfer.failed.len()))).into());
             parts.push(look.group(rows.collect()).max_height(180.0).into());

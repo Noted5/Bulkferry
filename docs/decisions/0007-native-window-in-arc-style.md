@@ -22,13 +22,13 @@ Arc's real components in WebView2 were tried first. Medians of 7 to 10 starts. T
 - **Size:** 440 x 600 instead of square. The owner lifted the square rule.
 - **Fonts:** Geist for titles, Inter for everything else, both under the SIL Open Font License. The files lie next to the program and are not installed in Windows. Other scripts fall back to the Windows fonts.
 - **Colours:** Arc's light and dark values, converted once to normal RGB.
-- **Switcher:** our own part made of normal buttons. A raised plate glides to the chosen option. Arrow keys work.
+- **Switcher:** our own part made of normal buttons. A raised plate springs to the chosen option, see [0010](0010-movement.md). Arrow keys work.
 - No Arc code is used on Windows, only its published design values.
 
 ## Rules for M2
 
 - Windows does not repaint a reused button when its colours change. A new screen or theme therefore gets new controls.
-- Turn the gliding off when Windows animations are off.
+- Turn all movement off when Windows animations are off.
 - Use the complete official font files. The test used Latin letters only.
 - Give buttons a real "selected" and "on" state for screen readers. The test puts it in the name.
 - Check high contrast mode, and move the keyboard focus on every new screen.
