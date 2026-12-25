@@ -1,6 +1,6 @@
 # M1: local transfer engine, results
 
-Measured on 25 December 2026 with `bs-cli` (release build). Everything here ran on one Windows 11 PC and in Linux containers on it. **PC to Mac has not been tested yet**, see the end of this page.
+Measured on 25 December 2026 with `bs-cli` (release build). It ran on one Windows 11 PC, in Linux containers on it, and between this PC and a MacBook Pro over Wi-Fi.
 
 ## Speed
 
@@ -36,9 +36,34 @@ A virtual cable has no lost packets and no Wi-Fi, so real numbers can be lower. 
 | Hostile device | Dangerous paths, sizes that overflow, wrong and stolen tokens, damaged, doubled and misplaced blocks, too many offers, 80 silent connections |
 | Fuzzing, one minute each | Messages 3.2 million, block headers 7.9 million, file names 1.1 million inputs. It found one harmless flaw in the shortening of names, which is fixed |
 | Windows and Linux together | Both directions, with empty files, umlauts, Japanese names, `CON.txt` and `what?.txt` |
-| macOS | Compiles and links. **It has never run** |
+| macOS | Works in both directions with Windows, see below |
 
-## Try it with a PC and a Mac
+## PC and Mac
+
+A Windows 11 PC on a 1 Gbit/s cable and a MacBook Pro (M1 Pro, macOS 27.3.1) on Wi-Fi 6. The Mac program was built on the PC and started over SSH. "Plain" is four bare TCP connections on the same network, measured before and after.
+
+| Direction | Plain | BulkShare, 1 GB, two runs | Share | 10,000 files of 10 KB |
+| --- | --- | --- | --- | --- |
+| PC to Mac | 82 to 84 MB/s | 80 to 81 MB/s | about 96% | 2.2 s |
+| Mac to PC | 64 to 65 MB/s | 60 to 62 MB/s | about 94% | 16.7 s |
+
+These worked in both directions, and SHA-256 was the same on both sides wherever files were compared:
+
+- Finding each other, accept all, accept one of several files, decline, zip and text.
+- Cancel by the receiver. Cancel by the sender was tried on the Mac only. No unfinished file stayed.
+- Resume after the sender was killed and started again. Killing the receiver was tried on the Mac only.
+- Umlauts and empty files. Japanese names and empty folders were tried from the PC only, hidden files from the Mac only. `CON.txt` and `what?.txt` from the Mac arrive as `CON_.txt` and `what_.txt`.
+- Received files carry the download mark of each system.
+
+Small flaws it showed, not fixed yet:
+
+- After a resume in a new `send`, the reported speed counts the part that was already there, for example 143 MB/s on a network that manages 84.
+- A zip made on the Mac keeps names such as `what?.txt` and `CON.txt`, which Windows may refuse to unpack.
+- Names that a Mac program stores with a separate accent (`u` and two dots) keep that form on Windows. They look right, but a search for the normal `ü` may miss them.
+
+Still open: a speed test with a cable on the Mac, unplugging the network between PC and Mac, an Intel Mac, and macOS asking for access to the local network, which did not happen over SSH. The automatic tests were not started on this Mac.
+
+## Repeat it with a PC and a Mac
 
 Both need [Rust](https://rustup.rs) and this repository. The Mac also needs `xcode-select --install`. Use the same network, and allow the connection when the system asks.
 
