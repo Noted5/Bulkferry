@@ -57,8 +57,16 @@ function rows<T extends Item>(folder: Folder<T>, open: ReadonlySet<string>, dept
 const HEIGHT = 48;
 const VISIBLE = 6.5;
 
+type Props<T> = {
+  items: T[];
+  note?: (item: T) => ReactNode;
+  end?: (item: T, name: string) => ReactNode;
+  /** Makes the name a button, for files that can be looked at */
+  look?: (item: T) => (() => void) | undefined;
+};
+
 /** Files with their folders. Only the rows in sight exist, so ten thousand files are no problem. */
-export function FileList<T extends Item>({ items, note, end }: { items: T[]; note?: (item: T) => ReactNode; end?: (item: T, name: string) => ReactNode }) {
+export function FileList<T extends Item>({ items, note, end, look }: Props<T>) {
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [top, setTop] = useState(0);
   const root = useMemo(() => tree(items), [items]);
@@ -109,9 +117,15 @@ export function FileList<T extends Item>({ items, note, end }: { items: T[]; not
               <span className={styles.icon}>
                 <Icon icon={icon(name)} size={18} />
               </span>
-              <span className={styles.name} title={name}>
-                {name}
-              </span>
+              {look?.(item) ? (
+                <button type="button" className={`${styles.name} ${styles.look}`} title={name} aria-label={t("share.preview", { name })} onClick={look(item)}>
+                  {name}
+                </button>
+              ) : (
+                <span className={styles.name} title={name}>
+                  {name}
+                </span>
+              )}
               <span className={styles.size}>{note?.(item) ?? bytes(item.size)}</span>
               {end?.(item, name)}
             </li>

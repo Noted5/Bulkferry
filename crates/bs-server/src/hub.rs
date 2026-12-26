@@ -123,6 +123,11 @@ impl Hub {
         });
     }
 
+    /// After a withdrawn share has come back.
+    pub fn renew(&self, share: &str) {
+        self.shares.lock().unwrap().remove(share);
+    }
+
     /// Stops running downloads, new ones may start.
     pub fn cut(&self, share: &str) {
         self.with(share, |live| std::mem::take(&mut live.cut).cancel());

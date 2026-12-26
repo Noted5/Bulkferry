@@ -3,7 +3,7 @@ use std::path::Path;
 use std::time::Duration;
 
 /// Every step brings the database to the next version. Never change one that was released.
-const STEPS: [&str; 1] = [include_str!("schema.sql")];
+const STEPS: [&str; 2] = [include_str!("schema.sql"), include_str!("step2.sql")];
 
 pub type Db = SqlitePool;
 pub type Tx = sqlx::Transaction<'static, sqlx::Sqlite>;
@@ -52,4 +52,37 @@ async fn upgrade(db: &Db) -> Result<(), String> {
 /// A transaction that will write. It takes the lock at once, so it cannot fail halfway because of another one.
 pub async fn write(db: &Db) -> Result<Tx, sqlx::Error> {
     db.begin_with("BEGIN IMMEDIATE").await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_older_database_is_brought_up_to_date() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("old.db");
+        let old = SqliteConnectOptions::new().filename(&file).create_if_missing(true);
+        let db = SqlitePool::connect_with(old).await.unwrap();
+        sqlx::raw_sql(STEPS[0]).execute(&db).await.unwrap();
+        sqlx::raw_sql(
+            "PRAGMA user_version = 1;
+             INSERT INTO shares (id, slug, status, size, created, active) VALUES ('a', 'b', 'ready', 5, 1, 1);
+             INSERT INTO files (id, share_id, position, path, size) VALUES ('f', 'a', 0, 'x', 5);",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+        db.close().await;
+        for _ in 0..2 {
+            let db = open(&file).await.unwrap();
+            let kept: (i64, bool, Option<i64>) =
+                sqlx::query_as("SELECT s.size, s.card, f.replaced FROM shares s JOIN files f ON f.share_id = s.id")
+                    .fetch_one(&db)
+                    .await
+                    .unwrap();
+            assert_eq!(kept, (5, true, None));
+            db.close().await;
+        }
+    }
 }

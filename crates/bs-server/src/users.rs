@@ -107,6 +107,18 @@ impl User {
         }
     }
 
+    /// The owner of something, without any rights to act
+    pub async fn owner(app: &App, id: &str) -> Result<Self> {
+        let row: Option<Row> = sqlx::query_as(
+            "SELECT id, name, role, storage_limit, share_limit, lifetime_limit, 0 AS confirmed, '' AS scopes
+             FROM users WHERE id = ? AND active",
+        )
+        .bind(id)
+        .fetch_optional(&app.db)
+        .await?;
+        Ok(row.ok_or_else(Fail::not_found)?.with(Via::Key(Vec::new())))
+    }
+
     async fn find(app: &App, parts: &Parts) -> Result<Option<Self>> {
         const COLUMNS: &str = "u.id, u.name, u.role, u.storage_limit, u.share_limit, u.lifetime_limit";
         let now = now_ms();

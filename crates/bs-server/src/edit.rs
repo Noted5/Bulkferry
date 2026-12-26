@@ -1,0 +1,319 @@
+//! Changing a link that works already: files come, go and come back. Nothing is lost at once.
+
+use crate::app::{App, S};
+use crate::crypt;
+use crate::db;
+use crate::error::{Fail, Result};
+use crate::shares::{self, File, NewFile, Share, Status, bytes, count, details, noted};
+use crate::users::{Scope, User};
+use crate::web::{In, Visitor};
+use axum::Json;
+use axum::extract::Path;
+use axum::http::StatusCode;
+use bs_core::now_ms;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+async fn live(app: &App, user: &User, id: &str) -> Result<Share> {
+    let share = Share::by_id(app, id).await?;
+    share.check_owner(user, Scope::Manage)?;
+    if share.status != Status::Ready || share.expires.is_some_and(|end| end <= now_ms()) {
+        return Err(Fail::conflict("over", "This works only with a link that is ready"));
+    }
+    Ok(share)
+}
+
+/// The limits of whoever owns the link, also when an admin changes it
+async fn owner(app: &App, share: &Share) -> Result<Option<User>> {
+    match &share.owner {
+        Some(id) => User::owner(app, id).await.map(Some),
+        None => Ok(None),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Add {
+    files: Vec<NewFile>,
+}
+
+/// Reserves the place for more files. They appear in the link once their upload is completed,
+/// and replace files with the same name.
+pub async fn add_files(
+    app: S,
+    user: User,
+    visitor: Visitor,
+    Path(id): Path<String>,
+    In(add): In<Add>,
+) -> Result<(StatusCode, Json<Value>)> {
+    user.may(Scope::Upload)?;
+    let share = live(&app, &user, &id).await?;
+    let (files, size) = shares::check_files(&app, &add.files)?;
+    let owner = owner(&app, &share).await?;
+    let kept: i64 = share
+        .files(&app)
+        .await?
+        .iter()
+        .filter(|old| !files.iter().any(|new| new.path == old.path))
+        .map(|file| file.size)
+        .sum();
+    shares::check_size(&app, owner.as_ref(), None, kept + size)?;
+    let _turn = app.reserving.lock().await;
+    shares::check_space(&app, owner.as_ref(), size).await?;
+    let (token, now) = (crypt::token("bsu_"), now_ms());
+    let mut tx = db::write(&app.db).await?;
+    let first: i64 = sqlx::query_scalar("SELECT coalesce(max(position), 0) + 1 FROM files WHERE share_id = ?")
+        .bind(&id)
+        .fetch_one(&mut *tx)
+        .await?;
+    let answer = shares::insert_files(&mut tx, &id, first, &files).await?;
+    sqlx::query("UPDATE shares SET size = size + ?, upload_token = ?, active = ? WHERE id = ?")
+        .bind(size)
+        .bind(crypt::fingerprint(&token))
+        .bind(now)
+        .bind(&id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let message = format!("Adding {}, {}", count(files.len(), "file"), bytes(size));
+    noted(&app, &user, &visitor, &share, "share.add_files", &message).await?;
+    let url = format!("{}/s/{}", app.base(&visitor), share.slug);
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "id": id, "url": url, "upload_token": token, "files": answer })),
+    ))
+}
+
+async fn find(app: &App, share: &Share, file: &str) -> Result<File> {
+    for list in [
+        share.files(app).await?,
+        share.old(app).await?,
+        share.pending(app).await?,
+    ] {
+        if let Some(found) = list.into_iter().find(|one| one.id == file) {
+            return Ok(found);
+        }
+    }
+    Err(Fail::not_found())
+}
+
+/// First the file, then its record, so that a crash cannot leave a file that nobody knows.
+pub async fn delete_file(app: &App, share: &str, file: &str) -> Result<()> {
+    let folder = app.folder(share);
+    for name in [file.to_owned(), format!("{file}.thumb")] {
+        match tokio::fs::remove_file(folder.join(name)).await {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
+    }
+    let mut tx = db::write(&app.db).await?;
+    sqlx::query("UPDATE shares SET size = size - coalesce((SELECT size FROM files WHERE id = ?1), 0) WHERE id = ?2")
+        .bind(file)
+        .bind(share)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM files WHERE id = ?")
+        .bind(file)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// A file of the link becomes an old version. An old version, or an unfinished addition, is deleted for good.
+pub async fn remove_file(
+    app: S,
+    user: User,
+    visitor: Visitor,
+    Path((id, file)): Path<(String, String)>,
+) -> Result<Json<Value>> {
+    let share = live(&app, &user, &id).await?;
+    let found = find(&app, &share, &file).await?;
+    let message = if found.replaced.is_some() || found.crc.is_none() {
+        delete_file(&app, &id, &file).await?;
+        "An old version was deleted"
+    } else {
+        // In one step, so that two requests at the same time cannot take away the last two files.
+        let done = sqlx::query(
+            "UPDATE files SET replaced = ?1 WHERE id = ?2
+             AND (SELECT count(*) FROM files WHERE share_id = ?3 AND replaced IS NULL AND crc IS NOT NULL) > 1",
+        )
+        .bind(now_ms())
+        .bind(&file)
+        .bind(&id)
+        .execute(&app.db)
+        .await?;
+        if done.rows_affected() == 0 {
+            return Err(Fail::conflict(
+                "last_file",
+                "This is the last file. Withdraw the link instead",
+            ));
+        }
+        app.hub.cut(&id);
+        app.tidy.notify_one();
+        "A file was removed"
+    };
+    noted(&app, &user, &visitor, &share, "share.remove_file", message).await?;
+    details(&app, &visitor, &share).await.map(Json)
+}
+
+/// An old version comes back. What has its name now becomes an old version itself.
+pub async fn restore_file(
+    app: S,
+    user: User,
+    visitor: Visitor,
+    Path((id, file)): Path<(String, String)>,
+) -> Result<Json<Value>> {
+    let share = live(&app, &user, &id).await?;
+    let old = share
+        .old(&app)
+        .await?
+        .into_iter()
+        .find(|one| one.id == file)
+        .ok_or_else(Fail::not_found)?;
+    let now: i64 = share
+        .files(&app)
+        .await?
+        .iter()
+        .filter(|one| one.path != old.path)
+        .map(|one| one.size)
+        .sum();
+    shares::check_size(&app, owner(&app, &share).await?.as_ref(), None, now + old.size)?;
+    let mut tx = db::write(&app.db).await?;
+    sqlx::query(
+        "UPDATE files SET replaced = ? WHERE share_id = ? AND path = ? AND replaced IS NULL AND crc IS NOT NULL",
+    )
+    .bind(now_ms())
+    .bind(&id)
+    .bind(&old.path)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("UPDATE files SET replaced = NULL WHERE id = ?")
+        .bind(&file)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    noted(
+        &app,
+        &user,
+        &visitor,
+        &share,
+        "share.restore_file",
+        "An old version came back",
+    )
+    .await?;
+    details(&app, &visitor, &share).await.map(Json)
+}
+
+/// Undoes a withdrawal.
+pub async fn restore(app: S, user: User, visitor: Visitor, Path(id): Path<String>) -> Result<Json<Value>> {
+    let share = Share::by_id(&app, &id).await?;
+    share.check_owner(&user, Scope::Manage)?;
+    let done = sqlx::query(
+        "UPDATE shares SET status = 'ready', ended = NULL, purge = NULL
+         WHERE id = ?1 AND status = 'revoked' AND deleted IS NULL AND purge > ?2 AND (expires IS NULL OR expires > ?2)",
+    )
+    .bind(&id)
+    .bind(now_ms())
+    .execute(&app.db)
+    .await?;
+    if done.rows_affected() == 0 {
+        return Err(Fail::conflict("over", "It is too late. This link cannot come back"));
+    }
+    app.hub.renew(&id);
+    noted(
+        &app,
+        &user,
+        &visitor,
+        &share,
+        "share.restore",
+        "A withdrawn link came back",
+    )
+    .await?;
+    details(&app, &visitor, &Share::by_id(&app, &id).await?).await.map(Json)
+}
+
+/// Another link with the same files. On the disk, both share them.
+pub async fn copy(app: S, user: User, visitor: Visitor, Path(id): Path<String>) -> Result<(StatusCode, Json<Value>)> {
+    user.may(Scope::Upload)?;
+    let share = live(&app, &user, &id).await?;
+    let files = share.files(&app).await?;
+    let size = files.iter().map(|file| file.size).sum();
+    shares::check_size(&app, Some(&user), None, size)?;
+    // As long as the original was meant to work, if that is still allowed
+    let most = shares::smallest(app.settings().max_lifetime, user.lifetime_limit);
+    let lifetime = shares::smallest(share.lifetime, most);
+    let _turn = app.reserving.lock().await;
+    shares::check_space(&app, Some(&user), size).await?;
+
+    // Starts as an upload. If the server stops in the middle, it is cleaned up like one.
+    let (new, slug, now) = (crypt::id(), crypt::id(), now_ms());
+    let copies: Vec<(String, File)> = files.into_iter().map(|file| (crypt::id(), file)).collect();
+    let mut tx = db::write(&app.db).await?;
+    sqlx::query(
+        "INSERT INTO shares (id, slug, owner, status, title, message, sender, password, as_zip, card, size, created, active, lifetime)
+         SELECT ?1, ?2, ?3, 'uploading', title, message, sender, password, as_zip, card, ?4, ?5, ?5, ?6 FROM shares WHERE id = ?7",
+    )
+    .bind(&new)
+    .bind(&slug)
+    .bind(&user.id)
+    .bind(size)
+    .bind(now)
+    .bind(lifetime)
+    .bind(&id)
+    .execute(&mut *tx)
+    .await?;
+    for (name, file) in &copies {
+        sqlx::query(
+            "INSERT INTO files (id, share_id, position, path, size, modified, quarantine, thumb, origin)
+             SELECT ?1, ?2, position, path, size, modified, quarantine, thumb, coalesce(origin, id) FROM files WHERE id = ?3",
+        )
+        .bind(name)
+        .bind(&new)
+        .bind(&file.id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+
+    let (from, to) = (app.folder(&id), app.folder(&new));
+    let names: Vec<(String, String, bool)> = copies
+        .iter()
+        .map(|(name, file)| (file.id.clone(), name.clone(), file.thumb))
+        .collect();
+    tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+        std::fs::create_dir_all(&to)?;
+        for (old, new, thumb) in names {
+            same_data(&from.join(&old), &to.join(&new))?;
+            if thumb {
+                same_data(&from.join(format!("{old}.thumb")), &to.join(format!("{new}.thumb")))?;
+            }
+        }
+        Ok(())
+    })
+    .await
+    .map_err(Fail::internal)??;
+
+    let mut tx = db::write(&app.db).await?;
+    for (name, file) in &copies {
+        sqlx::query("UPDATE files SET crc = ? WHERE id = ?")
+            .bind(file.crc)
+            .bind(name)
+            .execute(&mut *tx)
+            .await?;
+    }
+    sqlx::query("UPDATE shares SET status = 'ready', ready = ?1, expires = ?1 + lifetime WHERE id = ?2")
+        .bind(now)
+        .bind(&new)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    noted(&app, &user, &visitor, &share, "share.copy", "A link was copied").await?;
+    let view = details(&app, &visitor, &Share::by_id(&app, &new).await?).await?;
+    Ok((StatusCode::CREATED, Json(view)))
+}
+
+/// A second name for the same file. Some disks cannot do that, then it is a real copy.
+fn same_data(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    std::fs::hard_link(from, to).or_else(|_| std::fs::copy(from, to).map(|_| ()))
+}

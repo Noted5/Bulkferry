@@ -30,13 +30,16 @@ const SILENCE: Duration = Duration::from_secs(60);
 struct Target {
     share_id: String,
     size: i64,
+    /// Finished files cannot change any more.
+    done: bool,
 }
 
 async fn target(app: &App, file: &str) -> Result<(Target, Share)> {
-    let target: Option<Target> = sqlx::query_as("SELECT share_id, size FROM files WHERE id = ?")
-        .bind(file)
-        .fetch_optional(&app.db)
-        .await?;
+    let target: Option<Target> =
+        sqlx::query_as("SELECT share_id, size, crc IS NOT NULL AS done FROM files WHERE id = ?")
+            .bind(file)
+            .fetch_optional(&app.db)
+            .await?;
     let target = target.ok_or_else(Fail::not_found)?;
     let share = Share::by_id(app, &target.share_id).await?;
     Ok((target, share))
@@ -78,7 +81,7 @@ pub async fn stored(
         .map(|p| json!({ "n": p.n, "size": p.size, "hash": hex(&p.hash) }))
         .collect();
     Ok(Json(
-        json!({ "size": target.size, "complete": share.status == Status::Ready, "parts": parts }),
+        json!({ "size": target.size, "complete": target.done, "parts": parts }),
     ))
 }
 
@@ -125,7 +128,7 @@ async fn refuse<T>(fail: Fail, body: Body) -> Result<T> {
 async fn check(app: &App, user: Option<&User>, file: String, n: &str, headers: &HeaderMap) -> Result<(String, Place)> {
     let (target, share) = target(app, &file).await?;
     share.check_uploader(user, headers)?;
-    if share.status != Status::Uploading {
+    if target.done || !matches!(share.status, Status::Uploading | Status::Ready) {
         return Err(over());
     }
     let n: i64 = n
@@ -176,6 +179,36 @@ async fn check(app: &App, user: Option<&User>, file: String, n: &str, headers: &
     ))
 }
 
+const LARGEST_THUMB: usize = 300_000;
+
+/// A small picture of the file, made by the sender. The server never opens pictures of strangers.
+pub async fn thumb(
+    app: S,
+    Anybody(user): Anybody,
+    Path(file): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<Value>> {
+    let (target, share) = target(&app, &file).await?;
+    share.check_uploader(user.as_ref(), &headers)?;
+    if target.done || !matches!(share.status, Status::Uploading | Status::Ready) {
+        return Err(over());
+    }
+    if body.len() > LARGEST_THUMB || crate::pages::picture_kind(&body).is_none() {
+        return Err(Fail::invalid(
+            "A preview is a PNG, JPEG or WebP picture of at most 300 KB",
+        ));
+    }
+    let folder = app.folder(&share.id);
+    tokio::fs::create_dir_all(&folder).await?;
+    tokio::fs::write(folder.join(format!("{file}.thumb")), &body).await?;
+    sqlx::query("UPDATE files SET thumb = 1 WHERE id = ?")
+        .bind(&file)
+        .execute(&app.db)
+        .await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
 struct Place {
     file: String,
     n: i64,
@@ -189,11 +222,13 @@ struct Place {
 /// Makes room in the database. `true` if exactly this part is there already.
 async fn announce(app: &App, share: &str, place: &Place) -> Result<bool> {
     let mut tx = db::write(&app.db).await?;
-    let status: Option<Status> = sqlx::query_scalar("SELECT status FROM shares WHERE id = ?")
-        .bind(share)
-        .fetch_optional(&mut *tx)
-        .await?;
-    if status != Some(Status::Uploading) {
+    let open: Option<bool> = sqlx::query_scalar(
+        "SELECT f.crc IS NULL AND s.status IN ('uploading', 'ready') FROM files f JOIN shares s ON s.id = f.share_id WHERE f.id = ?",
+    )
+    .bind(&place.file)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if open != Some(true) {
         return Err(over());
     }
     let near: Vec<Part> =
@@ -307,7 +342,7 @@ async fn receive(app: Arc<App>, share: String, place: Place, body: Body) -> Resu
         return Ok(());
     }
     let mut tx = db::write(&app.db).await?;
-    let done = sqlx::query("UPDATE shares SET active = ? WHERE id = ? AND status = 'uploading'")
+    let done = sqlx::query("UPDATE shares SET active = ? WHERE id = ? AND status IN ('uploading', 'ready')")
         .bind(now_ms())
         .bind(&share)
         .execute(&mut *tx)

@@ -91,6 +91,54 @@ test("a passkey signs in over https, and nothing breaks the content policy", asy
   await server.kill();
 });
 
+test("the panel is as high as what is in it", async ({ page, ready }) => {
+  const fits = () =>
+    expect.poll(() =>
+      page.evaluate(() => {
+        const panel = document.querySelector("main [class*=_swap_]");
+        const content = [...(panel?.children ?? [])].at(-1)?.firstElementChild as HTMLElement | undefined;
+        if (!panel || !content) return 999;
+        return Math.abs(panel.getBoundingClientRect().height - content.offsetHeight);
+      }),
+    { timeout: 3000 }).toBeLessThan(2);
+  for (const path of ["/settings/appearance", "/settings", "/settings/logs", "/links/requests", "/links", "/account", "/"]) {
+    await page.goto(ready.url + path);
+    await fits();
+  }
+  for (const name of ["Settings", "Links", "Settings"]) {
+    await page.getByRole("link", { name, exact: true }).click();
+    await fits();
+  }
+  await page.getByRole("link", { name: /^Appearance/ }).click();
+  await fits();
+  // What is in it changes by itself.
+  await page.goto(`${ready.url}/links/requests`);
+  await page.getByRole("button", { name: "New link for receiving" }).click();
+  await page.getByLabel("What do you need?").fill("Photos");
+  await page.getByRole("button", { name: "Create link" }).click();
+  await page.getByText("Send this link to others").waitFor();
+  await page.keyboard.press("Escape");
+  await fits();
+});
+
+test("corners are smooth like on an iPhone, and circles stay circles", async ({ page, ready }) => {
+  await page.goto(ready.url);
+  await page.getByRole("button", { name: "Choose a folder" }).waitFor();
+  const look = (selector: string) =>
+    page.locator(selector).first().evaluate((element) => {
+      const style = getComputedStyle(element);
+      return [style.getPropertyValue("corner-shape"), Number.parseFloat(style.borderTopLeftRadius)];
+    });
+  expect(await look("main [class*=_panel_]")).toEqual(["superellipse(1.74)", 24 * 1.528]);
+  expect((await look("main button[class*=_secondary_]"))[0]).toBe("superellipse(1.5)");
+  await choose(page, file("a.txt", 5));
+  // That is how browsers write "round".
+  expect((await look("[role=switch]"))[0]).toBe("superellipse(1)");
+  // A browser that does not know the curve keeps the corners of before.
+  await page.evaluate(() => document.documentElement.style.setProperty("--smooth", "1"));
+  expect((await look("main [class*=_panel_]"))[1]).toBe(24);
+});
+
 test("every accent can be read", async ({ page, ready }) => {
   await page.goto(`${ready.url}/settings/users`);
   const button = page.getByRole("button", { name: "Invite somebody" });
@@ -110,8 +158,10 @@ test("every page can be read by everybody and fits every screen", async ({ page,
   await choose(page, file("a rather long name of a file that somebody wrote without thinking of phones.pdf", 5000));
   await page.getByRole("button", { name: "Create link" }).click();
   const link = new URL((await page.locator('a[href*="/s/"]').getAttribute("href"))!).pathname;
-  const sections = ["appearance", "access", "limits", "storage", "network", "security", "users", "logs", "backup", "about"];
-  for (const path of ["/", "/links", "/account", "/settings", ...sections.map((name) => `/settings/${name}`), link, "/s/nothing", "/nonsense"]) {
+  const sections = ["appearance", "access", "limits", "storage", "statistics", "network", "security", "users", "logs", "backup", "legal", "about"];
+  const share = await page.request.get(`${ready.url}/api/v1/shares`).then((answer) => answer.json());
+  const request = await ready.call("POST", "/requests", { title: "Photos of the party" }, (await page.context().cookies()).map((c) => `${c.name}=${c.value}`).join(";")).then((answer) => answer.json());
+  for (const path of ["/", "/links", `/links/${share.shares[0].id}`, "/links/requests", new URL(request.url).pathname, "/legal/imprint", "/account", "/settings", ...sections.map((name) => `/settings/${name}`), link, "/s/nothing", "/nonsense"]) {
     for (const theme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
       await page.goto(ready.url + path);

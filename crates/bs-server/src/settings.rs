@@ -39,12 +39,27 @@ pub enum Accent {
     Rose,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Theme {
+    /// As on the device of the visitor
+    System,
+    Light,
+    Dark,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     /// Shown on every page
     pub name: String,
     pub accent: Accent,
+    pub theme: Theme,
+    /// Seconds until the next background picture. 0: one picture per visit
+    pub slideshow: u16,
+    /// Texts of the admin. Empty ones have no page.
+    pub imprint: String,
+    pub privacy: String,
     /// Used in links
     pub public_url: Option<String>,
     /// Tried first by apps at home
@@ -63,6 +78,8 @@ pub struct Settings {
     pub type_rule: TypeRule,
     /// Endings without the dot
     pub types: Vec<String>,
+    /// How long replaced and removed files can come back
+    pub version_days: u16,
     pub log_days: u16,
     pub log_addresses: bool,
 }
@@ -72,6 +89,10 @@ impl Default for Settings {
         Self {
             name: bs_core::PRODUCT_NAME.into(),
             accent: Accent::Blue,
+            theme: Theme::System,
+            slideshow: 0,
+            imprint: String::new(),
+            privacy: String::new(),
             public_url: None,
             lan_url: None,
             uploaders: Uploaders::Users,
@@ -83,6 +104,7 @@ impl Default for Settings {
             free_percent: 5,
             type_rule: TypeRule::All,
             types: Vec::new(),
+            version_days: 7,
             log_days: 30,
             log_addresses: true,
         }
@@ -116,6 +138,18 @@ impl Settings {
         }
         if self.max_share_size.is_some_and(|s| s < 1) || self.storage_limit.is_some_and(|s| s < 1) {
             return Err("A size limit must be larger than zero".into());
+        }
+        if self.slideshow != 0 && !(5..=3600).contains(&self.slideshow) {
+            return Err("A background picture stays for 5 seconds to one hour".into());
+        }
+        for text in [&mut self.imprint, &mut self.privacy] {
+            *text = text.trim().replace("\r\n", "\n");
+            if text.chars().count() > 50_000 {
+                return Err("A legal text can have at most 50,000 characters".into());
+            }
+        }
+        if self.version_days > 365 {
+            return Err("Old versions can be kept for at most one year".into());
         }
         if self.free_percent > 90 {
             return Err("At most 90 percent of the disk can stay free".into());

@@ -1,0 +1,2 @@
+.numbers { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.chart { display: grid; min-width: 0; gap: 12px; padding-top: 12px; }

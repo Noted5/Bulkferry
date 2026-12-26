@@ -1,6 +1,4 @@
 .meter { width: 120px; }
-/* Always dark on light, or cameras cannot read it. */
-.qr { display: block; width: min(100%, 220px); margin-inline: auto; border-radius: var(--radius-control); background: oklch(100% 0 0); fill: oklch(15% 0 0); shape-rendering: crispEdges; }
 .copy { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 12px; }
 .copy > :last-child { flex: none; }
 .codes { display: grid; gap: 8px 24px; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); font-size: var(--text-base); }

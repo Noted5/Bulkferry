@@ -11,6 +11,7 @@ import { Progress } from "@/components/arc/progress/progress";
 import SegmentedControl from "@/components/arc/segmented-control/segmented-control";
 import { Skeleton } from "@/components/arc/skeleton/skeleton";
 import { bytes, date, t } from "@/lang";
+import { type Code, QrPicture } from "@/parts/qr";
 import { Sheet } from "@/parts/sheet";
 import { useAction, useLoad } from "@/use";
 import { Row } from "~/parts";
@@ -224,7 +225,7 @@ function ChangePassword({ onDone }: { onDone: () => void }) {
 type Added = { recovery_codes: string[] | null };
 
 function AddAuthenticator({ onDone }: { onDone: (added: Added) => void }) {
-  type Secret = { secret: string; proof: string; qr: { size: number; path: string } | null };
+  type Secret = { secret: string; proof: string; qr: Code | null };
   const [secret, setSecret] = useState<Secret>();
   const [code, setCode] = useState("");
   const begin = useAction(async () => setSecret(await api<Secret>("POST", "/account/authenticator")));
@@ -247,11 +248,7 @@ function AddAuthenticator({ onDone }: { onDone: (added: Added) => void }) {
         finish.run();
       }}
     >
-      {secret.qr && (
-        <svg className={styles.qr} viewBox={`-4 -4 ${secret.qr.size + 8} ${secret.qr.size + 8}`} role="img" aria-label={t("account.authenticatorScan")}>
-          <path d={secret.qr.path} />
-        </svg>
-      )}
+      {secret.qr && <QrPicture code={secret.qr} label={t("account.authenticatorScan")} />}
       <div className={styles.copy}>
         <code className="wrap">{secret.secret.replace(/(.{4})/g, "$1 ").trim()}</code>
         <CopyButton iconOnly variant="plain" value={secret.secret} label={t("common.copy")} />

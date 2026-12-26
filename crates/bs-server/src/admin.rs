@@ -90,8 +90,8 @@ pub struct Disk {
 
 pub async fn disk(app: &App) -> Result<Disk> {
     let promised: i64 = sqlx::query_scalar(
-        "SELECT coalesce((SELECT sum(size) FROM shares WHERE status = 'uploading'), 0)
-              - coalesce((SELECT sum(p.size) FROM parts p JOIN files f ON f.id = p.file_id JOIN shares s ON s.id = f.share_id WHERE s.status = 'uploading'), 0)",
+        "SELECT coalesce(sum(f.size - coalesce((SELECT sum(size) FROM parts WHERE file_id = f.id), 0)), 0)
+         FROM files f JOIN shares s ON s.id = f.share_id WHERE f.crc IS NULL AND s.status IN ('uploading', 'ready')",
     )
     .fetch_one(&app.db)
     .await?;

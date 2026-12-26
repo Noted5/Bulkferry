@@ -1,8 +1,11 @@
 import {
   ArrowLeft01Icon,
+  Analytics01Icon as ChartIcon,
+  LegalDocument01Icon as LegalIcon,
   ArrowRight01Icon,
   CloudUploadIcon,
   Archive03Icon,
+  Cancel01Icon,
   Database01Icon,
   Globe02Icon,
   InformationCircleIcon,
@@ -23,15 +26,18 @@ import { NumberField } from "@/components/arc/number-field/number-field";
 import { RadioCards } from "@/components/arc/radio-cards/radio-cards";
 import SegmentedControl from "@/components/arc/segmented-control/segmented-control";
 import { Skeleton } from "@/components/arc/skeleton/skeleton";
+import { Select } from "@/components/arc/select/select";
 import { Switch } from "@/components/arc/switch/switch";
+import { Textarea } from "@/components/arc/textarea/textarea";
 import { UsageMeter } from "@/components/arc/usage-meter/usage-meter";
-import { bytes, count, t } from "@/lang";
+import { bytes, count, duration, t } from "@/lang";
 import { Swap } from "@/parts/panel";
 import { useAction, useLoad } from "@/use";
 import { GB, Lifetime, Row, SizeField } from "~/parts";
-import { link, usePath } from "~/router";
+import { link } from "~/router";
 import { useServer } from "~/state";
 import { BackupSection } from "./backup";
+import { StatisticsSection } from "./statistics";
 import { LogSection } from "./logs";
 import styles from "./settings.module.css";
 import { UsersSection } from "./users";
@@ -39,6 +45,11 @@ import { UsersSection } from "./users";
 export type Settings = {
   name: string;
   accent: string;
+  theme: "system" | "light" | "dark";
+  slideshow: number;
+  imprint: string;
+  privacy: string;
+  version_days: number;
   public_url: string | null;
   lan_url: string | null;
   uploaders: "admin" | "users" | "anyone";
@@ -60,17 +71,19 @@ const SECTIONS = [
   { id: "access", icon: CloudUploadIcon, page: Access },
   { id: "limits", icon: Clock01Icon, page: Sharing },
   { id: "storage", icon: Database01Icon, page: StorageSection },
+  { id: "statistics", icon: ChartIcon, page: StatisticsSection },
   { id: "network", icon: Globe02Icon, page: Network },
   { id: "security", icon: Shield01Icon, page: Security },
   { id: "users", icon: UserMultipleIcon, page: UsersSection },
   { id: "logs", icon: LeftToRightListBulletIcon, page: LogSection },
   { id: "backup", icon: Archive03Icon, page: BackupSection },
+  { id: "legal", icon: LegalIcon, page: Legal },
   { id: "about", icon: InformationCircleIcon, page: About },
 ] as const satisfies { id: string; icon: unknown; page: ComponentType }[];
 
 /** A list first, then one section. Deeper goes to the left, back to the right. */
-export function SettingsPage() {
-  const id = usePath().split("/")[2];
+export function SettingsPage({ path }: { path: string }) {
+  const id = path.split("/")[2];
   const section = SECTIONS.find((one) => one.id === id);
   return (
     <div className={styles.flush}>
@@ -188,61 +201,124 @@ function Appearance() {
                 </label>
               ))}
             </fieldset>
+            <div className="lines">
+              <span className={styles.name}>{t("settings.theme")}</span>
+              <SegmentedControl
+                fullWidth
+                label={t("settings.theme")}
+                value={value.theme}
+                onValueChange={(theme) => set({ theme: theme as Settings["theme"] })}
+                options={(["system", "light", "dark"] as const).map((theme) => ({ value: theme, label: t(`account.theme.${theme}`) }))}
+              />
+              <span className="quiet small">{t("settings.themeHint")}</span>
+            </div>
+            {state.backgrounds.length > 1 && (
+              <Select
+                label={t("settings.slideshow")}
+                value={String(value.slideshow)}
+                onValueChange={(seconds) => set({ slideshow: Number(seconds) })}
+                options={[...new Set([0, 10, 30, 60, 300, value.slideshow])]
+                  .sort((a, b) => a - b)
+                  .map((seconds) => ({
+                    value: String(seconds),
+                    label: seconds ? t("settings.slideshow.seconds", { time: duration(seconds * 1000) }) : t("settings.slideshow.visit"),
+                  }))}
+              />
+            )}
           </>
         )}
       </Editor>
       <div className="group">
-        <Picture which="logo" version={state.logo} />
-        <Picture which="background" version={state.background} />
+        <Logo version={state.logo} />
+        <Backgrounds names={state.backgrounds} />
       </div>
     </div>
   );
 }
 
-function Picture({ which, version }: { which: "logo" | "background"; version: number | null }) {
-  const { reload } = useServer();
+function PictureButton({ label, path, method, onDone }: { label: string; path: string; method: string; onDone: () => Promise<void> }) {
   const input = useRef<HTMLInputElement>(null);
   const save = useAction(async (file: File) => {
-    await send("PUT", `/look/${which}`, { raw: file, headers: { "content-type": "application/octet-stream" } });
-    await reload();
-  });
-  const remove = useAction(async () => {
-    await api("DELETE", `/look/${which}`);
-    await reload();
+    await send(method, path, { raw: file, headers: { "content-type": "application/octet-stream" } });
+    await onDone();
   });
   return (
-    <div>
-      <Row title={t(`settings.${which}`)} hint={t(`settings.${which}Hint`)} stack>
-        <div className="actions">
-          {version && <img className={styles.picture} src={`/api/v1/look/${which}?v=${version}`} alt="" />}
-          <Button variant="secondary" size="sm" loading={save.busy} onClick={() => input.current?.click()}>
-            {t("settings.pictureChoose")}
+    <>
+      <Button variant="secondary" size="sm" loading={save.busy} onClick={() => input.current?.click()}>
+        {label}
+      </Button>
+      <input
+        ref={input}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        hidden
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.target.value = "";
+          if (file) save.run(file);
+        }}
+      />
+      {!!save.error && <Alert tone="danger" title={explain(save.error)} />}
+    </>
+  );
+}
+
+function Logo({ version }: { version: number | null }) {
+  const { reload } = useServer();
+  const remove = useAction(() => api("DELETE", "/look/logo").then(reload));
+  return (
+    <Row title={t("settings.logo")} hint={t("settings.logoHint")} stack>
+      <div className="actions">
+        {version && <img className={styles.logo} src={`/api/v1/look/logo?v=${version}`} alt="" />}
+        <PictureButton label={t("settings.pictureChoose")} path="/look/logo" method="PUT" onDone={reload} />
+        {version && (
+          <Button variant="ghost" size="sm" loading={remove.busy} onClick={remove.run}>
+            {t("settings.pictureRemove")}
+            <span className="hidden"> {t("settings.logo")}</span>
           </Button>
-          {version && (
-            <Button variant="ghost" size="sm" loading={remove.busy} onClick={remove.run}>
-              {t("settings.pictureRemove")}
-              <span className="hidden"> {t(`settings.${which}`)}</span>
-            </Button>
-          )}
-          <input
-            ref={input}
-            type="file"
-            accept="image/png,image/jpeg,image/webp"
-            hidden
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              event.target.value = "";
-              if (file) save.run(file);
-            }}
-          />
+        )}
+      </div>
+    </Row>
+  );
+}
+
+function Backgrounds({ names }: { names: string[] }) {
+  const { reload } = useServer();
+  const remove = useAction((name: string) => api("DELETE", `/look/backgrounds/${name}`).then(reload));
+  return (
+    <div>
+      <Row title={t("settings.backgrounds")} hint={t("settings.backgroundsHint")} stack>
+        <div className="actions">
+          <PictureButton label={t("settings.backgroundAdd")} path="/look/backgrounds" method="POST" onDone={reload} />
         </div>
       </Row>
-      {!!save.error && (
-        <div className={styles.inside}>
-          <Alert tone="danger" title={explain(save.error)} />
-        </div>
+      {names.length > 0 && (
+        <ul className={styles.pictures}>
+          {names.map((name, i) => (
+            <li key={name}>
+              <img src={`/api/v1/look/backgrounds/${name}`} alt="" loading="lazy" />
+              <Button variant="secondary" size="sm" iconOnly aria-label={t("settings.backgroundRemove", { n: i + 1 })} disabled={remove.busy} onClick={() => remove.run(name)}>
+                <Icon icon={Cancel01Icon} />
+              </Button>
+            </li>
+          ))}
+        </ul>
       )}
     </div>
+  );
+}
+
+function Legal() {
+  return (
+    <Editor>
+      {({ value, set }) => (
+        <>
+          <p className="quiet">{t("settings.legalNote")}</p>
+          <Textarea label={t("settings.imprintText")} rows={6} value={value.imprint} onChange={(event) => set({ imprint: event.target.value })} />
+          <Textarea label={t("settings.privacyText")} rows={12} value={value.privacy} onChange={(event) => set({ privacy: event.target.value })} />
+        </>
+      )}
+    </Editor>
   );
 }
 
@@ -317,6 +393,8 @@ function Types({ value, onChange }: { value: string[]; onChange: (types: string[
   );
 }
 
+const days = (n: number) => t(n === 1 ? "time.days.one" : "time.days.other", { n: "" });
+
 type Storage = {
   disk: { total: number; free: number; promised: number; usable: number };
   used: number;
@@ -362,6 +440,7 @@ function StorageSection() {
           <>
             <SizeField label={t("settings.storageLimit")} description={t("settings.maxShareHint")} value={value.storage_limit} onChange={(storage_limit) => set({ storage_limit })} />
             <NumberField label={t("settings.freePercent")} suffix="%" min={0} max={90} value={value.free_percent} onValueChange={(free_percent) => set({ free_percent })} />
+            <NumberField label={t("settings.versionDays")} suffix={days} min={0} max={365} value={value.version_days} onValueChange={(version_days) => set({ version_days })} />
           </>
         )}
       </Editor>
@@ -408,7 +487,7 @@ function Security() {
       <Editor>
         {({ value, set }) => (
           <>
-            <NumberField label={t("settings.logDays")} suffix={(days) => ` ${days === 1 ? "day" : "days"}`} min={1} max={3650} value={value.log_days} onValueChange={(log_days) => set({ log_days })} />
+            <NumberField label={t("settings.logDays")} suffix={days} min={1} max={3650} value={value.log_days} onValueChange={(log_days) => set({ log_days })} />
             <div className="group">
               <Row title={t("settings.logAddresses")} hint={t("settings.logAddressesHint")} id={addresses}>
                 <Switch aria-labelledby={addresses} checked={value.log_addresses} onCheckedChange={(on) => set({ log_addresses: on })} />

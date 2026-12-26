@@ -1,11 +1,12 @@
 import { Download04Icon, Notification01Icon } from "@hugeicons/core-free-icons";
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { type FormEvent, lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { api, explain, get, type Share, type SharedFile, type State } from "@/api";
 import { Alert } from "@/components/arc/alert/alert";
 import { Button } from "@/components/arc/button/button";
 import { Icon } from "@/components/arc/lib/icons";
 import { PasswordField } from "@/components/arc/password-field/password-field";
 import { Progress } from "@/components/arc/progress/progress";
+import SegmentedControl from "@/components/arc/segmented-control/segmented-control";
 import { Skeleton } from "@/components/arc/skeleton/skeleton";
 import { bytes, count, date, duration, has, t } from "@/lang";
 import { FileList } from "@/parts/file-list";
@@ -58,12 +59,21 @@ function useItems(files: SharedFile[]) {
   return useMemo(() => files.map((file) => ({ ...file, key: file.id })), [files]);
 }
 
+/** Loaded with the first look at a file, because most visitors only download. */
+const Viewer = lazy(() => import("./viewer"));
+
+const isPicture = (file: SharedFile) => file.view === "image" && !file.held_back && (file.thumb || file.size < 3_000_000);
+
 function Ready({ slug, share }: { slug: string; share: Share }) {
   const items = useItems(share.files);
   const free = share.files.filter((file) => !file.held_back);
   const single = share.files.length === 1 && !share.as_zip;
   const all = single ? `/s/${slug}/file/${share.files[0].id}` : `/s/${slug}/zip`;
   const size = single ? share.size : (share.zip_size ?? share.size);
+  const pictures = share.as_zip ? [] : share.files.filter(isPicture);
+  const [gallery, setGallery] = useState(pictures.length > 0 && pictures.length === share.files.length);
+  const [open, setOpen] = useState<string>();
+  const lookable = share.as_zip ? [] : share.files.filter((file) => file.view && !file.held_back);
   return (
     <>
       <header className="lines">
@@ -75,17 +85,42 @@ function Ready({ slug, share }: { slug: string; share: Share }) {
         </p>
       </header>
       <Message share={share} />
-      <FileList
-        items={items}
-        note={(file) => (file.held_back ? t("share.heldBack") : undefined)}
-        end={(file, name) =>
-          !share.as_zip && !single && !file.held_back ? (
-            <a className={styles.download} href={`/s/${slug}/file/${file.id}`} download aria-label={t("share.downloadFile", { name })}>
-              <Icon icon={Download04Icon} size={18} />
-            </a>
-          ) : null
-        }
-      />
+      {pictures.length > 0 && pictures.length < share.files.length && (
+        <SegmentedControl
+          fullWidth
+          label={t("share.look")}
+          value={gallery ? "gallery" : "list"}
+          onValueChange={(value) => setGallery(value === "gallery")}
+          options={[
+            { value: "list", label: t("share.list") },
+            { value: "gallery", label: t("share.gallery") },
+          ]}
+        />
+      )}
+      {gallery ? (
+        <ul className={styles.gallery} data-one={pictures.length === 1 || undefined} aria-label={t("share.gallery")}>
+          {pictures.map((file) => (
+            <li key={file.id}>
+              <button type="button" className={styles.picture} aria-label={t("share.preview", { name: file.path })} onClick={() => setOpen(file.id)}>
+                <img src={`/s/${slug}/${file.thumb ? "thumb" : "view"}/${file.id}`} alt="" loading="lazy" decoding="async" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <FileList
+          items={items}
+          note={(file) => (file.held_back ? t("share.heldBack") : undefined)}
+          look={(file) => (file.view && !file.held_back && !share.as_zip ? () => setOpen(file.id) : undefined)}
+          end={(file, name) =>
+            !share.as_zip && !single && !file.held_back ? (
+              <a className={styles.download} href={`/s/${slug}/file/${file.id}`} download aria-label={t("share.downloadFile", { name })}>
+                <Icon icon={Download04Icon} size={18} />
+              </a>
+            ) : null
+          }
+        />
+      )}
       <div className="lines">
         <Button size="lg" disabled={free.length === 0} onClick={() => location.assign(all)}>
           <Icon icon={Download04Icon} />
@@ -94,6 +129,11 @@ function Ready({ slug, share }: { slug: string; share: Share }) {
         </Button>
         {share.as_zip && <p className={`quiet small ${styles.center}`}>{t("share.asZip")}</p>}
       </div>
+      {open && (
+        <Suspense>
+          <Viewer slug={slug} files={gallery ? pictures : lookable} start={open} onClose={() => setOpen(undefined)} />
+        </Suspense>
+      )}
     </>
   );
 }

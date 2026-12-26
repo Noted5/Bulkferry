@@ -1,0 +1,2 @@
+.text { max-width: 65ch; overflow-wrap: anywhere; white-space: pre-line; }
+.text a { color: var(--foreground); text-underline-offset: 3px; }

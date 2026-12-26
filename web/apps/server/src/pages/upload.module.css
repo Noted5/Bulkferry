@@ -7,6 +7,18 @@
 .password { display: grid; align-items: end; gap: 8px; grid-template-columns: minmax(0, 1fr) auto; }
 .link { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-control); padding: 6px 6px 6px 14px; }
 .link a { color: var(--foreground); text-underline-offset: 3px; }
-.link > :last-child { flex: none; }
+.link > a { min-width: 0; }
+.linkEnd { display: flex; flex: none; align-items: center; gap: 2px; }
 .offline { display: inline-flex; align-items: center; gap: 6px; }
 .unfinished { display: grid; min-width: 0; gap: var(--space-3); border: 1px solid var(--border); border-radius: max(6px, calc(var(--radius-surface) - 10px)); padding: var(--space-4); }
+.message { overflow-y: auto; max-height: 160px; overflow-wrap: anywhere; white-space: pre-line; }
+
+/*
+ * Arc draws the dashed edge as an SVG rectangle, which knows only circles as corners. Where the browser can do better,
+ * an outline takes its place, because outlines follow the shape of the corners.
+ */
+@supports (corner-shape: superellipse(1.74)) {
+  .drop :global(svg:has(> rect[pathLength])) { display: none; }
+  .drop :global(div:has(> svg > rect[pathLength])) { outline: 1.5px dashed var(--border-strong); outline-offset: -1.5px; }
+  .drop[data-over] :global(div:has(> svg > rect[pathLength])) { outline: 1.5px solid var(--accent); }
+}

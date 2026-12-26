@@ -166,12 +166,16 @@ test("folders, one zip, passwords, and changing a link", async ({ page, context,
   await expect(visitor.getByRole("link", { name: /Download/ })).toHaveCount(0);
 
   await page.getByRole("link", { name: "Links" }).click();
-  await page.getByRole("button", { name: /^Trip/ }).click();
-  await page.getByRole("button", { name: "Withdraw link" }).click();
+  await page.getByRole("link", { name: /^Trip/ }).click();
   await page.getByRole("button", { name: "Withdraw", exact: true }).click();
-  await expect(page.getByText("No links yet")).toBeVisible();
+  await page.getByRole("group").or(page.locator("main")).getByRole("button", { name: "Withdraw", exact: true }).last().click();
+  await expect(page.getByText("This link is withdrawn")).toBeVisible();
   await visitor.reload();
   await expect(visitor.getByRole("heading", { name: "This link was withdrawn" })).toBeVisible();
+  await page.getByRole("button", { name: "Bring link back" }).click();
+  await expect(page.getByRole("heading", { name: "Options" })).toBeVisible();
+  await visitor.reload();
+  await expect(visitor.getByText("You get everything as one zip file.")).toBeVisible();
   await visitor.goto(`${ready.url}/s/nothing`);
   await expect(visitor.getByRole("heading", { name: "This link does not exist" })).toBeVisible();
 });

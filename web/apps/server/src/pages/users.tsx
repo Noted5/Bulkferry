@@ -59,7 +59,7 @@ export function UsersSection() {
                   {!one.active && <Badge tone="warning">{t("users.inactive")}</Badge>}
                   {one.id !== state.user?.id && (
                     <Button variant="secondary" size="sm" aria-label={t("users.change", { name: one.name })} onClick={() => setOpen(one)}>
-                      {t("links.change")}
+                      {t("users.edit")}
                     </Button>
                   )}
                 </div>

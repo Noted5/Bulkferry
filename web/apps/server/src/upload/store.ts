@@ -6,7 +6,10 @@ import type { News, Start } from "./worker";
 /** Lives outside the pages, so an upload goes on while somebody looks at their links. */
 export type Upload = {
   id: string;
+  /** Empty when somebody else gets the files */
   url: string;
+  /** What is being sent: a new link, more files for one, or files for somebody who asked */
+  kind: "link" | "add" | "request";
   title: string;
   files: number;
   size: number;
@@ -98,24 +101,36 @@ export type Options = {
   sender: string;
   anonymous: boolean;
   as_zip: boolean;
+  card: boolean;
   password: string | null;
   lifetime: number | null;
 };
 
-export async function begin(files: Picked[], options: Options) {
-  type Reserved = { id: string; url: string; upload_token: string; files: { id: string }[] };
-  const share = await api<Reserved>("POST", "/shares", {
-    ...options,
-    files: files.map(({ path, size, file }) => ({ path, size, modified: file.lastModified })),
-  });
-  keep([...kept(), { id: share.id, token: share.upload_token }]);
-  const size = files.reduce((sum, file) => sum + file.size, 0);
-  change({ id: share.id, url: share.url, title: options.title, files: files.length, size, sent: 0, speed: 0, phase: "sending" });
+const total = (files: { size: number }[]) => files.reduce((sum, file) => sum + file.size, 0);
+
+async function start(kind: Upload["kind"], path: string, title: string, files: Picked[], options: object) {
+  type Reserved = { id: string; url?: string; upload_token: string; files: { id: string }[] };
+  const list = files.map(({ path, size, file }) => ({ path, size, modified: file.lastModified }));
+  const share = await api<Reserved>("POST", path, { ...options, files: list });
+  keep([...kept().filter((one) => one.id !== share.id), { id: share.id, token: share.upload_token }]);
+  change({ id: share.id, url: share.url ?? "", kind, title, files: files.length, size: total(files), sent: 0, speed: 0, phase: "sending" });
   run({ share: share.id, token: share.upload_token, resume: false, files: files.map(({ file }, i) => ({ id: share.files[i].id, file })) });
 }
 
+export const begin = (files: Picked[], options: Options) => start("link", "/shares", options.title, files, options);
+
+/** They appear in the link once all of them are there. */
+export const addTo = (share: OwnShare, files: Picked[]) => start("add", `/shares/${share.id}/files`, share.title, files, {});
+
+export const sendTo = (slug: string, title: string, files: Picked[], options: { message: string; sender: string }) =>
+  start("request", `/requests/${slug}/shares`, title, files, options);
+
 const details = ({ id, token }: Kept) =>
   send("GET", `/shares/${id}/details`, { headers: { authorization: `Bearer ${token}` } }).then((r) => r.json() as Promise<OwnShare>);
+
+/** What still has to arrive, with what is there already */
+export const openFiles = (share: OwnShare) =>
+  share.status === "uploading" || share.status === "stalled" ? share.files : (share.adding ?? []);
 
 export async function unfinished(): Promise<Unfinished[]> {
   const open: Unfinished[] = [];
@@ -123,7 +138,7 @@ export async function unfinished(): Promise<Unfinished[]> {
     if (one.id === current?.id && current.phase !== "failed") continue;
     try {
       const share = await details(one);
-      if (share.status === "uploading" || share.status === "stalled") open.push({ ...one, share });
+      if (openFiles(share).length) open.push({ ...one, share });
       else forget(one.id);
     } catch (error) {
       if (error instanceof ApiError && error.status >= 400 && error.status < 500) forget(one.id);
@@ -140,7 +155,7 @@ export function missing({ share }: Unfinished, chosen: Picked[]): { found: Start
   const byName = new Map(chosen.map((item) => [key(item.file.name, item.size, item.file.lastModified), item.file]));
   const found: Start["files"] = [];
   const lost: string[] = [];
-  for (const { id, path, size, modified } of share.files) {
+  for (const { id, path, size, modified } of openFiles(share)) {
     const file = byPath.get(key(path, size, modified)) ?? byName.get(key(path.slice(path.lastIndexOf("/") + 1), size, modified));
     if (file) found.push({ id, file });
     else lost.push(path);
@@ -150,13 +165,23 @@ export function missing({ share }: Unfinished, chosen: Picked[]): { found: Start
 
 export function goOn(one: Unfinished, files: Start["files"]) {
   const { share } = one;
-  change({ id: one.id, url: share.url, title: share.title, files: share.files.length, size: share.size, sent: share.received ?? 0, speed: 0, phase: "sending" });
+  const open = openFiles(share);
+  const kind = share.status === "ready" ? "add" : share.url ? "link" : "request";
+  const sent = open.reduce((sum, file) => sum + (file.received ?? 0), 0);
+  change({ id: one.id, url: share.url ?? "", kind, title: share.title, files: open.length, size: total(open), sent, speed: 0, phase: "sending" });
   run({ share: one.id, token: one.token, resume: true, files });
 }
 
-export async function discard({ id, token }: Kept) {
-  await send("DELETE", `/shares/${id}`, { headers: { authorization: `Bearer ${token}` } });
-  forget(id);
+export async function discard(one: Kept) {
+  const headers = { authorization: `Bearer ${one.token}` };
+  const share = await details(one);
+  if (share.status === "ready") {
+    // Only the additions go, the link stays as it is.
+    for (const file of share.adding ?? []) await api("DELETE", `/shares/${one.id}/files/${file.id}`);
+  } else {
+    await send("DELETE", `/shares/${one.id}`, { headers });
+  }
+  forget(one.id);
 }
 
 export async function cancel() {

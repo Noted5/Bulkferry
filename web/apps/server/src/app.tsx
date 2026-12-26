@@ -13,6 +13,8 @@ import { Sheet } from "@/parts/sheet";
 import { useAction } from "@/use";
 import styles from "./app.module.css";
 import { AccountPage } from "./pages/account";
+import { LegalPage } from "./pages/legal";
+import { RequestPage } from "./pages/request";
 import { Invite, SignIn } from "./pages/enter";
 import { LinksPage } from "./pages/links";
 import { SettingsPage } from "./pages/settings";
@@ -37,7 +39,12 @@ export function App() {
     () =>
       get<State>("/session").then(
         (next) => {
-          document.documentElement.dataset.accent = next.accent;
+          const look = document.documentElement.dataset;
+          look.accent = next.accent;
+          if (look.look !== next.theme) {
+            look.look = next.theme;
+            dispatchEvent(new Event("bulkshare-theme"));
+          }
           document.title = next.name;
           setState(next);
           setProblem(undefined);
@@ -98,12 +105,14 @@ function Pages() {
   );
 
   if (state.setup_needed || (path === "/setup" && state.user?.role === "admin")) return frame("setup", <Setup />);
+  if (path.startsWith("/legal/")) return frame(path, <LegalPage which={path.endsWith("privacy") ? "privacy" : "imprint"} />, true);
+  if (path.startsWith("/r/")) return frame("request", <RequestPage slug={path.split("/")[2] ?? ""} />);
   if (path === "/invite") return frame("invite", <Invite />);
   const open = state.uploaders === "anyone" && path === "/";
   if (!state.user && !open) return frame("sign-in", <SignIn />);
-  if (tab === 1) return frame("links", <LinksPage />, true, true);
+  if (tab === 1) return frame("links", <LinksPage path={path} />, true, true);
   if (tab === 2) return frame("account", <AccountPage />, true, true);
-  if (tab === 3 && state.user?.role === "admin") return frame("settings", <SettingsPage />, true, true);
+  if (tab === 3 && state.user?.role === "admin") return frame("settings", <SettingsPage path={path} />, true, true);
   if (tab === 0) return frame("upload", <UploadPage />, false, true);
   return frame("missing", <Missing />, false, true);
 }

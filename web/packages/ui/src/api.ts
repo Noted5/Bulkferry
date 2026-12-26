@@ -86,7 +86,12 @@ export type State = {
   name: string;
   accent: string;
   logo: number | null;
-  background: number | null;
+  backgrounds: string[];
+  slideshow: number;
+  theme: "system" | "light" | "dark";
+  imprint: boolean;
+  privacy: boolean;
+  version_days: number;
   uploaders: "admin" | "users" | "anyone";
   anonymous: boolean;
   default_lifetime: number | null;
@@ -103,6 +108,8 @@ export type SharedFile = {
   modified: number | null;
   received?: number;
   held_back?: boolean | string | null;
+  thumb?: boolean;
+  view?: "image" | "video" | "audio" | "pdf" | "text" | null;
 };
 
 export type Status = "uploading" | "stalled" | "ready" | "expired" | "revoked" | "failed";
@@ -124,4 +131,17 @@ export type Share = {
   files: SharedFile[];
 };
 
-export type OwnShare = Share & { id: string; url: string; password: boolean; lifetime: number | null; downloads: number };
+export type OwnShare = Share & {
+  id: string;
+  url: string;
+  password: boolean;
+  lifetime: number | null;
+  downloads: number;
+  card: boolean;
+  /** When the files of a withdrawn link are deleted */
+  purge: number | null;
+  received_files: boolean;
+  /** Files that are still being added to a link that works already */
+  adding?: SharedFile[];
+  old: { id: string; path: string; size: number; until: number }[];
+};

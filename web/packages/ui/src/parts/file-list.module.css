@@ -10,3 +10,5 @@
 .arrow { display: grid; flex: none; margin-left: -4px; color: var(--text-muted); transition: transform var(--duration-spring) var(--ease-spring); }
 .arrow[data-open] { transform: rotate(90deg); }
 @media (prefers-reduced-motion: reduce) { .arrow { transition: none; } }
+.look { height: 100%; border: 0; padding: 0; background: none; color: inherit; cursor: pointer; font: inherit; letter-spacing: inherit; text-align: left; }
+.look:hover { text-decoration: underline; text-underline-offset: 3px; }

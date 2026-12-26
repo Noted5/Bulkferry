@@ -747,7 +747,7 @@ async fn a_backup_brings_everything_back() {
     admin
         .send(
             "DELETE",
-            &format!("/api/v1/shares/{}", share["id"].as_str().unwrap()),
+            &format!("/api/v1/shares/{}?now=true", share["id"].as_str().unwrap()),
             b"",
         )
         .await
@@ -814,7 +814,7 @@ async fn the_description_of_the_api_is_true() {
         }
     }
     assert_eq!(
-        calls, 53,
+        calls, 71,
         "a new call belongs into the description and into this number"
     );
     stop(server).await;

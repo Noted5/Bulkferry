@@ -1,4 +1,5 @@
-import { Cancel01Icon, CloudOffIcon } from "@hugeicons/core-free-icons";
+import { Cancel01Icon, CloudOffIcon, QrCodeIcon } from "@hugeicons/core-free-icons";
+import { useIsPresent } from "motion/react";
 import { type ChangeEvent, type ReactNode, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { explain } from "@/api";
 import { Alert } from "@/components/arc/alert/alert";
@@ -16,12 +17,13 @@ import { Textarea } from "@/components/arc/textarea/textarea";
 import { bytes, count, date, duration, t } from "@/lang";
 import { FileList } from "@/parts/file-list";
 import { Swap } from "@/parts/panel";
+import { Qr } from "@/parts/qr";
 import { Sheet } from "@/parts/sheet";
-import { useAction } from "@/use";
+import { useAction, useMedia } from "@/use";
 import { Lifetime, Row, smallest } from "~/parts";
 import { useServer } from "~/state";
 import { add, fromDrop, fromInput, type Picked } from "~/upload/files";
-import { begin, cancel, clear, discard, goOn, missing, type Unfinished, unfinished, type Upload, useUpload } from "~/upload/store";
+import { begin, cancel, clear, discard, goOn, missing, openFiles, type Unfinished, unfinished, type Upload, useUpload } from "~/upload/store";
 import styles from "./upload.module.css";
 
 const MOST_FILES = 20_000;
@@ -52,7 +54,7 @@ export function useSheets() {
 export function UploadPage() {
   const upload = useUpload();
   const files = usePicked();
-  const face = upload ? (upload.phase === "done" || upload.phase === "failed" ? upload.phase : "running") : files.length ? "chosen" : "empty";
+  const face = upload && upload.kind !== "request" ? (upload.phase === "done" || upload.phase === "failed" ? upload.phase : "running") : files.length ? "chosen" : "empty";
   return (
     <div className={styles.flush}>
       <Swap id={face}>
@@ -69,7 +71,7 @@ export function UploadPage() {
 const folders = "webkitdirectory" in HTMLInputElement.prototype;
 
 /** A button that opens the file dialog of the system */
-function Choose({ folder, children, onFiles }: { folder?: boolean; children: ReactNode; onFiles: (files: ReturnType<typeof fromInput>) => void }) {
+export function Choose({ folder, children, onFiles }: { folder?: boolean; children: ReactNode; onFiles: (files: ReturnType<typeof fromInput>) => void }) {
   const input = useRef<HTMLInputElement>(null);
   if (folder && !folders) return null;
   const change = (event: ChangeEvent<HTMLInputElement>) => {
@@ -87,14 +89,45 @@ function Choose({ folder, children, onFiles }: { folder?: boolean; children: Rea
   );
 }
 
-/** Files can be dropped anywhere on the page, not only on the field. */
-function useDrop(onFiles: (files: { path: string; file: File }[]) => void) {
+/** Ctrl+V anywhere on the page, for example a screenshot. Text fields keep their own pasting. */
+function usePaste(onFiles: (files: { path: string; file: File }[]) => void, active: boolean) {
+  const latest = useRef(onFiles);
+  useEffect(() => {
+    latest.current = onFiles;
+  });
+  useEffect(() => {
+    if (!active) return;
+    const paste = (event: ClipboardEvent) => {
+      const files = [...(event.clipboardData?.files ?? [])];
+      if (files.length === 0) return;
+      event.preventDefault();
+      const now = new Date();
+      const time = `${now.toLocaleDateString("sv")} ${now.toTimeString().slice(0, 8).replaceAll(":", ".")}`;
+      latest.current(
+        files.map((file) => {
+          // Browsers call every screenshot "image.png".
+          const path = /^image\.\w+$/.test(file.name) ? `${t("upload.pasted", { time })}${file.name.slice(5)}` : file.name;
+          return { path, file: new File([file], path, { type: file.type, lastModified: file.lastModified }) };
+        }),
+      );
+    };
+    addEventListener("paste", paste);
+    return () => removeEventListener("paste", paste);
+  }, [active]);
+}
+
+/** Files can be dropped or pasted anywhere on the page, not only on the field. */
+export function useDrop(onFiles: (files: { path: string; file: File }[]) => void) {
+  // A page that is fading out takes nothing any more.
+  const present = useIsPresent();
+  usePaste(onFiles, present);
   const [over, setOver] = useState(false);
   const latest = useRef(onFiles);
   useEffect(() => {
     latest.current = onFiles;
   });
   useEffect(() => {
+    if (!present) return;
     const files = (event: DragEvent) => event.dataTransfer?.types.includes("Files");
     let depth = 0;
     const enter = (event: DragEvent) => {
@@ -122,48 +155,77 @@ function useDrop(onFiles: (files: { path: string; file: File }[]) => void) {
       removeEventListener("dragover", move, true);
       removeEventListener("drop", drop, true);
     };
-  }, []);
+  }, [present]);
   return over;
 }
 
 function Empty() {
   const { state } = useServer();
-  const take = (files: { path: string; file: File }[]) => setPicked(add([], files));
-  const over = useDrop(take);
   const most = smallest(state.max_share_size, state.user?.limits.share_limit);
   return (
     <>
       <h1>{t("upload.title")}</h1>
-      <div className="lines">
-        {/* The drop area has a list of its own, which would build thousands of rows. So the files are taken before it sees them. */}
-        <div
-          onChangeCapture={(event) => {
-            const input = event.target as HTMLInputElement;
-            event.stopPropagation();
-            take(fromInput(input.files ?? []));
-            input.value = "";
-          }}
-        >
-          <FileDropzone
-            maxFiles={MOST_FILES}
-            label={t(over ? "upload.dropNow" : "upload.add")}
-            dropLabel={t("upload.dropNow")}
-            description={t("upload.drop")}
-            note={most ? t("upload.limitNote", { size: bytes(most) }) : t("upload.filesNote", { n: MOST_FILES.toLocaleString("en") })}
-          />
-        </div>
-        <div className={styles.center}>
-          <Choose folder onFiles={take}>
-            {t("upload.chooseFolder")}
-          </Choose>
-        </div>
-      </div>
+      <DropArea most={most} onFiles={(files) => setPicked(add([], files))} />
       <UnfinishedUploads />
     </>
   );
 }
 
-function UnfinishedUploads() {
+export function DropArea({ most, onFiles }: { most: number | null; onFiles: (files: { path: string; file: File }[]) => void }) {
+  const over = useDrop(onFiles);
+  const touch = useMedia("(pointer: coarse)");
+  return (
+    <div className="lines">
+      {/* The drop area has a list of its own, which would build thousands of rows. So the files are taken before it sees them. */}
+      <div
+        className={styles.drop}
+        data-over={over || undefined}
+        onChangeCapture={(event) => {
+          const input = event.target as HTMLInputElement;
+          event.stopPropagation();
+          onFiles(fromInput(input.files ?? []));
+          input.value = "";
+        }}
+      >
+        <FileDropzone
+          maxFiles={MOST_FILES}
+          label={t(over ? "upload.dropNow" : "upload.add")}
+          dropLabel={t("upload.dropNow")}
+          description={t(touch ? "upload.tap" : "upload.drop")}
+          note={most ? t("upload.limitNote", { size: bytes(most) }) : t("upload.filesNote", { n: MOST_FILES.toLocaleString("en") })}
+        />
+      </div>
+      <div className={styles.center}>
+        <Choose folder onFiles={onFiles}>
+          {t("upload.chooseFolder")}
+        </Choose>
+      </div>
+    </div>
+  );
+}
+
+/** What is wrong with these files, before anything is sent */
+export function problemWith(files: Picked[], most: number | null): string | undefined {
+  const size = files.reduce((sum, file) => sum + file.size, 0);
+  if (files.length > MOST_FILES) return t("upload.tooMany", { n: MOST_FILES.toLocaleString("en") });
+  return most !== null && size > most ? t("upload.tooLarge", { size: bytes(most) }) : undefined;
+}
+
+/** The chosen files, each with a button to take it out */
+export function PickedList({ files, onChange }: { files: Picked[]; onChange: (files: Picked[]) => void }) {
+  return (
+    <FileList
+      items={files}
+      end={(item, name) => (
+        <Button variant="ghost" iconOnly aria-label={t("upload.remove", { name })} onClick={() => onChange(files.filter((file) => file.key !== item.key))}>
+          <Icon icon={Cancel01Icon} />
+        </Button>
+      )}
+    />
+  );
+}
+
+export function UnfinishedUploads() {
   const [open, setOpen] = useState<Unfinished[]>([]);
   const load = () => {
     unfinished().then(setOpen);
@@ -177,6 +239,8 @@ function UnfinishedUpload({ one, onGone }: { one: Unfinished; onGone: () => void
   const remove = useAction(() => discard(one).then(onGone));
   const chosen = useRef<Picked[]>([]);
   const { share } = one;
+  const open = openFiles(share);
+  const [done, all] = [open.reduce((sum, file) => sum + (file.received ?? 0), 0), open.reduce((sum, file) => sum + file.size, 0)];
   const take = (files: { path: string; file: File }[]) => {
     // Several tries add up, for example files from two folders.
     chosen.current = add(chosen.current, files);
@@ -188,15 +252,15 @@ function UnfinishedUpload({ one, onGone }: { one: Unfinished; onGone: () => void
     <section className={styles.unfinished}>
       <div className="lines">
         <h2>{t("upload.unfinished")}</h2>
-        <p className="wrap">{share.title || share.files[0].path}</p>
-        <p className="quiet small">{t("upload.unfinishedHint", { done: bytes(share.received ?? 0), total: bytes(share.size) })}</p>
+        <p className="wrap">{share.title || open[0].path}</p>
+        <p className="quiet small">{t("upload.unfinishedHint", { done: bytes(done), total: bytes(all) })}</p>
       </div>
-      <Progress label={t("upload.unfinished")} value={((share.received ?? 0) / Math.max(1, share.size)) * 100} />
+      <Progress label={t("upload.unfinished")} value={(done / Math.max(1, all)) * 100} />
       {lost.length > 0 && <Alert tone="warning" title={t("upload.missing", { files: count("files", lost.length), name: lost[0] })} />}
       {!!remove.error && <Alert tone="danger" title={explain(remove.error)} />}
       <div className="actions">
         <Choose onFiles={take}>{t("upload.continue")}</Choose>
-        {share.files.some((file) => file.path.includes("/")) && (
+        {open.some((file) => file.path.includes("/")) && (
           <Choose folder onFiles={take}>
             {t("upload.continueFolder")}
           </Choose>
@@ -225,18 +289,14 @@ function Chosen({ files }: { files: Picked[] }) {
   const [locked, setLocked] = useState(false);
   const [password, setPassword] = useState("");
   const [writing, setWriting] = useState(false);
-  const [details, setDetails] = useState({ title: "", message: "", sender: user?.name ?? "", anonymous: false });
+  const [details, setDetails] = useState({ title: "", message: "", sender: user?.name ?? "", anonymous: false, card: true });
   const passwordId = useId();
-  const more = (found: { path: string; file: File }[]) => setPicked(add(files, found));
+  const cardId = useId();
+  const more = (found: { path: string; file: File }[]) => setPicked(add(picked, found));
   const over = useDrop(more);
   const size = files.reduce((sum, file) => sum + file.size, 0);
   const largest = smallest(state.max_share_size, user?.limits.share_limit);
-  const problem =
-    files.length > MOST_FILES
-      ? t("upload.tooMany", { n: MOST_FILES.toLocaleString("en") })
-      : largest !== null && size > largest
-        ? t("upload.tooLarge", { size: bytes(largest) })
-        : undefined;
+  const problem = problemWith(files, largest);
   const create = useAction(async () => {
     await begin(files, { ...details, as_zip: asZip && files.length > 1, password: locked ? password : null, lifetime });
     setPicked([]);
@@ -252,19 +312,7 @@ function Chosen({ files }: { files: Picked[] }) {
           <Choose onFiles={more}>{t(over ? "upload.dropNow" : "upload.more")}</Choose>
         </div>
       </header>
-      <FileList
-        items={files}
-        end={(item, name) => (
-          <Button
-            variant="ghost"
-            iconOnly
-            aria-label={t("upload.remove", { name })}
-            onClick={() => setPicked(files.filter((file) => file.key !== item.key))}
-          >
-            <Icon icon={Cancel01Icon} />
-          </Button>
-        )}
-      />
+      <PickedList files={files} onChange={setPicked} />
       <div className="fields">
         {files.length > 1 && (
           <div className={styles.option}>
@@ -327,6 +375,11 @@ function Chosen({ files }: { files: Picked[] }) {
           {state.anonymous && (
             <Switch label={t("upload.anonymous")} checked={details.anonymous} onCheckedChange={(anonymous) => setDetails({ ...details, anonymous })} />
           )}
+          <div className="group">
+            <Row title={t("upload.card")} hint={t("upload.cardHint")} id={cardId}>
+              <Switch aria-labelledby={cardId} checked={details.card} onCheckedChange={(card) => setDetails({ ...details, card })} />
+            </Row>
+          </div>
           <Button type="submit">{t("upload.detailsDone")}</Button>
         </form>
       </Sheet>
@@ -334,20 +387,27 @@ function Chosen({ files }: { files: Picked[] }) {
   );
 }
 
-function LinkBox({ url }: { url: string }) {
+export function LinkBox({ url }: { url: string }) {
+  const [code, setCode] = useState(false);
   return (
     <div className={styles.link}>
       <a className="cut" href={url} target="_blank" rel="noreferrer">
         {url.replace(/^https?:\/\//, "")}
       </a>
-      <CopyButton value={url} label={t("upload.copy")} />
+      <div className={styles.linkEnd}>
+        <Button variant="ghost" iconOnly aria-label={t("qr.show")} title={t("qr.show")} onClick={() => setCode(true)}>
+          <Icon icon={QrCodeIcon} size={18} />
+        </Button>
+        <CopyButton value={url} label={t("upload.copy")} />
+      </div>
+      <Sheet open={code} onClose={() => setCode(false)} title={t("qr.title")} description={t("qr.hint")}>
+        <Qr text={url} />
+      </Sheet>
     </div>
   );
 }
 
 function Running({ upload }: { upload: Upload }) {
-  const { sent, size, speed, phase } = upload;
-  const left = speed > 0 ? ((size - sent) / speed) * 1000 : null;
   return (
     <>
       <header className="lines">
@@ -355,6 +415,17 @@ function Running({ upload }: { upload: Upload }) {
         <p className="quiet">{t("upload.runningHint")}</p>
       </header>
       <LinkBox url={upload.url} />
+      <Sending upload={upload} />
+    </>
+  );
+}
+
+/** Progress, speed and the way to stop it, for every kind of upload */
+export function Sending({ upload }: { upload: Upload }) {
+  const { sent, size, speed, phase } = upload;
+  const left = speed > 0 ? ((size - sent) / speed) * 1000 : null;
+  return (
+    <>
       <div className="lines">
         <Progress label={upload.title || t("share.files")} value={size ? (sent / size) * 100 : 100} showValue />
         <p className={`quiet small numbers ${styles.between}`}>
@@ -406,7 +477,7 @@ function Done({ upload }: { upload: Upload }) {
   );
 }
 
-function Failed({ upload }: { upload: Upload }) {
+export function Failed({ upload }: { upload: Upload }) {
   const { code, message, file } = upload.problem ?? { code: "", message: "" };
   return (
     <>

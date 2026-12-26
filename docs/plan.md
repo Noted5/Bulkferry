@@ -4,7 +4,7 @@ What gets built, in which order, and how we know a step is finished. The full sp
 
 ## Where we are
 
-**The core of M4, the website, is built.** Setup, upload, the live page for visitors, links, account and settings work in Chrome on desktop and phone sizes. See the [results of M4](m4-results.md). Its extra features come next: F1, F4, F6, F7, F8, F13, F22, F24, F46 and F48.
+**M4, the website, is built.** Setup, upload, the live page for visitors, links, account and settings work in Chrome on desktop and phone sizes. See the [results of M4](m4-results.md). Its extra features are built too: links for receiving files (F1), QR codes (F4), previews (F6), editing (F7), pasting (F8), statistics (F13), themes and slideshow (F22), legal pages (F24), link cards (F46) and file versions (F48). M5 comes next.
 
 **M3, the server core, is built and tested in Docker on a PC.** A 10 GB upload survived two kills of the server, and expired links disappear from the disk. See the [results of M3](m3-results.md).
 

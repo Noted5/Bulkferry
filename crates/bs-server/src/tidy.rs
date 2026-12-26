@@ -68,7 +68,9 @@ pub async fn round(app: &App) -> Result<()> {
     }
 
     let over: Vec<(String, Status)> =
-        sqlx::query_as("SELECT id, status FROM shares WHERE deleted IS NULL AND status NOT IN ('uploading', 'ready')")
+        sqlx::query_as("SELECT id, status FROM shares WHERE deleted IS NULL AND status NOT IN ('uploading', 'ready') AND (purge IS NULL OR purge <= ?)",
+    )
+    .bind(now)
             .fetch_all(&app.db)
             .await?;
     for (id, status) in over {
@@ -104,6 +106,8 @@ pub async fn round(app: &App) -> Result<()> {
     }
 
     let settings = app.settings();
+    old_files(app, now, now - i64::from(settings.version_days) * DAY).await?;
+    crate::stats::stored(app).await?;
     for (sql, before) in [
         ("DELETE FROM shares WHERE deleted < ?", now - REMEMBERED_FOR),
         ("DELETE FROM sessions WHERE expires < ?", now),
@@ -121,10 +125,29 @@ pub async fn round(app: &App) -> Result<()> {
     Ok(())
 }
 
+/// Old versions, and additions to a link that were never finished
+async fn old_files(app: &App, now: i64, versions_before: i64) -> Result<()> {
+    let files: Vec<(String, String)> = sqlx::query_as(
+        "SELECT f.id, f.share_id FROM files f JOIN shares s ON s.id = f.share_id
+         WHERE s.status = 'ready' AND (f.replaced <= ?1 OR (f.crc IS NULL AND s.active < ?2))",
+    )
+    .bind(versions_before)
+    .bind(now - UNFINISHED_FOR)
+    .fetch_all(&app.db)
+    .await?;
+    for (file, share) in files.iter().filter(|(_, share)| !app.hub.is_writing(share)) {
+        crate::edit::delete_file(app, share, file).await?;
+        app.log(Category::Share, "An old version was deleted")
+            .share(share)
+            .await;
+    }
+    Ok(())
+}
+
 /// After restoring a backup, links may point to files that are gone.
 async fn lost_files(app: &App) -> Result<()> {
     let files: Vec<(String, String, i64)> = sqlx::query_as(
-        "SELECT s.id, f.id, f.size FROM files f JOIN shares s ON s.id = f.share_id WHERE s.status = 'ready' ORDER BY s.id",
+        "SELECT s.id, f.id, f.size FROM files f JOIN shares s ON s.id = f.share_id WHERE s.status = 'ready' AND f.crc IS NOT NULL ORDER BY s.id",
     )
     .fetch_all(&app.db)
     .await?;

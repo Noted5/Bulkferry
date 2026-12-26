@@ -12,6 +12,22 @@
 - **No drop-down for the actions of a link.** A click opens a dialog, which becomes a sheet at the lower edge on phones.
 - **All texts are in `web/packages/ui/src/lang/en.ts`.** Answers of the server carry a code, so they can be translated there too.
 
+## Smooth corners
+
+The owner asked for corners like on an iPhone. There, an edge begins to bend about 1.5 radii before the corner.
+
+- CSS has `corner-shape` for this. `squircle` alone makes corners look smaller. A superellipse of 1.74 with a radius 1.528 times as large follows Apple's curve to about 0.2 pixels at 24 pixels. This was calculated from the known points of that curve.
+- Buttons and fields are too low for the whole curve. As on the iPhone, they are smoothed less: 1.5 with a factor of 1.33.
+- A step of the build ([`smooth-corners.ts`](../../web/packages/ui/smooth-corners.ts)) does this for every radius, also in the files of Arc, which stay unchanged. Circles and pills stay round.
+- It works in Chrome and Edge from 139 and in Safari from 27.3. Firefox and older versions show the round corners of before. Clipping the elements into shape there would cut off their borders and shadows, so it was left out.
+
+## Previews
+
+- **The sender's browser makes the small pictures.** Programs that open pictures often have security holes, and this way the server never opens one. Uploads without a browser have no small pictures. Then the page shows pictures below 3 MB themselves.
+- **Files come with a type from our own list,** never with one that the sender chose. Such a page may not load or run anything. HTML and SVG count as text.
+- **A PDF is not in a sandbox,** because Chrome refuses to show it there. Its viewer is separate from the page, and the file comes as `application/pdf` only. On phones it opens in a tab of its own.
+- The viewer and the charts are loaded with their first use.
+
 ## Arc UI
 
 The files come unchanged from the free registry. The blue of the dark theme is a little darker than in Arc, because white text on it had less contrast than WCAG AA asks for. The drop area of Arc gets no files, because it builds a row for each of them, and 10,000 files took 12 seconds.

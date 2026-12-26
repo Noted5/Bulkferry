@@ -12,7 +12,6 @@ use crate::web::{In, Visitor};
 use axum::Json;
 use axum::extract::Path;
 use bs_core::now_ms;
-use qrcodegen::{QrCode, QrCodeEcc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -125,22 +124,10 @@ pub async fn new_authenticator(app: S, user: User) -> Result<Json<Value>> {
     let sealed = app.key.seal(&format!("new totp {}", user.id), &secret);
     Ok(Json(json!({
         "secret": text,
-        "qr": qr(&url),
+        "qr": crate::pages::qr(&url),
         "url": url,
         "proof": base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, sealed),
     })))
-}
-
-/// The dark squares as the path of an SVG, one unit per square
-fn qr(text: &str) -> Value {
-    let Ok(code) = QrCode::encode_text(text, QrCodeEcc::Medium) else {
-        return Value::Null;
-    };
-    let dark = (0..code.size())
-        .flat_map(|y| (0..code.size()).map(move |x| (x, y)))
-        .filter(|(x, y)| code.get_module(*x, *y));
-    let path: String = dark.map(|(x, y)| format!("M{x} {y}h1v1h-1z")).collect();
-    json!({ "size": code.size(), "path": path })
 }
 
 #[derive(Deserialize)]

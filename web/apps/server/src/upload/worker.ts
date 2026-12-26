@@ -173,11 +173,45 @@ async function lane(number: number, queue: AsyncGenerator<Part>) {
   }
 }
 
+const PICTURE = /\.(jpe?g|png|webp|gif|avif|bmp)$/i;
+const PREVIEW = 640;
+
+/**
+ * Small pictures for the gallery and for link cards. They are made here, so the server never has to open a picture
+ * that a stranger sent. Without one, everything else still works.
+ */
+async function thumbs(files: Start["files"]) {
+  if (typeof OffscreenCanvas === "undefined") return;
+  for (const { id, file } of files) {
+    if (!PICTURE.test(file.name) || file.size > 60 * MIB) continue;
+    try {
+      const picture = await createImageBitmap(file);
+      const scale = Math.min(1, PREVIEW / Math.max(picture.width, picture.height));
+      const canvas = new OffscreenCanvas(Math.max(1, Math.round(picture.width * scale)), Math.max(1, Math.round(picture.height * scale)));
+      const context = canvas.getContext("2d");
+      if (!context) return;
+      // JPEG knows no transparency, and chats show it best.
+      context.fillStyle = "white";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.imageSmoothingQuality = "high";
+      context.drawImage(picture, 0, 0, canvas.width, canvas.height);
+      picture.close();
+      const body = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.8 });
+      const headers = { authorization: `Bearer ${token}`, "content-type": "application/octet-stream" };
+      await fetch(`/api/v1/uploads/${id}/thumb`, { method: "PUT", headers, body });
+    } catch {
+      // Not a picture after all, or the connection is gone.
+    }
+  }
+}
+
 async function run({ share, files, resume }: Start) {
+  const pictures = thumbs(files);
   const queue = parts(files, resume);
   await Promise.all(Array.from({ length: LANES }, (_, i) => lane(i, queue)));
   report();
   tell({ kind: "finishing" });
+  await pictures;
   await call("POST", `/shares/${share}/complete`);
   tell({ kind: "done" });
 }

@@ -39,6 +39,25 @@ An empty file has no parts.
 
 A link that is over answers 410 with the code `expired`, `revoked`, `failed` or `files_gone`. An unknown one answers 404.
 
+## Changing a link
+
+`PATCH /shares/{id}` changes texts, password, lifetime and options. For files:
+
+1. `POST /shares/{id}/files` reserves room for more files and returns a new upload token.
+2. Send their parts as above, then `POST /shares/{id}/complete`. Until then, visitors see the old state.
+3. A new file with the name of an old one replaces it. The old one becomes a version that `POST /shares/{id}/files/{file}/restore` brings back.
+
+`DELETE /shares/{id}` can be undone for 24 hours with `POST /shares/{id}/restore`. With `?now=true` it cannot.
+
+## Receiving files
+
+`POST /requests` makes a link where others send files. They use `POST /requests/{last part of the link}/shares` instead of `POST /shares`, and get an upload token but no link. What they send appears in `GET /shares` of the owner with `received_files`.
+
+## Previews
+
+- `PUT /uploads/{file}/thumb` takes a small picture that the sender made. The server never opens pictures itself.
+- `GET /s/{…}/view/{id}` shows a file in the page. `view` in the list of files says how: `image`, `video`, `audio`, `pdf` or `text`. HTML and SVG come as plain text.
+
 ## Errors
 
 ```json

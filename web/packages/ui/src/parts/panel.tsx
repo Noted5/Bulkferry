@@ -1,28 +1,74 @@
+import { PauseIcon, PlayIcon } from "@hugeicons/core-free-icons";
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react";
-import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { createContext, type ReactNode, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { State } from "@/api";
+import { Icon } from "@/components/arc/lib/icons";
 import { motionTokensV2 as motionTokens } from "@/components/arc/lib/motion-tokens";
+import { t } from "@/lang";
 import styles from "./panel.module.css";
+import { smoothRect } from "./smooth";
 
-type Look = Pick<State, "name" | "logo" | "background">;
+type Look = Pick<State, "name" | "logo" | "backgrounds" | "slideshow" | "imprint" | "privacy">;
 
-/** The picture of the admin, or quiet sheets in the colours of the theme. */
+/** The pictures of the admin, or quiet sheets in the colours of the theme. */
 export function Backdrop({ look, children }: { look?: Look; children: ReactNode }) {
   return (
     <div className={styles.backdrop}>
-      {look?.background ? (
-        <img className={styles.picture} src={`/api/v1/look/background?v=${look.background}`} alt="" />
+      {look?.backgrounds.length ? (
+        <Pictures names={look.backgrounds} seconds={look.slideshow} />
       ) : (
         <svg className={styles.picture} viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
           <g transform="rotate(-14 720 450)">
-            <rect className={styles.far} x="-240" y="560" width="1500" height="150" rx="58" />
-            <rect className={styles.middle} x="250" y="372" width="1500" height="150" rx="58" />
-            <rect className={styles.far} x="-240" y="184" width="1500" height="150" rx="58" />
+            <path className={styles.far} d={smoothRect(-240, 560, 1500, 150, 58)} />
+            <path className={styles.middle} d={smoothRect(250, 372, 1500, 150, 58)} />
+            <path className={styles.far} d={smoothRect(-240, 184, 1500, 150, 58)} />
           </g>
         </svg>
       )}
       {children}
+      {(look?.imprint || look?.privacy) && (
+        <footer className={styles.legal}>
+          {look.imprint && <a href="/legal/imprint">{t("legal.imprint")}</a>}
+          {look.privacy && <a href="/legal/privacy">{t("legal.privacy")}</a>}
+        </footer>
+      )}
     </div>
+  );
+}
+
+/** One picture per visit, or one after the other. Whoever wants less movement gets one, and everybody can stop it. */
+function Pictures({ names, seconds }: { names: string[]; seconds: number }) {
+  const reduce = useReducedMotion();
+  const [at, setAt] = useState(() => Math.floor(Math.random() * names.length));
+  const [stopped, setStopped] = useState(false);
+  const moves = seconds > 0 && names.length > 1 && !reduce;
+  useEffect(() => {
+    if (!moves || stopped) return;
+    const timer = setInterval(() => setAt((n) => n + 1), seconds * 1000);
+    return () => clearInterval(timer);
+  }, [moves, stopped, seconds]);
+  const address = (n: number) => `/api/v1/look/backgrounds/${names[n % names.length]}`;
+  return (
+    <>
+      {/* The next one lies on top of the last, so there is never a gap between them. */}
+      <AnimatePresence>
+        <motion.img
+          key={address(at)}
+          className={styles.picture}
+          src={address(at)}
+          alt=""
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0.99 }}
+          transition={{ duration: reduce ? 0 : 1.4, ease: "easeInOut" }}
+        />
+      </AnimatePresence>
+      {moves && (
+        <button type="button" className={styles.stop} aria-label={t(stopped ? "look.play" : "look.stop")} onClick={() => setStopped(!stopped)}>
+          <Icon icon={stopped ? PlayIcon : PauseIcon} />
+        </button>
+      )}
+    </>
   );
 }
 
@@ -63,15 +109,29 @@ export function Panel({ children, sheets = 0, wide = false }: { children: ReactN
   );
 }
 
-/** What fades out takes no clicks and is silent for screen readers. */
-function Leaving({ children }: { children: ReactNode }) {
+/**
+ * What fades out takes no clicks and is silent for screen readers. Only what stays decides how high the panel is,
+ * also when somebody goes back before the last change has ended.
+ */
+function Face({ children, onHeight }: { children: ReactNode; onHeight: (height: number) => void }) {
   const present = useIsPresent();
+  const element = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const face = element.current;
+    if (!face || !present) return;
+    const measure = new ResizeObserver(() => onHeight(face.offsetHeight));
+    measure.observe(face);
+    return () => measure.disconnect();
+  }, [present, onHeight]);
   return (
-    <div className={styles.content} inert={!present}>
+    <div ref={element} className={styles.content} inert={!present}>
       {children}
     </div>
   );
 }
+
+/** Pages lie inside of pages, but only the outermost glides to a new height. Two at once get in each other's way. */
+const Inside = createContext(false);
 
 /**
  * Changes what a panel shows. Old and new lie on top of each other while they fade, so there is no empty moment,
@@ -79,27 +139,19 @@ function Leaving({ children }: { children: ReactNode }) {
  */
 export function Swap({ id, way = 0, children }: { id: string; way?: number; children: ReactNode }) {
   const reduce = useReducedMotion();
-  const inner = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState<number | "auto">("auto");
-  useLayoutEffect(() => {
-    const element = inner.current;
-    if (!element) return;
-    const measure = new ResizeObserver(() => setHeight(element.offsetHeight));
-    measure.observe(element);
-    return () => measure.disconnect();
-  }, [id]);
+  const inside = useContext(Inside);
   const far = reduce ? 0 : 18;
   return (
     <motion.div
       className={styles.swap}
       initial={false}
-      animate={{ height }}
+      animate={inside ? undefined : { height }}
       transition={reduce ? { duration: 0 } : motionTokens.spring.smooth}
     >
       <AnimatePresence initial={false} custom={way}>
         <motion.div
           key={id}
-          ref={inner}
           className={styles.face}
           custom={way}
           variants={{
@@ -112,7 +164,9 @@ export function Swap({ id, way = 0, children }: { id: string; way?: number; chil
           exit="leave"
           transition={reduce ? { duration: 0 } : motionTokens.spring.smooth}
         >
-          <Leaving>{children}</Leaving>
+          <Inside value>
+            <Face onHeight={setHeight}>{children}</Face>
+          </Inside>
         </motion.div>
       </AnimatePresence>
     </motion.div>

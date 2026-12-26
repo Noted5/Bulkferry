@@ -1,0 +1,2 @@
+/* Always dark on light, or cameras cannot read it. */
+.code { display: block; width: min(100%, 240px); aspect-ratio: 1; margin-inline: auto; border-radius: var(--radius-control); background: oklch(100% 0 0); fill: oklch(15% 0 0); shape-rendering: crispEdges; }

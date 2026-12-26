@@ -8,15 +8,18 @@ pub mod config;
 pub mod crypt;
 pub mod db;
 mod downloads;
+mod edit;
 mod error;
 mod hub;
 mod limit;
 mod log;
 mod pages;
 mod passkeys;
+mod requests;
 pub mod session;
 mod settings;
 mod shares;
+mod stats;
 mod tidy;
 mod uploads;
 mod users;
@@ -59,12 +62,22 @@ fn router(app: Arc<App>) -> Router {
             post(passkeys::begin_sign_in).put(passkeys::finish_sign_in),
         )
         .route(
-            "/look/{which}",
-            get(pages::picture)
-                .put(pages::set_picture)
-                .delete(pages::remove_picture)
+            "/look/logo",
+            get(pages::logo)
+                .put(pages::set_logo)
+                .delete(pages::remove_logo)
                 .layer(DefaultBodyLimit::max(6 << 20)),
         )
+        .route(
+            "/look/backgrounds",
+            post(pages::add_background).layer(DefaultBodyLimit::max(6 << 20)),
+        )
+        .route(
+            "/look/backgrounds/{id}",
+            get(pages::background).delete(pages::remove_background),
+        )
+        .route("/legal", get(pages::legal))
+        .route("/qr", post(pages::draw_qr))
         .route("/invites/accept", post(users::accept))
         .route("/account", get(account::overview))
         .route("/account/password", put(account::password))
@@ -94,10 +107,28 @@ fn router(app: Arc<App>) -> Router {
         .route("/shares/{id}/complete", post(shares::complete))
         .route("/shares/{id}/unlock", post(shares::unlock))
         .route("/shares/{id}/events", get(shares::events))
+        .route(
+            "/shares/{id}/files",
+            post(edit::add_files).layer(DefaultBodyLimit::max(16 << 20)),
+        )
+        .route("/shares/{id}/files/{file}", delete(edit::remove_file))
+        .route("/shares/{id}/files/{file}/restore", post(edit::restore_file))
+        .route("/shares/{id}/restore", post(edit::restore))
+        .route("/shares/{id}/copy", post(edit::copy))
+        .route("/requests", get(requests::list).post(requests::create))
+        // As with shares: the owner uses the ID, others the last part of the link.
+        .route("/requests/{id}", get(requests::show).delete(requests::close))
+        .route("/requests/{id}/unlock", post(requests::unlock))
+        .route(
+            "/requests/{id}/shares",
+            post(requests::send).layer(DefaultBodyLimit::max(16 << 20)),
+        )
         .route("/uploads/{file}", get(uploads::stored))
+        .route("/uploads/{file}/thumb", put(uploads::thumb))
         .route("/uploads/{file}/parts/{n}", put(uploads::part))
         .route("/admin/settings", get(admin::settings).put(admin::save_settings))
         .route("/admin/storage", get(admin::storage))
+        .route("/admin/statistics", get(stats::show))
         .route("/admin/logs", get(admin::logs))
         .route("/admin/logs/live", get(admin::live_logs))
         .route("/admin/logs/export", get(admin::export_logs))
@@ -118,7 +149,10 @@ fn router(app: Arc<App>) -> Router {
         .nest("/api/v1", api)
         .route("/s/{slug}/file/{id}", get(downloads::file))
         .route("/s/{slug}/zip", get(downloads::all))
+        .route("/s/{slug}/view/{id}", get(downloads::view))
+        .route("/s/{slug}/thumb/{id}", get(downloads::thumb))
         .route("/s/{slug}", get(pages::share))
+        .route("/r/{slug}", get(pages::request))
         .fallback(pages::other)
         .layer(middleware::from_fn_with_state(app.clone(), web::guard))
         .with_state(app)

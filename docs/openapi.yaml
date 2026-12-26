@@ -104,11 +104,9 @@ paths:
       responses:
         "200": { description: Done }
         default: { $ref: "#/components/responses/Error" }
-  /look/{which}:
-    parameters:
-      - { name: which, in: path, required: true, schema: { type: string, enum: [logo, background] } }
+  /look/logo:
     get:
-      summary: A picture of this server
+      summary: The logo of this server
       security: []
       responses:
         "200": { description: Done }
@@ -126,6 +124,54 @@ paths:
       summary: Back to the one of BulkShare
       description: Admins only.
       security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /look/backgrounds:
+    post:
+      summary: Add a background picture. PNG, JPEG or WebP
+      description: Admins only.
+      security: [{ session: [] }]
+      requestBody:
+        content: { application/octet-stream: { schema: { type: string, format: binary } } }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /look/backgrounds/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      summary: A background picture
+      security: []
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Remove it
+      description: Admins only.
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /legal:
+    get:
+      summary: Imprint and privacy text of the admin
+      security: []
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /qr:
+    post:
+      summary: Draw a QR code. The answer is the path of an SVG
+      security: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text: { type: string }
       responses:
         "200": { description: Done }
         default: { $ref: "#/components/responses/Error" }
@@ -297,6 +343,7 @@ paths:
                 sender: { type: string }
                 anonymous: { type: boolean }
                 as_zip: { type: boolean, description: Visitors get one zip instead of single files }
+                card: { type: boolean, description: Whether chats may show the title and a picture }
                 password: { type: string }
                 lifetime: { type: [integer, "null"], description: Milliseconds or bytes. Null means no limit }
       responses:
@@ -322,12 +369,18 @@ paths:
               properties:
                 lifetime: { type: [integer, "null"], description: Milliseconds or bytes. Null means no limit }
                 password: { type: [string, "null"] }
+                title: { type: string }
+                message: { type: string }
+                as_zip: { type: boolean }
+                card: { type: boolean }
       responses:
         "200": { description: Done }
         default: { $ref: "#/components/responses/Error" }
     delete:
-      summary: Withdraw a link or cancel an upload
+      summary: Withdraw a link, which can be undone for 24 hours, or cancel an upload
       security: [{ session: [] }, { bearer: [] }]
+      parameters:
+        - { name: now, in: query, description: Delete the files at once, schema: { type: boolean } }
       responses:
         "200": { description: Done }
         default: { $ref: "#/components/responses/Error" }
@@ -375,6 +428,141 @@ paths:
       responses:
         "200": { description: Done }
         default: { $ref: "#/components/responses/Error" }
+  /shares/{id}/files:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Add files to a link that works already
+      description: Files with the same name are replaced once the upload is completed.
+      security: [{ session: [] }, { bearer: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [files]
+              properties:
+                files: { type: array, items: { $ref: "#/components/schemas/NewFile" } }
+      responses:
+        "201": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /shares/{id}/files/{file}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: file, in: path, required: true, schema: { type: string } }
+    delete:
+      summary: Remove a file, which keeps it as an old version, or delete an old version
+      security: [{ session: [] }, { bearer: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /shares/{id}/files/{file}/restore:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: file, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Bring an old version back
+      security: [{ session: [] }, { bearer: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /shares/{id}/restore:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Undo a withdrawal within 24 hours
+      security: [{ session: [] }, { bearer: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /shares/{id}/copy:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Make another link with the same files
+      security: [{ session: [] }, { bearer: [] }]
+      responses:
+        "201": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /requests:
+    get:
+      summary: Own links for receiving files
+      security: [{ session: [] }, { bearer: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      summary: Make a link where others send files
+      security: [{ session: [] }, { bearer: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title: { type: string }
+                message: { type: string }
+                password: { type: string }
+                max_size: { type: integer }
+                max_uploads: { type: integer }
+                lifetime: { type: [integer, "null"], description: Milliseconds. Null means no end }
+                keep: { type: [integer, "null"], description: Milliseconds. Null means no end }
+      responses:
+        "201": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /requests/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      summary: What senders see. Here, id is the last part of the link
+      security: []
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Close it. Received files stay
+      security: [{ session: [] }, { bearer: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /requests/{id}/unlock:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Enter its password. Sets a cookie
+      security: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: { type: string }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /requests/{id}/shares:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Reserve an upload to the owner. The answer has a token, but no link
+      security: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [files]
+              properties:
+                files: { type: array, items: { $ref: "#/components/schemas/NewFile" } }
+                message: { type: string }
+                sender: { type: string }
+                anonymous: { type: boolean }
+      responses:
+        "201": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
   /uploads/{file}:
     parameters:
       - { name: file, in: path, required: true, schema: { type: string } }
@@ -393,6 +581,17 @@ paths:
       security: [{ session: [] }, { bearer: [] }]
       parameters:
         - { name: Part-Hash, in: header, required: true, description: BLAKE3 hash of the part in hex, schema: { type: string } }
+      requestBody:
+        content: { application/octet-stream: { schema: { type: string, format: binary } } }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /uploads/{file}/thumb:
+    parameters:
+      - { name: file, in: path, required: true, schema: { type: string } }
+    put:
+      summary: A small preview picture, made by the sender. At most 300 KB
+      security: [{ session: [] }, { bearer: [] }]
       requestBody:
         content: { application/octet-stream: { schema: { type: string, format: binary } } }
       responses:
@@ -418,6 +617,14 @@ paths:
   /admin/storage:
     get:
       summary: Disk, use and limits
+      description: Admins only.
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /admin/statistics:
+    get:
+      summary: Numbers per day, and files that are there twice
       description: Admins only.
       security: [{ session: [] }]
       responses:
@@ -662,5 +869,10 @@ components:
         free_percent: { type: integer }
         type_rule: { type: string, enum: [all, except, only] }
         types: { type: array, items: { type: string } }
+        theme: { type: string, enum: [system, light, dark] }
+        slideshow: { type: integer, description: Seconds per background picture. 0 for one per visit }
+        imprint: { type: string }
+        privacy: { type: string }
+        version_days: { type: integer }
         log_days: { type: integer }
         log_addresses: { type: boolean }

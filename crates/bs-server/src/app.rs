@@ -54,6 +54,7 @@ impl App {
         }
         let restored =
             crate::backup::finish_restore(&config.data).map_err(|e| format!("The backup cannot be restored: {e}"))?;
+        crate::pages::move_old_background(&config.data).map_err(|e| unusable(&config.data, e))?;
         let key = Key::load_or_create(&config.data.join("server.key"))
             .map_err(|e| format!("The key of the server cannot be read: {e}"))?;
         let db = db::open(&config.data.join("bulkshare.db")).await?;

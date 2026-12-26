@@ -33,9 +33,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Movement that explains what changed: pages pop up from the main screen or glide in the direction of travel, switches spring, the progress bar glides, and the finish mark lands. None of it if animations are off in Windows.
 - **BulkShare Server, the core:** a Docker image for amd64 and arm64 with a website and an API for links.
 - **The website of the server,** for phones and desktops, light and dark: setup in three steps, upload files and folders, "Copy link" while the upload is still running, links with password and end date, account, and all settings for admins.
+- Smooth corners like on an iPhone in Chrome, Edge and Safari 27.3 or newer. Other browsers show round ones.
 - A page for visitors that shows the progress live, says when the files are ready, and reminds with a sound or a notification.
 - An upload in the browser goes on after a lost connection, and after a reload once the same files are chosen again.
-- Name, accent colour, logo and background picture of the server can be changed.
+- Links where others send files to you, without an account, with limits for size, number and time. They never see what is there already.
+- Previews of pictures, videos, sounds, PDF and text on the page of a link, and pictures as a gallery.
+- Links can be edited while they work: title, message, more files, replaced files. Old versions can come back for some days, and withdrawn links for 24 hours. A link can be copied without using more disk space.
+- A QR code for every link, and Ctrl+V to upload a screenshot or files.
+- Title and picture of a link in chats such as Discord. Never for links with a password, and it can be switched off.
+- Statistics for admins: storage, uploads and downloads over time, and files that are there more than once.
+- Name, theme, accent colour, logo and several background pictures of the server, also as a slideshow, and pages for imprint and privacy.
 - Uploads in parts that continue after a lost connection, a restart or a crash. The link exists from the start and shows the progress.
 - Links with a password and an end date. The files disappear from the disk within a minute after the end. Downloads can be resumed, also for the zip of all files.
 - Accounts with roles, limits and invitations, passkeys, authenticator apps with recovery codes, and API keys for scripts.

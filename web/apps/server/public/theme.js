@@ -10,7 +10,9 @@
     } catch {
       // Without storage, the system decides.
     }
-    root.dataset.theme = chosen ?? (dark.matches ? "dark" : "light");
+    // The admin may have chosen one for everybody.
+    const usual = ["light", "dark"].includes(root.dataset.look) ? root.dataset.look : null;
+    root.dataset.theme = chosen ?? usual ?? (dark.matches ? "dark" : "light");
     // Larger controls for fingers
     if (touch.matches) root.dataset.arcDensity = "comfortable";
     else delete root.dataset.arcDensity;

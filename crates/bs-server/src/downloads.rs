@@ -68,6 +68,7 @@ pub async fn file(
         etag: format!("\"{}\"", file.id),
         pieces,
         file: Some(file.id),
+        view: None,
     };
     answer.send(&headers).await
 }
@@ -108,6 +109,7 @@ pub async fn all(
         etag,
         pieces,
         file: None,
+        view: None,
     };
     answer.send(&headers).await
 }
@@ -132,6 +134,87 @@ pub fn zip_size(app: &App, share: &Share, files: &[File]) -> u64 {
     zip::layout(entries(app, share, &files)).iter().map(Piece::size).sum()
 }
 
+/// What a browser can show without running anything, and the type that forces it to do just that
+pub fn viewer(path: &str) -> Option<(&'static str, &'static str)> {
+    let ending = path.rsplit_once('.')?.1.to_ascii_lowercase();
+    Some(match ending.as_str() {
+        "jpg" | "jpeg" => ("image", "image/jpeg"),
+        "png" => ("image", "image/png"),
+        "gif" => ("image", "image/gif"),
+        "webp" => ("image", "image/webp"),
+        "avif" => ("image", "image/avif"),
+        "bmp" => ("image", "image/bmp"),
+        "mp4" | "m4v" | "mov" => ("video", "video/mp4"),
+        "webm" => ("video", "video/webm"),
+        "mp3" => ("audio", "audio/mpeg"),
+        "m4a" => ("audio", "audio/mp4"),
+        "aac" => ("audio", "audio/aac"),
+        "ogg" | "oga" | "opus" => ("audio", "audio/ogg"),
+        "wav" => ("audio", "audio/wav"),
+        "flac" => ("audio", "audio/flac"),
+        "pdf" => ("pdf", "application/pdf"),
+        // Also HTML and SVG: as text they are harmless.
+        "txt" | "md" | "log" | "csv" | "json" | "xml" | "yml" | "yaml" | "toml" | "ini" | "conf" | "srt" | "html"
+        | "htm" | "svg" | "css" | "js" | "ts" | "py" | "rs" | "c" | "h" | "cpp" | "cs" | "java" | "go" | "php"
+        | "rb" | "sh" | "sql" => ("text", "text/plain; charset=utf-8"),
+        _ => return None,
+    })
+}
+
+/// A file inside the page instead of a download. It may not load or run anything.
+pub async fn view(
+    app: S,
+    visitor: Visitor,
+    method: Method,
+    Path((slug, id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Result<Response> {
+    let share = open(&app, &slug, &headers).await?;
+    let file = share.file(&app, &id).await?;
+    let Some((_, kind)) = viewer(&file.path).filter(|_| !share.as_zip && file.quarantine.is_none()) else {
+        return Err(Fail::not_found());
+    };
+    let path = app.folder(&share.id).join(&file.id);
+    let pieces = vec![Piece::File {
+        path,
+        start: 0,
+        size: file.size as u64,
+    }];
+    let etag = format!("\"{}\"", file.id);
+    let answer = Answer {
+        app: app.0,
+        share,
+        visitor,
+        method,
+        name: String::new(),
+        etag,
+        pieces,
+        file: None,
+        view: Some(kind),
+    };
+    answer.send(&headers).await
+}
+
+/// The small picture that the sender made
+pub async fn thumb(app: S, Path((slug, id)): Path<(String, String)>, headers: HeaderMap) -> Result<Response> {
+    let share = Share::by_slug(&app, &slug).await?;
+    share.check_unlocked(&app, &headers)?;
+    let file = share.file(&app, &id).await?;
+    if !file.thumb || share.as_zip || file.quarantine.is_some() {
+        return Err(Fail::not_found());
+    }
+    let path = app.folder(&share.id).join(format!("{id}.thumb"));
+    let bytes = tokio::fs::read(path).await.map_err(|_| Fail::not_found())?;
+    Response::builder()
+        .header(
+            header::CONTENT_TYPE,
+            crate::pages::picture_kind(&bytes).unwrap_or("application/octet-stream"),
+        )
+        .header(header::CACHE_CONTROL, "private, max-age=86400")
+        .body(Body::from(bytes))
+        .map_err(Fail::internal)
+}
+
 struct Answer {
     app: Arc<App>,
     share: Share,
@@ -141,6 +224,8 @@ struct Answer {
     etag: String,
     pieces: Vec<Piece>,
     file: Option<String>,
+    /// Shown in the page, with this type
+    view: Option<&'static str>,
 }
 
 impl Answer {
@@ -159,8 +244,19 @@ impl Answer {
             .header(header::ACCEPT_RANGES, "bytes")
             .header(header::ETAG, &self.etag)
             .header(header::CACHE_CONTROL, "private, no-cache")
-            .header(header::CONTENT_TYPE, "application/octet-stream")
-            .header(header::CONTENT_DISPOSITION, attachment(&self.name));
+            .header(header::CONTENT_TYPE, self.view.unwrap_or("application/octet-stream"));
+        response = if self.view.is_some() {
+            response
+                .header(header::CONTENT_DISPOSITION, "inline")
+                .header(
+                    header::CONTENT_SECURITY_POLICY,
+                    "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'",
+                )
+                .header(header::X_FRAME_OPTIONS, "SAMEORIGIN")
+                .header("cross-origin-resource-policy", "same-origin")
+        } else {
+            response.header(header::CONTENT_DISPOSITION, attachment(&self.name))
+        };
         let (start, end) = match range {
             None | Some(Range::Ignore) => (0, total),
             Some(Range::Part(start, end)) => {
@@ -182,7 +278,7 @@ impl Answer {
             return response.body(Body::empty()).map_err(Fail::internal);
         }
         // Going on with a download is not another one.
-        if start == 0 {
+        if start == 0 && self.view.is_none() {
             self.count().await?;
         }
         let pieces = zip::cut(self.pieces, start, end).into();
@@ -203,6 +299,7 @@ impl Answer {
                 .execute(&self.app.db)
                 .await?;
         }
+        crate::stats::count(&self.app, "downloads", 1).await?;
         let what = if self.file.is_some() {
             "Download of one file started"
         } else {

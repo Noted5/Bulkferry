@@ -9,6 +9,9 @@
 - **Files are not read again at the end.** Every part was checked when it arrived. The checksums for zip files are combined from those of the parts, so finishing 50 GB takes no longer than finishing 5 MB.
 - **Clean-up works from the database.** A link is first marked as over, then its folder is deleted, then its names. A crash in between only delays it until the next start. Folders that the database does not know are never deleted, because after restoring an older backup they may still be needed.
 - A download that is running when its link expires may finish. If somebody withdraws the link, it stops at once.
+- **A withdrawn link keeps its files for 24 hours,** so that it can come back. "Delete now" and cancelled uploads do not wait.
+- **Replaced and removed files stay as old versions,** 7 days if the admin changes nothing. They count toward the storage of the owner.
+- **Copies of a link are hard links on the disk.** They count fully toward the limits, because each of them can outlive the other.
 
 ## Accounts
 
