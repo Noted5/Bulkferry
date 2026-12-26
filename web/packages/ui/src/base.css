@@ -6,6 +6,12 @@
 /* White on the blue of Arc is a little too faint in the dark theme (4.5:1 is needed). */
 :root[data-theme="dark"]:where(:not([data-accent]), [data-accent="blue"]) { --accent: oklch(56% .19 258); }
 
+/* Smooth corners, see smooth-corners.ts */
+:root { --smooth: 1; --corner: round; --smooth-control: 1; --corner-control: round; }
+@supports (corner-shape: superellipse(1.74)) {
+  :root { --smooth: 1.528; --corner: superellipse(1.74); --smooth-control: 1.33; --corner-control: superellipse(1.5); }
+}
+
 *, ::before, ::after { box-sizing: border-box; }
 
 body {

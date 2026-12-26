@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { brotliCompressSync } from "node:zlib";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
+import { smoothCorners } from "../../packages/ui/smooth-corners.ts";
 
 const path = (relative: string) => fileURLToPath(new URL(relative, import.meta.url));
 
@@ -34,6 +35,7 @@ export default defineConfig({
     // Visitors of a link get a small page of their own.
     rolldownOptions: { input: { index: path("index.html"), share: path("share.html") } },
   },
+  css: { postcss: { plugins: [smoothCorners()] } },
   worker: { format: "es" },
   server: { proxy: { "/api": target, "^/s/[^/]+/(zip|file)": target } },
 });
