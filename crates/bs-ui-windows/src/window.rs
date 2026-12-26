@@ -783,6 +783,7 @@ impl Window {
             Show::Transfer(Some(id)) => self.go(Screen::Transfer(id), context),
             Show::Transfer(None) => self.go(Screen::Home, context),
             Show::Settings => self.go(Screen::Settings, context),
+            Show::Update => self.go(Screen::General, context),
         }
     }
 

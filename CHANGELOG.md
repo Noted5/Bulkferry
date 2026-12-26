@@ -25,6 +25,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - A shortcut that opens the window with copied files or a copied text, Ctrl+Shift+F9 at first.
 - History with "Send again" and "Open folder", and a speed limit for sending, also one of your own.
 - Own folders for pictures, videos and other types, and for a device.
+- Updates: BulkShare looks for a new release on GitHub once a day, or when asked. It checks the signature of BulkShare first and installs only after a click, when no transfer is running.
+- An installer for Windows, and scripts that make and sign a release.
 - Quiet mode: during games, films and presentations everything waits, also the time to answer.
 - A connection check that shows the real speed to a device, and whether both ends use cable or Wi-Fi. Also as `bs-cli check`.
 - Windows 10, with a script that fetches the small loader from Microsoft that it needs.

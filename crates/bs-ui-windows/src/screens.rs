@@ -9,7 +9,7 @@ use bs_core::history::{CANCELLED, Direction, Entry};
 use bs_core::kind::Kind;
 use bs_core::settings::{Existing, Shortcut};
 use bs_core::text::{count, files, size, time_left, when};
-use bs_ipc::{Command, File, Offer, Person, Stage, Transfer};
+use bs_ipc::{Command, File, Offer, Person, Stage, Transfer, Update};
 use windows_reactor::*;
 
 type Context = ViewContext<Window>;
@@ -332,6 +332,12 @@ impl Window {
             };
             let row = look.next("\u{ED14}", "The page for phones is open", &detail, go);
             now.push(("guest".to_owned(), row.into()));
+        }
+        if let Update::Found(version) = &state.update {
+            let go = context.message(Message::Go(Screen::General));
+            let title = format!("BulkShare {version} is available");
+            let row = look.next("\u{E895}", &title, "Installed in a few seconds", go);
+            now.push(("update".to_owned(), row.into()));
         }
         for transfer in state.transfers.iter().rev() {
             if !transfer.stage.is_over() {

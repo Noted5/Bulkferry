@@ -7,6 +7,7 @@ mod registry;
 mod setup;
 mod sound;
 mod tray;
+mod update;
 
 use crate::agent::Handle;
 use crate::{Host, Note, Options, Problem};
@@ -36,18 +37,34 @@ pub fn run() -> i32 {
     let Some(data_dir) = bs_core::dirs::data_dir() else {
         return 1;
     };
+    // The installer starts this program with special arguments. These calls do not return then.
+    velopack::VelopackApp::build()
+        .set_app_user_model_id(registry::APP_ID)
+        .set_auto_apply_on_startup(false)
+        .on_after_install_fast_callback(|_| _ = setup::install(true, true))
+        .on_before_uninstall_fast_callback(|_| _ = setup::uninstall(&data_dir))
+        .run();
     if asked("--install") {
         return setup::install(!asked("--no-autostart"), !asked("--no-menu"));
     }
     if asked("--uninstall") {
         return setup::uninstall(&data_dir);
     }
-    let open = Command::Open(Show::Home, Place::Centre);
+    let updated = asked("--updated");
+    let show = if updated { Show::Update } else { Show::Home };
+    let open = Command::Open(show, Place::Centre);
     let quiet = asked("--background");
     if !quiet && let Ok(_) = bs_ipc::send(&data_dir, open.clone()) {
         return 0;
     }
-    match start(data_dir, (!quiet).then_some(open)) {
+    let news = (updated && quiet).then(|| Note {
+        id: "updated".into(),
+        title: format!("BulkShare {} is installed", bs_core::VERSION),
+        body: "The update is done, and everything works as before".into(),
+        buttons: crate::Buttons::None,
+    });
+    let first = [(!quiet).then_some(open), updated.then_some(Command::LookForUpdate)];
+    match start(data_dir, first.into_iter().flatten().collect(), news) {
         Ok(()) => 0,
         Err(problem) => {
             say(&problem, MB_ICONERROR);
@@ -79,7 +96,7 @@ impl Shared {
     }
 }
 
-fn start(data_dir: PathBuf, first: Option<Command>) -> Result<(), String> {
+fn start(data_dir: PathBuf, first: Vec<Command>, news: Option<Note>) -> Result<(), String> {
     // SAFETY: called once, before anything else uses COM on this thread.
     unsafe {
         _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
@@ -100,9 +117,11 @@ fn start(data_dir: PathBuf, first: Option<Command>) -> Result<(), String> {
         .map_err(|error| error.to_string())?;
     registry::name_app(&data_dir);
     let handle = Arc::new(OnceLock::<Handle>::new());
+    let notes = notify::Notes::new(handle.clone());
+    news.iter().for_each(|note| notes.show(note));
     let host = Windows {
         shared: shared.clone(),
-        notes: notify::Notes::new(handle.clone()),
+        notes,
         agent: handle.clone(),
         autostart: registry::autostart(),
         menu: registry::menu(),
@@ -112,6 +131,7 @@ fn start(data_dir: PathBuf, first: Option<Command>) -> Result<(), String> {
         data_dir,
         listen: Listen::Everywhere,
         discovery: true,
+        updates: update::Updater::new().map(|updater| Arc::new(updater) as _),
     };
     let agent = match runtime.block_on(crate::start(options, host)) {
         Ok(agent) => agent,

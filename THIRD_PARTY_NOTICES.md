@@ -21,6 +21,8 @@ The libraries that BulkShare uses directly:
 | unicode-normalization | File names | MIT or Apache-2.0 |
 | windows, windows-reactor, windows-registry | Window, notifications and other parts of Windows | MIT or Apache-2.0 |
 | tray-icon | Icon next to the clock | MIT or Apache-2.0 |
+| velopack, ureq | Loading and installing updates | MIT, and MIT or Apache-2.0 |
+| webpki-roots | Certificate authorities of Mozilla, for updates | CDLA-Permissive-2.0 |
 | winresource | Icon and version in the Windows programs, only while building | MIT |
 | windows-sys, rustix, xattr | Files on Windows, Linux and macOS | MIT or Apache-2.0 |
 

@@ -27,6 +27,8 @@ cargo build --release --workspace
 powershell -ExecutionPolicy Bypass -File packaging\windows\install.ps1
 ```
 
+This copy does not update itself. The installer that `packaging\windows\release.ps1` makes does, see [how updates work](docs/decisions/0003-sign-updates-ourselves.md).
+
 Then right-click a file and choose **BulkShare**. On Windows 11 it is under **Show more options**.
 
 ## More

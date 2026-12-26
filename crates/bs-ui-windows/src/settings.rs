@@ -7,7 +7,7 @@ use bs_core::devices::Trust;
 use bs_core::kind::Kind;
 use bs_core::settings::{Events, Existing, Happening, Settings, Shortcut, Sort, Theme};
 use bs_core::text::{count, size};
-use bs_ipc::{Check, Command, Known, Link, Medium, Speed};
+use bs_ipc::{Check, Command, Known, Link, Medium, Speed, Update};
 use windows_reactor::*;
 
 type Context = ViewContext<Window>;
@@ -548,6 +548,62 @@ impl Window {
         StackPanel::new().children((row, words)).into()
     }
 
+    /// This version, the next one, and how it gets here.
+    fn updates(&self, context: &Context) -> View {
+        let look = &self.look;
+        let update = &self.state.update;
+        let detail = match update {
+            Update::None => "This copy was not installed with the installer, so it stays as it is".into(),
+            Update::Unknown => "Not checked yet".into(),
+            Update::Looking => "Looking for a new version".into(),
+            Update::Newest => "This is the newest version".into(),
+            Update::Found(version) => format!("Version {version} is available"),
+            Update::Loading(version, percent) => format!("Loading version {version}, {percent} %"),
+            Update::Ready(version) if self.state.transfers.iter().any(|transfer| !transfer.stage.is_over()) => {
+                format!("Version {version} comes after the transfers")
+            }
+            Update::Ready(version) => format!("Installing version {version}"),
+            Update::Failed(problem) => problem.clone(),
+        };
+        let does = |command| context.message(Message::Do(command, After::Nothing));
+        let link: View = match update {
+            Update::Found(_) => look
+                .link("Update", "Install the new version", does(Command::InstallUpdate))
+                .into(),
+            Update::Unknown | Update::Newest | Update::Failed(_) => look
+                .link("Check now", "Look for a new version", does(Command::LookForUpdate))
+                .into(),
+            _ => Border::new().into(),
+        };
+        let words = StackPanel::new()
+            .spacing(2.0)
+            .vertical_alignment(VerticalAlignment::Center)
+            .children((
+                look.strong(format!("BulkShare {}", self.state.version)),
+                look.small(detail).text_wrapping(TextWrapping::Wrap),
+            ));
+        let row = look
+            .row(icon("\u{E895}", 18.0, look.secondary), words, link)
+            .height(64.0);
+        let mut rows: Vec<View> = vec![row.into()];
+        if *update != Update::None {
+            let daily: fn(&mut Settings) = |settings| settings.updates = !settings.updates;
+            rows.push(
+                look.toggle(
+                    "Look once a day",
+                    "Asks GitHub. You decide about installing",
+                    self.state.settings.updates,
+                    context.message(Message::Set(daily)),
+                )
+                .into(),
+            );
+        }
+        StackPanel::new()
+            .spacing(8.0)
+            .children((look.label("Updates"), look.group(rows)))
+            .into()
+    }
+
     fn general(&self, context: &Context) -> Vec<View> {
         let look = &self.look;
         let state = &self.state;
@@ -580,6 +636,7 @@ impl Window {
                 .into(),
             ])
             .into(),
+            self.updates(context),
             self.choice(
                 "Theme",
                 &["Windows", "Light", "Dark"],

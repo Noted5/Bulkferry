@@ -59,6 +59,16 @@ pub trait Host: Send + 'static {
     fn quit(&mut self) {}
 }
 
+/// Gets new versions. The calls can take minutes, so they run on their own thread.
+pub trait Updates: Send + Sync + 'static {
+    /// The version that is newer than this one.
+    fn check(&self) -> Result<Option<String>, String>;
+    /// Loads what [`Updates::check`] has found. `progress` gets percent.
+    fn download(&self, progress: &mut dyn FnMut(u8)) -> Result<(), String>;
+    /// Starts the installer. It waits until this program has ended, and starts the new one, with a window or without.
+    fn install(&self, window: bool) -> Result<(), String>;
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Note {
     /// ID of the offer, transfer or text.
@@ -75,4 +85,5 @@ pub enum Buttons {
     Offer,
     OpenFolder,
     Retry,
+    Update,
 }

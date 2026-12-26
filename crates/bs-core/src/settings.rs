@@ -41,6 +41,8 @@ pub struct Settings {
     pub quiet: bool,
     /// Opens the window with what was copied. `None` switches it off.
     pub shortcut: Option<Shortcut>,
+    /// Looks for a new version once a day.
+    pub updates: bool,
 }
 
 impl Default for Settings {
@@ -63,6 +65,7 @@ impl Default for Settings {
             notifications: Events::default(),
             quiet: true,
             shortcut: Some(Shortcut::default()),
+            updates: true,
         }
     }
 }

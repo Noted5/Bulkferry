@@ -13,7 +13,8 @@ targets = [
 yanked = "deny"
 
 [licenses]
-allow = ["MIT", "0BSD", "Apache-2.0", "BSD-3-Clause", "ISC", "Unicode-3.0", "Zlib"]
+# CDLA-Permissive-2.0 is for a list: the certificate authorities of Mozilla, for downloads of updates.
+allow = ["MIT", "0BSD", "Apache-2.0", "BSD-3-Clause", "CDLA-Permissive-2.0", "ISC", "Unicode-3.0", "Zlib"]
 
 [bans]
 multiple-versions = "allow"

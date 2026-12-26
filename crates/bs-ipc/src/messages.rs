@@ -81,6 +81,9 @@ pub enum Command {
     Autostart(bool),
     /// Add or remove the right-click entry.
     Menu(bool),
+    LookForUpdate,
+    /// Load and install the version that was found.
+    InstallUpdate,
     Quit,
 }
 
@@ -100,6 +103,8 @@ pub enum Show {
     Offer(String),
     Transfer(Option<String>),
     Settings,
+    /// Where updates are shown.
+    Update,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -142,6 +147,26 @@ pub struct State {
     pub shortcut_problem: Option<String>,
     pub guest: Option<Guest>,
     pub check: Option<Check>,
+    pub update: Update,
+}
+
+/// The way to a new version.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Update {
+    /// This copy cannot update itself.
+    #[default]
+    None,
+    /// Nobody has looked yet.
+    Unknown,
+    Looking,
+    /// This is the newest one.
+    Newest,
+    Found(String),
+    /// Percent.
+    Loading(String, u8),
+    /// It is installed as soon as no transfer is running.
+    Ready(String),
+    Failed(String),
 }
 
 /// The page that is open for a browser.

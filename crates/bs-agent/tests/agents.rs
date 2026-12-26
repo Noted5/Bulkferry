@@ -1,13 +1,14 @@
 //! Two agents on one computer, each used through its pipe, exactly as the window does it.
 
-use bs_agent::{Buttons, Host, Note, Options};
+use bs_agent::{Buttons, Host, Note, Options, Updates};
 use bs_core::devices::Trust;
 use bs_core::settings::{Existing, Happening, Settings, Shortcut};
-use bs_ipc::{Command, Place, Push, Show, Stage, State};
+use bs_ipc::{Command, Place, Push, Show, Stage, State, Update};
 use bs_lan::Listen;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
@@ -78,9 +79,24 @@ impl Agent {
     async fn resume(home: PathBuf) -> Self {
         let (send, heard) = channel();
         let game = Arc::<AtomicBool>::default();
+        Self::with(options(&home), home, send, heard, game).await
+    }
+
+    async fn with(
+        options: Options,
+        home: PathBuf,
+        send: Sender<Heard>,
+        heard: Receiver<Heard>,
+        game: Arc<AtomicBool>,
+    ) -> Self {
         let mut tries = 0;
+        let again = || Options {
+            data_dir: options.data_dir.clone(),
+            updates: options.updates.clone(),
+            ..options
+        };
         // The one before may still hold the pipe or the port.
-        while let Err(problem) = bs_agent::start(options(&home), Ears(send.clone(), game.clone())).await {
+        while let Err(problem) = bs_agent::start(again(), Ears(send.clone(), game.clone())).await {
             tries += 1;
             assert!(tries < 50, "{problem:?}");
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -157,6 +173,7 @@ fn options(home: &Path) -> Options {
         data_dir: home.into(),
         listen: Listen::Only(IpAddr::V4(Ipv4Addr::LOCALHOST)),
         discovery: false,
+        updates: None,
     }
 }
 
@@ -649,4 +666,81 @@ async fn nobody_stays_in_the_list_after_leaving() {
     // Forgetting Sam ends what waits for them.
     alex.ask(Command::Forget(to)).await.unwrap();
     window.until(|state| stages(state)[1] == Stage::Cancelled && state.devices.is_empty());
+}
+
+/// As if there were releases on GitHub.
+struct Releases {
+    newest: Mutex<Result<Option<String>, String>>,
+    damaged: AtomicBool,
+    installed: Mutex<Option<bool>>,
+}
+
+impl Updates for Releases {
+    fn check(&self) -> Result<Option<String>, String> {
+        self.newest.lock().unwrap().clone()
+    }
+    fn download(&self, progress: &mut dyn FnMut(u8)) -> Result<(), String> {
+        (0..=10).for_each(|part| progress(part * 10));
+        if self.damaged.load(Ordering::Relaxed) {
+            Err("damaged".into())
+        } else {
+            Ok(())
+        }
+    }
+    fn install(&self, window: bool) -> Result<(), String> {
+        *self.installed.lock().unwrap() = Some(window);
+        Ok(())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_version_waits_for_the_person_and_for_transfers() {
+    let dir = tempfile::tempdir().unwrap();
+    let releases = Arc::new(Releases {
+        newest: Mutex::new(Err("no connection".into())),
+        damaged: AtomicBool::new(true),
+        installed: Mutex::default(),
+    });
+    let home = dir.path().join("alex");
+    // The first start only writes the settings.
+    Agent::start(home.clone(), "Alex").await.quit().await;
+    let (send, heard) = channel();
+    let updates = Some(releases.clone() as Arc<dyn Updates>);
+    let with = Options {
+        updates,
+        ..options(&home)
+    };
+    let alex = Agent::with(with, home, send, heard, Arc::default()).await;
+    let sam = Agent::start(dir.path().join("sam"), "Sam").await;
+    let mut window = alex.window();
+    window.until(|state| state.update == Update::Unknown);
+    assert!(alex.ask(Command::InstallUpdate).await.is_err(), "nothing was found yet");
+    let look = || alex.ask(Command::LookForUpdate);
+    look().await.unwrap();
+    window.until(|state| state.update == Update::Failed("no connection".into()));
+    *releases.newest.lock().unwrap() = Ok(None);
+    look().await.unwrap();
+    window.until(|state| state.update == Update::Newest);
+    *releases.newest.lock().unwrap() = Ok(Some("9.0.0".into()));
+    look().await.unwrap();
+    window.until(|state| state.update == Update::Found("9.0.0".into()));
+
+    // A damaged download changes nothing.
+    alex.ask(Command::InstallUpdate).await.unwrap();
+    window.until(|state| state.update == Update::Failed("damaged".into()));
+    releases.damaged.store(false, Ordering::Relaxed);
+    look().await.unwrap();
+    window.until(|state| matches!(state.update, Update::Found(_)));
+
+    // While something is on its way, the installer has to wait.
+    let to = alex.find(&sam).await;
+    alex.send(&[&to], &[write(&dir.path().join("a.jpg"), 1000)]).await;
+    window.until(|state| stages(state) == [Stage::Asking]);
+    alex.ask(Command::InstallUpdate).await.unwrap();
+    window.until(|state| state.update == Update::Ready("9.0.0".into()));
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(*releases.installed.lock().unwrap(), None);
+    sam.accept().await;
+    alex.hear(|heard| *heard == Heard::Quit);
+    assert_eq!(*releases.installed.lock().unwrap(), Some(true), "the window was open");
 }

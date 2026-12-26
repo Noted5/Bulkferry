@@ -3,13 +3,13 @@
 use crate::server::{self, Window};
 use crate::transfers::{Job, Running, Source, file};
 use crate::waiting::{self, Waiting};
-use crate::{Buttons, Host, Note};
+use crate::{Buttons, Host, Note, Updates};
 use bs_core::devices::{DeviceId, Trust};
 use bs_core::settings::{self, Existing, Happening, Settings};
 use bs_core::sources::{self, Selection};
 use bs_core::text::{files, reason};
 use bs_ipc::{Check, Command, Guest, Known, Link, MAX_SHOWN, Medium, Offer, Person, Place, Push, Reply, Show};
-use bs_ipc::{Speed, Stage, State, Text};
+use bs_ipc::{Speed, Stage, State, Text, Update};
 use bs_lan::discovery::{Change, Discovery};
 use bs_lan::{Answer, Config, Error, Event, Invitation, Listen, Node, Offered, OfferedFile, Peer};
 use bs_lan::{Report, Target, What};
@@ -34,6 +34,9 @@ const MAX_NAME: usize = 64;
 const QUIET_STEP: Duration = Duration::from_secs(3);
 /// Between two tries to reach a device that files wait for. The first ones come faster.
 const LONGEST_PAUSE: Duration = Duration::from_secs(60);
+/// The first look for a new version, when the computer has calmed down after the start, and the ones after it.
+const FIRST_LOOK: Duration = Duration::from_secs(120);
+const EVERY_DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 pub struct Options {
     pub data_dir: PathBuf,
@@ -41,6 +44,8 @@ pub struct Options {
     pub listen: Listen,
     /// Find other devices, and be found.
     pub discovery: bool,
+    /// Where new versions come from, if this copy can update itself.
+    pub updates: Option<Arc<dyn Updates>>,
 }
 
 #[derive(Debug)]
@@ -67,6 +72,11 @@ pub(crate) enum Input {
     Invited(Vec<PathBuf>, Selection, oneshot::Sender<Reply>),
     Checked(String, Result<bs_lan::Check, Error>),
     Sent(String, Result<Report, Error>),
+    /// Whether somebody asked for it, and the newer version.
+    Looked(bool, Result<Option<String>, String>),
+    /// Percent of the new version that are here.
+    Loading(u8),
+    Loaded(Result<(), String>),
 }
 
 /// Talks to the running agent from inside the same program.
@@ -122,6 +132,10 @@ struct Agent<H> {
     guest: Option<(Invitation, Guest)>,
     check: Option<Check>,
     shortcut_problem: Option<String>,
+    update: Update,
+    look_at: tokio::time::Instant,
+    /// The last version that the person was told about.
+    announced: Option<String>,
     /// Counts sent transfers and texts, for their IDs.
     count: u64,
     last: State,
@@ -173,11 +187,17 @@ pub async fn start(options: Options, host: impl Host) -> Result<Handle, Problem>
         guest: None,
         check: None,
         shortcut_problem: None,
+        update: Update::None,
+        look_at: tokio::time::Instant::now() + FIRST_LOOK,
+        announced: None,
         count: 0,
         last: State::default(),
         inputs: inputs.clone(),
         server: server.abort_handle(),
     };
+    if agent.options.updates.is_some() {
+        agent.update = Update::Unknown;
+    }
     agent.load_picture();
     agent.go().await;
     tokio::spawn(agent.run(receiver, events));
@@ -192,6 +212,10 @@ impl<H: Host> Agent<H> {
         loop {
             self.tidy();
             self.publish();
+            if self.starts_installer() {
+                break;
+            }
+            let looks = self.settings.updates && self.options.updates.is_some();
             let still = |stage: &Stage| stage.is_over() || *stage == Stage::Waiting;
             let running = self.transfers.iter().any(|transfer| !still(&transfer.shown.stage));
             tokio::select! {
@@ -205,6 +229,7 @@ impl<H: Host> Agent<H> {
                 () = tokio::time::sleep_until(self.next_try), if !self.waiting.is_empty() => self.try_waiting(),
                 // Not a pause from now on: a running transfer comes by here all the time.
                 () = tokio::time::sleep_until(self.listen_at), if self.hushed => self.listen_again(),
+                () = tokio::time::sleep_until(self.look_at), if looks => self.look_for_update(false),
             }
         }
         self.server.abort();
@@ -305,6 +330,17 @@ impl<H: Host> Agent<H> {
             }
             Input::Collected(id, round, selection) => self.collected(&id, round, selection),
             Input::Sent(id, result) => self.sent(&id, result),
+            Input::Looked(asked, result) => self.looked(asked, result),
+            Input::Loading(percent) => {
+                if let Update::Loading(_, shown) = &mut self.update {
+                    *shown = percent;
+                }
+            }
+            Input::Loaded(result) => {
+                if let Update::Loading(version, _) = &self.update {
+                    self.update = result.map_or_else(Update::Failed, |()| Update::Ready(version.clone()));
+                }
+            }
         }
         true
     }
@@ -435,6 +471,8 @@ impl<H: Host> Agent<H> {
             Command::Autostart(on) => self.host.set_autostart(on)?,
             Command::Menu(on) => self.host.set_menu(on)?,
             Command::Invite(_) => self.guest = None,
+            Command::LookForUpdate => self.look_for_update(true),
+            Command::InstallUpdate => self.load_update()?,
             // Handled before.
             Command::Quit | Command::Find(_) | Command::Text { .. } => {}
         }
@@ -811,6 +849,89 @@ impl<H: Host> Agent<H> {
         // The person may have moved the files. The folder is the next best thing.
         let there = path.ancestors().find(|path| path.exists());
         self.host.reveal(there.ok_or("This folder is gone")?)
+    }
+
+    // New versions
+
+    fn look_for_update(&mut self, asked: bool) {
+        self.look_at = tokio::time::Instant::now() + EVERY_DAY;
+        let Some(updates) = self.options.updates.clone() else {
+            return;
+        };
+        // One that is found already stays, and one on its way is not disturbed.
+        if matches!(self.update, Update::Looking | Update::Loading(..) | Update::Ready(_)) {
+            return;
+        }
+        if asked {
+            self.update = Update::Looking;
+        }
+        let inputs = self.inputs.clone();
+        tokio::task::spawn_blocking(move || _ = inputs.send(Input::Looked(asked, updates.check())));
+    }
+
+    fn looked(&mut self, asked: bool, result: Result<Option<String>, String>) {
+        if matches!(self.update, Update::Loading(..) | Update::Ready(_)) {
+            return;
+        }
+        match result {
+            Ok(Some(version)) => {
+                self.update = Update::Found(version.clone());
+                // Somebody who asked sees the answer. Others are told once, and not during a game.
+                if asked || self.announced.as_ref() == Some(&version) {
+                    return;
+                }
+                if self.settings.quiet && self.host.busy() {
+                    self.look_at = tokio::time::Instant::now() + Duration::from_secs(60 * 60);
+                    return;
+                }
+                self.host.notify(Note {
+                    id: "update".into(),
+                    title: format!("BulkShare {version} is available"),
+                    body: "It is installed when you say so, and takes a few seconds".into(),
+                    buttons: Buttons::Update,
+                });
+                self.announced = Some(version);
+            }
+            Ok(None) => self.update = Update::Newest,
+            Err(problem) if asked => self.update = Update::Failed(problem),
+            // Without a connection, tomorrow is another day.
+            Err(_) => {}
+        }
+    }
+
+    fn load_update(&mut self) -> Result<(), String> {
+        let updates = self.options.updates.clone().ok_or("This copy cannot update itself")?;
+        let Update::Found(version) = &self.update else {
+            return Err("Look for updates first".into());
+        };
+        self.host.withdraw("update");
+        self.update = Update::Loading(version.clone(), 0);
+        let inputs = self.inputs.clone();
+        tokio::task::spawn_blocking(move || {
+            let result = updates.download(&mut |percent| _ = inputs.send(Input::Loading(percent)));
+            _ = inputs.send(Input::Loaded(result));
+        });
+        Ok(())
+    }
+
+    /// The new version is here and nothing is running. Returns `true` if this program has to end for it.
+    fn starts_installer(&mut self) -> bool {
+        let busy = |transfer: &Running| !transfer.shown.stage.is_over() && transfer.shown.stage != Stage::Waiting;
+        let guest = self.guest.as_ref().is_some_and(|(_, guest)| guest.busy);
+        if !matches!(self.update, Update::Ready(_)) || guest || self.transfers.iter().any(busy) {
+            return false;
+        }
+        let Some(updates) = &self.options.updates else {
+            return false;
+        };
+        match updates.install(!self.windows.is_empty()) {
+            Ok(()) => true,
+            Err(problem) => {
+                self.update = Update::Failed(problem);
+                self.publish();
+                false
+            }
+        }
     }
 
     // Files that wait for a device
@@ -1275,6 +1396,7 @@ impl<H: Host> Agent<H> {
             shortcut_problem: self.shortcut_problem.clone(),
             guest: self.guest.as_ref().map(|(_, guest)| guest.clone()),
             check: self.check.clone(),
+            update: self.update.clone(),
         }
     }
 

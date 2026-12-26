@@ -1,7 +1,7 @@
 //! The icon next to the clock and its menu.
 
 use crate::agent::Handle;
-use bs_ipc::{Command, Place, Show, Stage, State};
+use bs_ipc::{Command, Place, Show, Stage, State, Update};
 use logo::{BLUE, Mark};
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
@@ -21,6 +21,8 @@ pub struct View {
     running: Vec<String>,
     /// How many of them wait for a device that is not there.
     asleep: usize,
+    /// Nothing, if this copy cannot update itself.
+    update: Update,
 }
 
 impl View {
@@ -34,6 +36,11 @@ impl View {
             waiting: state.offers.len(),
             running: running.into_iter().map(|transfer| transfer.id.clone()).collect(),
             asleep: asleep.len(),
+            update: match &state.update {
+                // Not a new icon for every percent.
+                Update::Loading(version, _) => Update::Ready(version.clone()),
+                update => update.clone(),
+            },
         }
     }
 
@@ -80,6 +87,7 @@ pub struct Tray {
     send: MenuItem,
     active: MenuItem,
     settings: MenuItem,
+    update: MenuItem,
     quit: MenuItem,
 }
 
@@ -97,6 +105,7 @@ impl Tray {
         let send = MenuItem::new("Send files...", true, None);
         let active = MenuItem::new("Active transfers", true, None);
         let settings = MenuItem::new("Settings", true, None);
+        let update = MenuItem::new("Check for updates", true, None);
         let quit = MenuItem::new("Quit BulkShare", true, None);
         let menu = Menu::new();
         menu.append_items(&[
@@ -105,6 +114,7 @@ impl Tray {
             &send,
             &active,
             &settings,
+            &update,
             &PredefinedMenuItem::separator(),
             &quit,
         ])?;
@@ -121,6 +131,7 @@ impl Tray {
             send,
             active,
             settings,
+            update,
             quit,
         })
     }
@@ -137,6 +148,11 @@ impl Tray {
         let there = self.icon.set_icon(icon.ok()).is_ok() && self.icon.set_tooltip(Some(view.words())).is_ok();
         self.online.set_checked(view.wants_online);
         self.active.set_enabled(!view.running.is_empty());
+        self.update.set_enabled(view.update != Update::None);
+        self.update.set_text(match &view.update {
+            Update::Found(version) => format!("Update to {version}"),
+            _ => "Check for updates".into(),
+        });
         self.view = view.clone();
         self.drawn = there.then_some(now);
     }
@@ -166,6 +182,11 @@ impl Tray {
                 }))
             } else if id == *self.settings.id() {
                 open(Show::Settings)
+            } else if id == *self.update.id() {
+                if !matches!(self.view.update, Update::Found(_)) {
+                    self.agent.send(Command::LookForUpdate);
+                }
+                open(Show::Update)
             } else if id == *self.quit.id() && self.may_quit() {
                 Command::Quit
             } else {

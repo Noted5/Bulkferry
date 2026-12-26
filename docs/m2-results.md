@@ -129,6 +129,24 @@ Found by reading only, and not seen in action: the empty tray icon at sign-in, t
 
 Known limit: text fields have the font of Windows, because the library for the window cannot change it.
 
+## Updates
+
+Tested on 26 December 2026 on the Windows 10 machine, with two versions made by `packaging/windows/release.ps1`, throwaway keys and a small web server in place of GitHub.
+
+| Case | Result |
+| --- | --- |
+| Installer (16.5 MB) | 2.2 seconds, no administrator rights, listed under Windows apps. The firewall asks once, because the folder is a new one |
+| No release | "There is no release yet" |
+| List changed after signing, or signed with another key | Refused, nothing is loaded |
+| Damaged package | Refused after loading, nothing is installed |
+| Good release, "Update" in the window | The new version is there after a few seconds, with the window at the same place |
+| Automatic look, two minutes after the start | A notification with "Update now" and "Later" |
+| "Update now" without a window | Installed in the background, and a notification says so |
+| "Start with Windows" switched off before | Stays off |
+| Uninstall | Program, menu, autostart and start menu entry are gone. The settings stay |
+
+Not tested: a real release on GitHub, because the repository is still private, and the installer on Windows 11.
+
 ## Tried by the owner
 
 On Windows 11, on 25 and 26 December 2026: a real phone, quiet mode, the sounds, the movement, the start with Windows and the profile picture all work.

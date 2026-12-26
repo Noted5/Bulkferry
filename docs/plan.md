@@ -72,7 +72,7 @@ With the first dependencies, `cargo audit` and `cargo deny` join the checks.
 - **M3:** put users, roles and ownership into the first database schema. Test the arm64 image with SQLite early.
 - **M4:** load the public page separately from the admin pages. Five Arc components already use 123 of 200 KB.
 - **M8:** the installer also carries Microsoft's loader for Windows 10 and its licence. People who install BulkShare have to agree to terms that protect Microsoft's file as its licence asks. See [decision 0002](decisions/0002-windows-app-runtime.md).
-- **M8:** our own signature on every release, because Velopack does not check who made an update. See [decision 0003](decisions/0003-sign-updates-ourselves.md).
+- **M8:** updates with our own signature are built for Windows already. Still to do: releases made by GitHub Actions, macOS and Linux. See [decision 0003](decisions/0003-sign-updates-ourselves.md).
 
 ## Main risks
 
