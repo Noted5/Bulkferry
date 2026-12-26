@@ -554,3 +554,99 @@ async fn the_page_for_a_guest_closes_with_the_window() {
         std::thread::sleep(Duration::from_millis(100));
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn quiet_ends_while_a_transfer_is_still_running() {
+    let dir = tempfile::tempdir().unwrap();
+    let alex = Agent::start(dir.path().join("alex"), "Alex").await;
+    let sam = Agent::start(dir.path().join("sam"), "Sam").await;
+    let to = alex.find(&sam).await;
+    let slow = Settings {
+        speed_limit: Some(1_000_000),
+        ..alex.window().until(|state| state.online).settings.clone()
+    };
+    alex.ask(Command::Save(Box::new(slow))).await.unwrap();
+    alex.send(&[&to], &[write(&dir.path().join("film.mp4"), 12_000_000)])
+        .await;
+    let mut window = sam.window();
+    let offer = window.until(|state| !state.offers.is_empty()).offers[0].id.clone();
+    let accept = Command::Accept {
+        offer,
+        files: None,
+        replace: None,
+    };
+    sam.ask(accept).await.unwrap();
+    window.until(|state| stages(state) == [Stage::Running]);
+    while sam.heard.try_recv().is_ok() {}
+    sam.game.store(true, Ordering::Relaxed);
+    alex.send(&[&to], &[write(&dir.path().join("a.jpg"), 1000)]).await;
+    window.until(|state| !state.offers.is_empty());
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(sam.heard.try_recv().is_err(), "it was not quiet");
+    sam.game.store(false, Ordering::Relaxed);
+    sam.hear(|heard| *heard == Heard::Sound(Happening::Incoming));
+    // The news are read up to now.
+    while let Ok(Push::State(state)) = window.pushes.try_recv() {
+        window.state = *state;
+    }
+    assert_eq!(
+        stages(&window.state),
+        [Stage::Running],
+        "it only woke up after the transfer"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn nothing_ends_without_a_word() {
+    let dir = tempfile::tempdir().unwrap();
+    let alex = Agent::start(dir.path().join("alex"), "Alex").await;
+    let sam = Agent::start(dir.path().join("sam"), "Sam").await;
+    let to = alex.find(&sam).await;
+    let file = [write(&dir.path().join("a.jpg"), 1000)];
+    alex.send(&[&to], &file).await;
+    let mut window = sam.window();
+    let offer = window.until(|state| !state.offers.is_empty()).offers[0].id.clone();
+    // A file has the name of the folder.
+    let folder = file[0].join("folder");
+    let (id, files) = (offer.clone(), None);
+    sam.ask(Command::Folder { offer: id, folder }).await.unwrap();
+    let accept = Command::Accept {
+        offer: offer.clone(),
+        files,
+        replace: None,
+    };
+    sam.ask(accept).await.unwrap();
+    let Heard::Note(note) = sam.hear(|heard| matches!(heard, Heard::Note(note) if note.title.starts_with("Not")))
+    else {
+        unreachable!()
+    };
+    assert_eq!(
+        (note.id.as_str(), note.title.as_str()),
+        (offer.as_str(), "Not received from Alex")
+    );
+    // The window has gone to this transfer, so it has to find it there.
+    let shown = &window.until(|state| !state.transfers.is_empty()).transfers[0];
+    assert_eq!(shown.id, offer);
+    assert!(matches!(&shown.stage, Stage::Failed(reason) if reason.contains("Choose another folder")));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn nobody_stays_in_the_list_after_leaving() {
+    let dir = tempfile::tempdir().unwrap();
+    let alex = Agent::start(dir.path().join("alex"), "Alex").await;
+    let sam = Agent::start(dir.path().join("sam"), "Sam").await;
+    let paths = [write(&dir.path().join("a.jpg"), 1000)];
+    let to = alex.find(&sam).await;
+    alex.send(&[&to], &paths).await;
+    sam.accept().await;
+    // Sam leaves while no window is open. The first news still show them, and then somebody checks.
+    sam.quit().await;
+    let mut window = alex.window();
+    window.until(|state| state.nearby.len() == 1);
+    window.until(|state| state.nearby.is_empty());
+    alex.send(&[&to], &paths).await;
+    window.until(|state| state.transfers.len() == 2 && stages(state)[1] == Stage::Waiting);
+    // Forgetting Sam ends what waits for them.
+    alex.ask(Command::Forget(to)).await.unwrap();
+    window.until(|state| stages(state)[1] == Stage::Cancelled && state.devices.is_empty());
+}

@@ -9,6 +9,9 @@ pub const MAX_ENTRIES: usize = 500;
 /// Names kept per entry, so one huge folder does not fill the file.
 pub const MAX_NAMES: usize = 20;
 
+/// The problem of an entry that the person here ended. It is nothing to worry about.
+pub const CANCELLED: &str = "Cancelled";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Direction {
@@ -29,6 +32,9 @@ pub struct Entry {
     /// What was selected on this device, for "Send again". Empty for received files.
     #[serde(default)]
     pub sources: Vec<PathBuf>,
+    /// Whether they went as one zip.
+    #[serde(default)]
+    pub zip: bool,
     /// A received file or folder, or the folder around it, to show it again.
     #[serde(default)]
     pub folder: Option<PathBuf>,
@@ -82,6 +88,7 @@ mod tests {
             files: 50,
             bytes: 1,
             sources: vec![],
+            zip: false,
             folder: None,
             problem: None,
         };

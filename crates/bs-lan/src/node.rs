@@ -246,6 +246,12 @@ pub enum Event {
         transfer: TransferId,
         reason: String,
     },
+    /// Accepted, but nothing could be saved, so it ended before [`Event::Started`].
+    NotStarted {
+        transfer: TransferId,
+        peer: Peer,
+        reason: String,
+    },
     Text {
         peer: Peer,
         body: String,
@@ -265,6 +271,8 @@ pub(crate) struct Inner {
     port: AtomicU16,
     events: mpsc::UnboundedSender<Event>,
     receiving: Mutex<HashMap<TransferId, Arc<Incoming>>>,
+    /// Cancelled here while the other side was away. It hears about it when it comes back.
+    refused: Mutex<HashSet<TransferId>>,
     offers: Mutex<HashMap<DeviceId, usize>>,
     /// Texts of the last minute.
     texts: Mutex<Vec<(DeviceId, Instant)>>,
@@ -304,7 +312,7 @@ impl Node {
             retry_for,
             answer_for,
         } = config;
-        let local = |error: std::io::Error| Error::Local(error.to_string());
+        let local = |error: std::io::Error| Error::Local(bs_core::text::reason(&error));
         let identity = Identity::load_or_create(&data_dir).map_err(local)?;
         let tls = Tls::new(&identity).map_err(|error| Error::Local(error.to_string()))?;
         let listener = listen.open(settings.port)?;
@@ -322,6 +330,7 @@ impl Node {
             port: AtomicU16::new(0),
             events,
             receiving: Mutex::default(),
+            refused: Mutex::default(),
             offers: Mutex::default(),
             texts: Mutex::default(),
             connections: Mutex::default(),
@@ -335,10 +344,10 @@ impl Node {
             inner,
             stop: Mutex::default(),
         };
-        if let Some(listener) = listener {
-            node.inner.remove_old_notes();
-            node.serve(listener);
-        }
+        let old = node.inner.clone();
+        // Also while offline, or half files of a forgotten transfer would stay for ever.
+        tokio::task::spawn_blocking(move || old.remove_old_notes());
+        listener.into_iter().for_each(|listener| node.serve(listener));
         Ok((node, receiver))
     }
 
@@ -491,7 +500,7 @@ pub(crate) fn bind(addresses: &[IpAddr], port: u16) -> Result<TcpListener, Error
     for address in addresses {
         match open(SocketAddr::new(*address, port)) {
             Ok(listener) => return Ok(listener),
-            Err(error) => problem = error.to_string(),
+            Err(error) => problem = bs_core::text::reason(&error),
         }
     }
     Err(Error::Local(format!(
@@ -846,6 +855,9 @@ impl Inner {
                 })
                 .await;
         }
+        if self.refused.lock().unwrap().remove(&transfer) {
+            return control.send(Message::Cancel).await;
+        }
         let incoming = match self.find(&peer, &offer).await {
             Some(incoming) => incoming,
             None => {
@@ -879,7 +891,7 @@ impl Inner {
             cancel: incoming.cancel.clone(),
         });
         let result = tokio::select! {
-            result = self.receive(control, &incoming) => result,
+            result = self.receive(control, &incoming, &end) => result,
             () = end.cancelled() => Ok(()),
         };
         // Data connections of this session have nothing left to do.
@@ -1007,7 +1019,8 @@ impl Inner {
             .is_some_and(|free| free < needed)
         {
             let reason = format!("There is not enough free space in {}", place.folder.display());
-            self.emit(Event::Failed { transfer, reason });
+            let peer = peer.clone();
+            self.emit(Event::NotStarted { transfer, peer, reason });
             return Ok(Err(Reason::NoSpace));
         }
         self.remember(peer);
@@ -1020,8 +1033,9 @@ impl Inner {
                 Ok(Ok(incoming))
             }
             Ok(Err(error)) => {
-                self.emit(Event::Failed {
+                self.emit(Event::NotStarted {
                     transfer,
+                    peer: peer.clone(),
                     reason: error.to_string(),
                 });
                 Ok(Err(Reason::Failed))
@@ -1046,7 +1060,12 @@ impl Inner {
     }
 
     /// Follows an accepted transfer on the control connection.
-    async fn receive(self: &Arc<Self>, control: &mut Control, incoming: &Arc<Incoming>) -> Result<(), Error> {
+    async fn receive(
+        self: &Arc<Self>,
+        control: &mut Control,
+        incoming: &Arc<Incoming>,
+        end: &CancellationToken,
+    ) -> Result<(), Error> {
         let mut progress = incoming.received.subscribe();
         // After a break the sender wants to know at once how much is there.
         progress.mark_changed();
@@ -1076,6 +1095,7 @@ impl Inner {
                         return Err(error);
                     }
                     Err(error) => {
+                        end.cancel();
                         incoming.flush_notes();
                         self.emit(Event::Paused { transfer: incoming.transfer() });
                         self.forget_later(incoming);
@@ -1118,7 +1138,7 @@ impl Inner {
             })
             .collect();
         let files = incoming.accepted_files().count() - failed.len();
-        let problem = (!failed.is_empty()).then(|| format!("{} files did not arrive", failed.len()));
+        let problem = (!failed.is_empty()).then(|| format!("{} did not arrive", bs_core::text::files(failed.len())));
         self.record(incoming, bytes, problem);
         incoming.close();
         self.emit(Event::Received(Received {
@@ -1133,7 +1153,10 @@ impl Inner {
     }
 
     pub(crate) async fn gave_up(&self, incoming: &Arc<Incoming>, error: &Error) {
-        self.receiving.lock().unwrap().remove(&incoming.transfer());
+        // Several tasks can notice the same end.
+        if self.receiving.lock().unwrap().remove(&incoming.transfer()).is_none() {
+            return;
+        }
         let bytes = *incoming.received.borrow();
         self.record(incoming, bytes, Some(error.to_string()));
         let cleaned = incoming.clone();
@@ -1158,22 +1181,35 @@ impl Inner {
             files: incoming.accepted_files().count(),
             bytes,
             sources: Vec::new(),
+            zip: false,
             folder: Some(incoming.saved()),
             problem,
         });
     }
 
-    /// Deletes unfinished data if the sender does not come back within a day.
+    /// Deletes unfinished data if the sender does not come back within a day, or as soon as the person here cancels.
     fn forget_later(self: &Arc<Self>, incoming: &Arc<Incoming>) {
+        let cancel = incoming.cancel.clone();
         let (this, incoming) = (Arc::downgrade(self), Arc::downgrade(incoming));
         tokio::spawn(async move {
             let Some(before) = incoming.upgrade().map(|incoming| *incoming.received.borrow()) else {
                 return;
             };
-            tokio::time::sleep(KEEP_UNFINISHED).await;
+            let cancelled = tokio::select! {
+                () = tokio::time::sleep(KEEP_UNFINISHED) => false,
+                () = cancel.cancelled() => true,
+            };
             let (Some(this), Some(incoming)) = (this.upgrade(), incoming.upgrade()) else {
                 return;
             };
+            if cancelled {
+                // While the sender is connected, that session takes care of it.
+                if !incoming.is_connected() {
+                    this.refused.lock().unwrap().insert(incoming.transfer());
+                    this.gave_up(&incoming, &Error::Cancelled { by_other: false }).await;
+                }
+                return;
+            }
             if *incoming.received.borrow() == before {
                 this.gave_up(&incoming, &Error::lost("the sender did not come back"))
                     .await;

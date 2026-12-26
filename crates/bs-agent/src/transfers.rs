@@ -43,6 +43,8 @@ pub struct Running {
     pub job: Option<Job>,
     /// A received file or folder.
     pub saved: Option<PathBuf>,
+    /// Counts how often its files were listed.
+    pub round: u32,
     samples: VecDeque<(Instant, u64)>,
 }
 
@@ -68,6 +70,7 @@ impl Running {
             paths: Vec::new(),
             job: None,
             saved: None,
+            round: 0,
             samples: VecDeque::new(),
         }
     }

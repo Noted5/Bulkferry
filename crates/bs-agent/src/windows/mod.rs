@@ -14,7 +14,7 @@ use bs_core::settings::{Happening, Shortcut};
 use bs_ipc::{Command, Place, Show, State};
 use bs_lan::Listen;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use tray::{Tray, View};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
@@ -37,7 +37,7 @@ pub fn run() -> i32 {
         return 1;
     };
     if asked("--install") {
-        return setup::install();
+        return setup::install(!asked("--no-autostart"), !asked("--no-menu"));
     }
     if asked("--uninstall") {
         return setup::uninstall(&data_dir);
@@ -146,6 +146,12 @@ fn start(data_dir: PathBuf, first: Option<Command>) -> Result<(), String> {
     Ok(())
 }
 
+/// Windows sends this to everybody when the taskbar is new, also after a crash of the Explorer.
+static TASKBAR: LazyLock<u32> = LazyLock::new(|| {
+    // SAFETY: only a constant text goes in.
+    unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) }
+});
+
 /// Not only for messages, because Windows reports a new theme only to normal windows.
 fn hidden_window() -> windows::core::Result<HWND> {
     unsafe extern "system" fn handle(window: HWND, message: u32, first: WPARAM, second: LPARAM) -> LRESULT {
@@ -154,7 +160,7 @@ fn hidden_window() -> windows::core::Result<HWND> {
             if message == SHORTCUT {
                 return LRESULT(use_keys(window, first.0 as u32).into());
             }
-            if message == WM_SETTINGCHANGE {
+            if message == WM_SETTINGCHANGE || message == *TASKBAR {
                 _ = PostMessageW(Some(window), NEWS, WPARAM(0), LPARAM(0));
             }
             DefWindowProcW(window, message, first, second)

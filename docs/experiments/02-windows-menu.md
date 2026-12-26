@@ -20,6 +20,7 @@ Both were called from test programs, not by clicking in Explorer.
 - An agent started from that menu inherits the package identity. The window then failed with "Class not registered", because `windows-reactor` skips its own runtime setup in that case. Naming the Windows App Runtime as a dependency in the package manifest fixed it.
 - The DLL must be built with unwinding panics and catch them at the COM boundary.
 - The DLL must not contact the agent just to see if it is running. That opened a second window.
+- A package wins over the registry if both have the same class. The package of this experiment stayed registered on the test computer, so later every entry opened the program of the experiment, also the real one. Remove it with `Get-AppxPackage BulkShare.Spike | Remove-AppxPackage`.
 
 ## Not tested
 

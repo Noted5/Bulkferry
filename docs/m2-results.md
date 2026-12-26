@@ -108,16 +108,40 @@ Filmed in the real window at about 100 pictures per second, and measured from th
 | Open window without movement | 0.08 % of one core over 20 seconds |
 | Animations switched off, on Windows 10 | A page changes in one step |
 
+## Review of everything
+
+On 25 December 2026, all code of the app was read again in one go, with one question: what happens if somebody is quick, late, interrupted, or in an unusual place? That led to more than 20 fixes, listed in the [changelog](../CHANGELOG.md). How they were checked:
+
+| Checked | How |
+| --- | --- |
+| Two clicks on "Remove" | The old window crashed, the new one goes on |
+| Accepting into a folder that cannot be used | Before: nothing to see. Now both sides say why. Also an automatic test |
+| "Cancel" while an incoming transfer is paused | Before: no effect. Now it ends at once, and the sender hears it. Also an automatic test |
+| An offer while writing a text | After the answer, the text is there again |
+| Files added during an offer | They wait and come afterwards |
+| People who left, forgotten devices, quiet mode during a transfer, old unfinished files | Automatic tests |
+| Own picture: choose, change, remove | In the window, with the dialog of Windows |
+| A device: rename, block, ask again, forget | In the window |
+| Update with "Start with Windows" switched off in the Task Manager | On Windows 10. It stays off |
+| Screen of 1024 by 600 | On Windows 10. All buttons can be seen |
+
+Found by reading only, and not seen in action: the empty tray icon at sign-in, the blurry icon on screens with scaling, a moved Downloads folder, sending after a long sleep, and very low speed limits with many receivers.
+
+Known limit: text fields have the font of Windows, because the library for the window cannot change it.
+
+## Tried by the owner
+
+On Windows 11, on 25 and 26 December 2026: a real phone, quiet mode, the sounds, the movement, the start with Windows and the profile picture all work.
+
+The right-click menu showed three entries, and all of them opened the program of the [first experiment](experiments/02-windows-menu.md), which was still registered on that computer. After removing it, one entry is left, and it opens the app.
+
 ## Not tested
 
-- On Windows 11, by hand: the buttons in a notification, the right-click menu, the tray menu and dropping files. All of them work on Windows 10.
+- On Windows 11, by hand: the buttons in a notification, the tray menu and dropping files. All of them work on Windows 10.
 - The arrow that lifts while files are above the window, and the breathing sign while nobody is nearby. They are built like the parts that were filmed.
-- The sounds, by ear. Their loudness, length, highs and ends were measured, and Windows plays the files.
-- A real phone: scanning the code, and what Safari and Chrome do with downloads and with a locked screen.
+- The page for phones while the phone is locked.
 - Waking a real computer. It also has to allow it in its firmware and network card.
-- Quiet mode with a real game or film.
 - The connection check over Wi-Fi and with the Mac. The Mac does not tell yet whether it uses cable or Wi-Fi, that comes with its app.
 - The new parts on Linux, except by the automatic tests on GitHub.
 - Using the window with the keyboard alone, and with a screen reader, high contrast or scaling above 100 %.
-- Changing a profile picture, blocking and renaming a device, through the window.
 - Windows on ARM.

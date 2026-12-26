@@ -74,8 +74,8 @@ pub struct Tray {
     agent: Handle,
     icon: TrayIcon,
     view: View,
-    /// What the icon shows now, and on which colour.
-    drawn: Option<(View, bool)>,
+    /// What the icon shows now, on which colour, and how large.
+    drawn: Option<(View, bool, u32)>,
     online: CheckMenuItem,
     send: MenuItem,
     active: MenuItem,
@@ -126,19 +126,19 @@ impl Tray {
     }
 
     pub fn show(&mut self, view: &View) {
-        let now = (view.clone(), light());
+        // SAFETY: only reads a number.
+        let size = unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16) as u32;
+        let now = (view.clone(), light(), size);
         if self.drawn.as_ref() == Some(&now) {
             return;
         }
-        // SAFETY: only reads a number.
-        let size = unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16) as u32;
         let icon = Icon::from_rgba(logo::draw(size, &view.mark(now.1)), size, size);
-        _ = self.icon.set_icon(icon.ok());
-        _ = self.icon.set_tooltip(Some(view.words()));
+        // Right after signing in, the taskbar may not be there yet. It gets the icon when it says that it is.
+        let there = self.icon.set_icon(icon.ok()).is_ok() && self.icon.set_tooltip(Some(view.words())).is_ok();
         self.online.set_checked(view.wants_online);
         self.active.set_enabled(!view.running.is_empty());
         self.view = view.clone();
-        self.drawn = Some(now);
+        self.drawn = there.then_some(now);
     }
 
     /// Clicks since the last call.

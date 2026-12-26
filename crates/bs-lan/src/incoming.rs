@@ -3,12 +3,14 @@
 use crate::blocks::{self, BLOCK, Blocks};
 use crate::data::{self, HEADER, Header};
 use crate::journal::{Journal, Note, Plan};
+use crate::limiter::PIECE;
 use crate::message::{Failure, Have, MAX_FILES, Offer, Range, Reason, Token, TransferId, to_ranges};
 use crate::tls::Stream;
 use crate::{Error, platform};
 use bs_core::devices::DeviceId;
 use bs_core::filename::{self, SafePath};
 use bs_core::kind::Kind;
+use bs_core::text::reason;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -150,8 +152,9 @@ impl Incoming {
         let Place { folder, kinds, replace } = place;
         let problem = |error: std::io::Error| {
             Error::Local(format!(
-                "Files cannot be saved in {}: {error}. Choose another folder",
-                folder.display()
+                "Files cannot be saved in {}. {}. Choose another folder",
+                folder.display(),
+                reason(&error)
             ))
         };
         let paths = check_offer(&offer).map_err(Error::Declined)?;
@@ -360,6 +363,11 @@ impl Incoming {
         (session.token, session.end.clone())
     }
 
+    /// Whether the sender is there right now.
+    pub fn is_connected(&self) -> bool {
+        !self.session.lock().unwrap().end.is_cancelled()
+    }
+
     pub fn have(&self) -> Have {
         let mut have = Vec::new();
         for (id, slot) in (0..).zip(&self.slots) {
@@ -468,10 +476,10 @@ impl Incoming {
                 };
                 match folder.map_or(Ok(()), std::fs::create_dir_all) {
                     Ok(()) => slot.state = State::Done,
-                    Err(error) => slot.state = State::Failed(error.to_string()),
+                    Err(error) => slot.state = State::Failed(reason(&error)),
                 }
             } else if let Err(error) = self.open(id, &mut slot) {
-                self.fail_slot(id, &mut slot, &error.to_string());
+                self.fail_slot(id, &mut slot, &reason(&error));
             } else {
                 self.finish(id, &mut slot);
             }
@@ -534,7 +542,7 @@ impl Incoming {
                 slot.state = State::Done;
                 self.journal.lock().unwrap().write(&Note::Done { file: id });
             }
-            Err(error) => self.fail_slot(id, slot, &error.to_string()),
+            Err(error) => self.fail_slot(id, slot, &reason(&error)),
         }
     }
 
@@ -648,7 +656,7 @@ impl Incoming {
             _ = self.broken.set(Error::Local(text.into()));
             self.broke.cancel();
         }
-        self.fail_slot(id, slot, &error.to_string());
+        self.fail_slot(id, slot, &reason(error));
     }
 
     /// Serves one data connection after its kind byte. The caller has checked the device.
@@ -703,7 +711,10 @@ impl Incoming {
                 }
                 let mut data = spare.try_recv().unwrap_or_default();
                 data.resize(data.len().max(header.length as usize), 0);
-                within(stream.read_exact(&mut data[..header.length as usize])).await?;
+                // Piece by piece, because with a low speed limit a whole block can take longer than the patience.
+                for piece in data[..header.length as usize].chunks_mut(PIECE) {
+                    within(stream.read_exact(piece)).await?;
+                }
                 if header.file == data::PROBE {
                     within(stream.write_u8(data::ANSWER_PROBE)).await?;
                     within(stream.flush()).await?;

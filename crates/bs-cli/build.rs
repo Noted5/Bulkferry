@@ -2,5 +2,5 @@
 mod resources;
 
 fn main() {
-    resources::add_resources("bs-cli.exe", "BulkShare command line");
+    resources::add_resources("bs-cli.exe", "BulkShare command line", None);
 }

@@ -4,7 +4,12 @@
 #[path = "logo.rs"]
 mod logo;
 
-pub fn add_resources(file: &str, description: &str) {
+/// For programs with messages, a menu or a tray icon of their own: they are sharp on every screen and look like
+/// the rest of Windows.
+#[allow(dead_code)]
+pub const MODERN: &str = include_str!("modern.manifest");
+
+pub fn add_resources(file: &str, description: &str, manifest: Option<&str>) {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=../../assets/logo.rs");
     println!("cargo:rerun-if-changed=../../assets/resources.rs");
@@ -13,7 +18,12 @@ pub fn add_resources(file: &str, description: &str) {
     }
     let icon = std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("bulkshare.ico");
     std::fs::write(&icon, logo::ico(&logo::PROGRAM)).unwrap();
-    winresource::WindowsResource::new()
+    let mut resources = winresource::WindowsResource::new();
+    if let Some(manifest) = manifest {
+        println!("cargo:rerun-if-changed=../../assets/modern.manifest");
+        resources.set_manifest(manifest);
+    }
+    resources
         .set_icon(icon.to_str().unwrap())
         .set("ProductName", "BulkShare")
         .set("FileDescription", description)

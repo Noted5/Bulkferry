@@ -15,6 +15,13 @@ pub fn size(bytes: u64) -> String {
     format!("{value:.2} TB")
 }
 
+/// What the system says about a problem, without the number that only programmers need.
+pub fn reason(error: &std::io::Error) -> String {
+    let text = error.to_string();
+    let text = text.split(" (os error").next().unwrap_or_default();
+    text.trim_end_matches('.').to_owned()
+}
+
 pub fn count(number: usize, one: &str, many: &str) -> String {
     format!("{number} {}", if number == 1 { one } else { many })
 }
@@ -59,6 +66,21 @@ fn ago(time: &jiff::Zoned, now: &jiff::Zoned) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reasons_have_no_numbers() {
+        let error = std::fs::read("this does not exist").unwrap_err();
+        assert!(error.to_string().contains("os error"));
+        let reason = reason(&error);
+        assert!(
+            !reason.is_empty() && !reason.contains("os error") && !reason.ends_with('.'),
+            "{reason}"
+        );
+        assert_eq!(
+            super::reason(&std::io::Error::other("The file changed")),
+            "The file changed"
+        );
+    }
 
     #[test]
     fn dates_are_short() {

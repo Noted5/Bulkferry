@@ -34,8 +34,9 @@ unsafe extern "system" {
     ) -> WIN32_ERROR;
 }
 
-pub fn install() -> i32 {
-    let result = registry::set_menu(true).and_then(|()| registry::set_autostart(true));
+/// An update leaves off what the person has switched off.
+pub fn install(autostart: bool, menu: bool) -> i32 {
+    let result = registry::set_menu(menu).and_then(|()| registry::set_autostart(autostart));
     if let Err(error) = result {
         say(&format!("BulkShare is not set up completely ({error})"), MB_ICONERROR);
         return 1;

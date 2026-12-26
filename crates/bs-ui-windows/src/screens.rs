@@ -5,7 +5,7 @@ use crate::motion::{self, Page, Turning, spring};
 use crate::system::Pick;
 use crate::window::{After, Click, Item, Message, Screen, Window};
 use bs_core::devices::Trust;
-use bs_core::history::{Direction, Entry};
+use bs_core::history::{CANCELLED, Direction, Entry};
 use bs_core::kind::Kind;
 use bs_core::settings::{Existing, Shortcut};
 use bs_core::text::{count, files, size, time_left, when};
@@ -200,7 +200,11 @@ impl Window {
                 Some(offer) => format!("{} sends you {}", offer.from.name, files(offer.count)),
                 None => "One moment".into(),
             },
-            Screen::Transfer(_) => self.transfer().map_or("Getting ready".into(), transfer_title),
+            Screen::Transfer(_) => match self.transfer() {
+                Some(transfer) => transfer_title(transfer),
+                None if self.about_to_start() => "Getting ready".into(),
+                None => "Transfer".into(),
+            },
             Screen::Text(id) => {
                 let text = self.state.texts.iter().find(|text| text.id == *id);
                 text.map_or("Text".into(), |text| format!("Text from {}", text.from.name))
@@ -238,7 +242,13 @@ impl Window {
             },
             Screen::Transfer(_) => match self.transfer() {
                 Some(transfer) => self.progress(context, transfer),
-                None => self.page(context, "", self.look.bar(0.0, INNER), vec![]),
+                None if self.about_to_start() => self.page(context, "", self.look.bar(0.0, INNER), vec![]),
+                None => self.page(
+                    context,
+                    "",
+                    self.look.note("This transfer is not in the list any more."),
+                    vec![],
+                ),
             },
             Screen::Text(id) => self.text(context, id),
             _ => self.settings(context),
@@ -704,7 +714,7 @@ impl Window {
         let mut parts: Vec<View> = Vec::new();
         let mut buttons: Vec<View> = Vec::new();
         if guest.browser.is_some() {
-            parts.push(look.mark(true, 24.0));
+            parts.push(look.mark(End::Good, 24.0));
             parts.push(wide_note(look.note(files)).into());
             parts.push(wide_note(look.note("Keep this open until everything is done there.")).into());
             let new = look.secondary("New code for another phone", context.message(Message::Invite));
@@ -746,9 +756,9 @@ impl Window {
                 Direction::Sent => "\u{E898}",
                 Direction::Received => "\u{E896}",
             };
-            let sign = match entry.problem {
-                Some(_) => View::from(look.alarm(false)),
-                None => icon(glyph, 18.0, look.secondary).into(),
+            let sign = match entry.problem.as_deref() {
+                Some(problem) if problem != CANCELLED => View::from(look.alarm(false)),
+                _ => icon(glyph, 18.0, look.secondary).into(),
             };
             let way = match entry.direction {
                 Direction::Sent => "To",
@@ -801,7 +811,7 @@ impl Window {
                 let again = Command::Send {
                     to: vec![short.to_owned()],
                     paths: entry.sources.clone(),
-                    zip: false,
+                    zip: entry.zip,
                 };
                 let again = context.message(Message::Do(again, After::Sent));
                 let again = look.primary(&format!("Send again to {}", entry.device_name), again);
@@ -949,8 +959,12 @@ impl Window {
         let mut buttons: Vec<View> = Vec::new();
         let mut note = String::new();
         if transfer.stage.is_over() {
-            let good = transfer.stage == Stage::Done && transfer.failed.is_empty();
-            parts.push(look.mark(good, 8.0));
+            let end = match transfer.stage {
+                Stage::Done if transfer.failed.is_empty() => End::Good,
+                Stage::Cancelled => End::Stopped,
+                _ => End::Bad,
+            };
+            parts.push(look.mark(end, 8.0));
             let words = match &transfer.stage {
                 Stage::Done => format!("{}, {}", files(transfer.count), size(transfer.total)),
                 Stage::Failed(reason) => reason.clone(),
@@ -1082,9 +1096,13 @@ impl Window {
 }
 
 fn past_title(entry: &Entry) -> String {
-    match entry.direction {
-        Direction::Sent => format!("Sent to {}", entry.device_name),
-        Direction::Received => format!("Received from {}", entry.device_name),
+    let name = &entry.device_name;
+    match (entry.direction, &entry.problem) {
+        (Direction::Sent, None) => format!("Sent to {name}"),
+        (Direction::Received, None) => format!("Received from {name}"),
+        // Some of it may have arrived. The reason stands below.
+        (Direction::Sent, _) => format!("To {name}"),
+        (Direction::Received, _) => format!("From {name}"),
     }
 }
 

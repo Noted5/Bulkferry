@@ -16,6 +16,15 @@ $loader = 'Microsoft.WindowsAppRuntime.Bootstrap.dll', 'Microsoft.WindowsAppRunt
 if (-not $Remove) { foreach ($file in $files) { if (-not (Test-Path "$built\$file")) { throw "$file is missing. Run: cargo build --release --workspace" } } }
 if (-not $Remove -and [Environment]::OSVersion.Version.Build -lt 22000 -and -not (Test-Path "$PSScriptRoot\$($loader[0])")) { & "$PSScriptRoot\loader.ps1" }
 
+# An update keeps what the person has switched off in the settings of BulkShare or in the Task Manager.
+$options = @('--install')
+if (Test-Path $agent) {
+  $start = 'HKCU:\Software\Microsoft\Windows\CurrentVersion'
+  $approved = (Get-ItemProperty "$start\Explorer\StartupApproved\Run" -ErrorAction SilentlyContinue).BulkShare
+  if (-not (Get-ItemProperty "$start\Run" -ErrorAction SilentlyContinue).BulkShare -or ($approved -and ($approved[0] -band 1))) { $options += '--no-autostart' }
+  if (-not (Test-Path 'HKCU:\Software\Classes\AllFilesystemObjects\shell\BulkShare')) { $options += '--no-menu' }
+}
+
 # Stops the running BulkShare and takes everything out of the registry.
 if (Test-Path $agent) { Start-Process $agent '--uninstall' -Wait }
 
@@ -42,7 +51,7 @@ foreach ($file in $loader) { if (Test-Path "$PSScriptRoot\$file") { Copy-Item "$
 Copy-Item "$built\fonts\*" "$target\fonts" -Force
 $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
 $shortcut.TargetPath = $agent; $shortcut.WorkingDirectory = $target; $shortcut.Description = 'Send files to people nearby'; $shortcut.Save()
-$setup = Start-Process $agent '--install' -Wait -PassThru
+$setup = Start-Process $agent $options -Wait -PassThru
 if ($setup.ExitCode -ne 0) { throw 'The setup did not finish.' }
 Start-Process $agent
 "BulkShare is installed in $target"

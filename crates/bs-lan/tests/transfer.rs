@@ -519,3 +519,90 @@ async fn a_device_can_change_while_it_runs() {
     finish(outgoing).await.unwrap();
     assert_eq!(receiver.received().await.bytes, 40 * MB as u64);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_paused_transfer_can_be_cancelled() {
+    let (dir, sender, mut receiver) = pair().await;
+    let from = dir.path().join("from");
+    write(&from, "folder/big.bin", 40 * MB);
+    sender.node.set_speed_limit(Some(20 * MB as u64));
+    let wire = Wire::new((HERE, receiver.node.port()).into(), vec![8 * MB as u64]).await;
+    let outgoing = sender
+        .node
+        .send(wire.target(&receiver), files(&[from.join("folder")]), vec![]);
+    yes(receiver.offer().await);
+    let Event::Started { cancel, .. } = receiver.event().await else {
+        panic!()
+    };
+    while !matches!(receiver.event().await, Event::Paused { .. }) {}
+    cancel.cancel();
+    // At once, not only when the sender comes back.
+    let gone = tokio::time::timeout(Duration::from_millis(700), receiver.failure()).await;
+    assert_eq!(gone.expect("nothing happened"), "Cancelled");
+    assert_eq!(list(&receiver.downloads()), Vec::<String>::new());
+    // The sender hears about it, and nobody is asked a second time.
+    let result = finish(outgoing).await;
+    assert!(matches!(result, Err(Error::Cancelled { by_other: true })), "{result:?}");
+    assert!(receiver.events.try_recv().is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_that_cannot_be_used_is_reported() {
+    let (dir, sender, mut receiver) = pair().await;
+    let file = write(dir.path(), "a.txt", 10);
+    let outgoing = sender
+        .node
+        .send(receiver.target(), files(std::slice::from_ref(&file)), vec![]);
+    // There is a file where the folder should be.
+    let answer = Answer::Accept {
+        files: None,
+        folder: Some(file.join("folder")),
+        replace: false,
+    };
+    _ = receiver.offer().await.answer.send(answer);
+    let Event::NotStarted { peer, reason, .. } = receiver.event().await else {
+        panic!()
+    };
+    assert_eq!(peer.name, "Sender");
+    assert!(reason.contains("Choose another folder"), "{reason}");
+    assert!(finish(outgoing).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn old_leftovers_disappear_even_while_offline() {
+    let (dir, sender, mut receiver) = pair().await;
+    let from = dir.path().join("from");
+    write(&from, "big.bin", 40 * MB);
+    sender.node.set_speed_limit(Some(20 * MB as u64));
+    let mut outgoing = sender
+        .node
+        .send(receiver.target(), files(&[from.join("big.bin")]), vec![]);
+    yes(receiver.offer().await);
+    outgoing.progress.wait_for(|p| p.bytes > 4 * MB as u64).await.unwrap();
+    outgoing.result.abort();
+    drop(sender);
+    while !matches!(receiver.event().await, Event::Paused { .. }) {}
+    let home = receiver.home.clone();
+    drop(receiver);
+    let notes = home.join("data/unfinished");
+    // As if it had been interrupted two days ago.
+    let plan = std::fs::read_dir(&notes).unwrap().flatten().map(|entry| entry.path());
+    let plan = plan
+        .into_iter()
+        .find(|path| path.extension().unwrap() == "json")
+        .unwrap();
+    assert!(!list(&home.join("downloads")).is_empty());
+    let mut value: serde_json::Value = serde_json::from_slice(&std::fs::read(&plan).unwrap()).unwrap();
+    value["created"] = 0.into();
+    std::fs::write(&plan, value.to_string()).unwrap();
+    let mut config = bs_lan::Config::new(home.join("data"), Default::default());
+    config.listen = bs_lan::Listen::Off;
+    let _node = bs_lan::Node::start(config).await.unwrap();
+    for _ in 0..50 {
+        if list(&notes).is_empty() && list(&home.join("downloads")).is_empty() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("{:?} {:?}", list(&notes), list(&home.join("downloads")));
+}

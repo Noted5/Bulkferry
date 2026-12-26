@@ -5,7 +5,7 @@ use std::path::Path;
 use std::{env, fs};
 
 fn main() {
-    resources::add_resources("bulkshare-ui.exe", "BulkShare window");
+    resources::add_resources("bulkshare-ui.exe", "BulkShare window", None);
     println!("cargo:rerun-if-changed=fonts");
     if env::var("CARGO_CFG_WINDOWS").is_err() {
         return;

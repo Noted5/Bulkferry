@@ -138,6 +138,7 @@ This happens on every system, so a folder can be moved to another one later.
 - The receiver writes down every stored block with its hash. After a restart it checks these blocks on the disk again before it reports them.
 - A zip that is created while sending starts again from the beginning, because its bytes cannot be repeated from the middle.
 - Unfinished data is deleted after 24 hours or on `cancel`. Files that were already complete stay.
+- If the receiver cancels while the sender is away, it answers the next `offer` with the same ID with `cancel`, once. After that the same files count as a new offer.
 
 If a file changes while it is being sent, the sender reports it with `skip`, and only this file fails.
 

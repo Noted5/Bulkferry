@@ -7,13 +7,14 @@ use crate::{Buttons, Host, Note};
 use bs_core::devices::{DeviceId, Trust};
 use bs_core::settings::{self, Existing, Happening, Settings};
 use bs_core::sources::{self, Selection};
-use bs_core::text::files;
+use bs_core::text::{files, reason};
 use bs_ipc::{Check, Command, Guest, Known, Link, MAX_SHOWN, Medium, Offer, Person, Place, Push, Reply, Show};
 use bs_ipc::{Speed, Stage, State, Text};
 use bs_lan::discovery::{Change, Discovery};
 use bs_lan::{Answer, Config, Error, Event, Invitation, Listen, Node, Offered, OfferedFile, Peer};
 use bs_lan::{Report, Target, What};
 use std::collections::{BTreeMap, HashMap};
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -56,9 +57,12 @@ pub(crate) enum Input {
     Nearby(Change),
     /// A device answered with its name.
     Met(Peer),
+    /// A device does not answer at these addresses any more.
+    Away(String, Vec<SocketAddr>),
     /// The answer to [`Command::Find`].
     Asked(Result<Peer, String>, oneshot::Sender<Reply>),
-    Collected(String, Selection),
+    /// The files of a transfer are listed. The number tells whether it was asked again meanwhile.
+    Collected(String, u32, Selection),
     /// The files for a guest are listed.
     Invited(Vec<PathBuf>, Selection, oneshot::Sender<Reply>),
     Checked(String, Result<bs_lan::Check, Error>),
@@ -112,6 +116,8 @@ struct Agent<H> {
     pause: Duration,
     /// A game or film is running.
     hushed: bool,
+    /// When to look whether it is over.
+    listen_at: tokio::time::Instant,
     held: Vec<Held>,
     guest: Option<(Invitation, Guest)>,
     check: Option<Check>,
@@ -162,6 +168,7 @@ pub async fn start(options: Options, host: impl Host) -> Result<Handle, Problem>
         next_try: tokio::time::Instant::now(),
         pause: LONGEST_PAUSE,
         hushed: false,
+        listen_at: tokio::time::Instant::now(),
         held: Vec::new(),
         guest: None,
         check: None,
@@ -196,7 +203,8 @@ impl<H: Host> Agent<H> {
                 Some(event) = events.recv() => self.event(event),
                 () = tokio::time::sleep(TICK), if running => {}
                 () = tokio::time::sleep_until(self.next_try), if !self.waiting.is_empty() => self.try_waiting(),
-                () = tokio::time::sleep(QUIET_STEP), if self.hushed => self.listen_again(),
+                // Not a pause from now on: a running transfer comes by here all the time.
+                () = tokio::time::sleep_until(self.listen_at), if self.hushed => self.listen_again(),
             }
         }
         self.server.abort();
@@ -265,6 +273,9 @@ impl<H: Host> Agent<H> {
                 send_state(&window, &self.last);
                 let (show, place, _) = self.pending.clone().unwrap_or((Show::Home, Place::Centre, 0));
                 _ = window.push.send(Push::Show(show, place));
+                if self.windows.is_empty() {
+                    self.who_is_still_there();
+                }
                 self.windows.insert(id, window);
                 self.started = None;
                 self.look_around();
@@ -282,7 +293,17 @@ impl<H: Host> Agent<H> {
             }
             Input::Nearby(change) => self.near(change),
             Input::Met(peer) => _ = self.met(&peer),
-            Input::Collected(id, selection) => self.collected(&id, selection),
+            // It may have been found somewhere else in the meantime.
+            Input::Away(id, addresses) => {
+                if self
+                    .nearby
+                    .get(&id)
+                    .is_some_and(|near| near.target.addresses == addresses)
+                {
+                    self.nearby.remove(&id);
+                }
+            }
+            Input::Collected(id, round, selection) => self.collected(&id, round, selection),
             Input::Sent(id, result) => self.sent(&id, result),
         }
         true
@@ -383,7 +404,7 @@ impl<H: Host> Agent<H> {
             Command::Locate(path) => self.reveal(&path)?,
             Command::ClearHistory => {
                 let cleared = self.node.history(|history| history.clear());
-                cleared.map_err(|error| format!("The history cannot be deleted ({error})"))?;
+                cleared.map_err(|error| format!("The history cannot be deleted ({})", reason(&error)))?;
             }
             Command::Save(settings) => self.save(*settings).await?,
             Command::Online(online) => {
@@ -396,6 +417,9 @@ impl<H: Host> Agent<H> {
             Command::Picture => self.load_picture(),
             Command::Trust { device, trust } => {
                 self.known(&device, |devices, id| devices.set_trust(id, trust))?;
+                if trust == Trust::Blocked {
+                    self.stop_waiting(&device);
+                }
             }
             Command::Rename { device, name } => {
                 self.known(&device, |devices, id| devices.rename(id, &name))?;
@@ -403,7 +427,10 @@ impl<H: Host> Agent<H> {
             Command::Keep { device, folder } => {
                 self.known(&device, |devices, id| devices.set_folder(id, folder))?;
             }
-            Command::Forget(device) => self.known(&device, |devices, id| devices.forget(id))?,
+            Command::Forget(device) => {
+                self.known(&device, |devices, id| devices.forget(id))?;
+                self.stop_waiting(&device);
+            }
             Command::Play(what) => self.host.play(what, self.settings.volume),
             Command::Autostart(on) => self.host.set_autostart(on)?,
             Command::Menu(on) => self.host.set_menu(on)?,
@@ -503,6 +530,20 @@ impl<H: Host> Agent<H> {
         self.search = Some(stop);
     }
 
+    /// Nobody watched while there was no window, so some people may have left.
+    fn who_is_still_there(&self) {
+        for (id, near) in &self.nearby {
+            let (look, inputs) = (self.node.finder(), self.inputs.clone());
+            let (id, target) = (id.clone(), near.target.clone());
+            tokio::spawn(async move {
+                // One lost packet does not mean that somebody has left.
+                if look(target.clone()).await.is_err() && look(target.clone()).await.is_err() {
+                    _ = inputs.send(Input::Away(id, target.addresses));
+                }
+            });
+        }
+    }
+
     fn near(&mut self, change: Change) {
         match change {
             Change::Found { target, .. } => {
@@ -594,7 +635,8 @@ impl<H: Host> Agent<H> {
             }
             self.shortcut_problem = None;
         }
-        settings::save(&self.data_dir, &new).map_err(|error| format!("The settings cannot be saved ({error})"))?;
+        settings::save(&self.data_dir, &new)
+            .map_err(|error| format!("The settings cannot be saved ({})", reason(&error)))?;
         let old = std::mem::replace(&mut self.settings, new.clone());
         let network = |settings: &Settings| (settings.online, settings.welcomed, settings.port);
         let changed = network(&old) != network(&new);
@@ -618,7 +660,7 @@ impl<H: Host> Agent<H> {
         });
         match found {
             Some(Ok(true)) => {}
-            Some(Err(error)) => return Err(error.to_string()),
+            Some(Err(error)) => return Err(reason(&error)),
             _ => return Err("This device is not in the list any more".into()),
         }
         self.refresh();
@@ -866,17 +908,33 @@ impl<H: Host> Agent<H> {
         }
     }
 
+    /// Nobody is there any more who could get these files.
+    fn stop_waiting(&mut self, device: &str) {
+        let waits =
+            |transfer: &&mut Running| transfer.shown.stage == Stage::Waiting && transfer.shown.other.id == device;
+        self.transfers
+            .iter_mut()
+            .filter(waits)
+            .for_each(|transfer| transfer.end(Stage::Cancelled));
+    }
+
     /// Lists the files on another thread, because a large folder takes a while.
-    fn collect(&self, id: String, paths: Vec<PathBuf>) {
-        let inputs = self.inputs.clone();
+    fn collect(&mut self, id: String, paths: Vec<PathBuf>) {
+        let Ok(transfer) = self.transfer(&id) else { return };
+        transfer.round += 1;
+        let (round, inputs) = (transfer.round, self.inputs.clone());
         tokio::task::spawn_blocking(move || {
-            _ = inputs.send(Input::Collected(id, sources::collect(&paths)));
+            _ = inputs.send(Input::Collected(id, round, sources::collect(&paths)));
         });
     }
 
-    fn collected(&mut self, id: &str, selection: Selection) {
+    fn collected(&mut self, id: &str, round: u32, selection: Selection) {
         let total = selection.total();
         let Ok(transfer) = self.transfer(id) else { return };
+        // Cancelled and started again while a large folder was listed. Only the last list counts.
+        if transfer.round != round {
+            return;
+        }
         let Some(job) = transfer.job.clone().filter(|_| !transfer.shown.stage.is_over()) else {
             return;
         };
@@ -1074,6 +1132,15 @@ impl<H: Host> Agent<H> {
                 let title = format!("Not received from {}", transfer.shown.other.name);
                 self.tell(Happening::Failed, &id, title, reason, Buttons::None);
             }
+            Event::NotStarted { transfer, peer, reason } => {
+                let id = transfer.to_string();
+                let mut running = Running::new(id.clone(), true, self.person(&peer));
+                running.end(Stage::Failed(reason.clone()));
+                let title = format!("Not received from {}", running.shown.other.name);
+                self.transfers.retain(|transfer| transfer.shown.id != id);
+                self.add(running);
+                self.tell(Happening::Failed, &id, title, reason, Buttons::None);
+            }
             Event::Guest(news) => {
                 if let Some((_, guest)) = &mut self.guest {
                     (guest.browser, guest.downloaded, guest.busy) = (news.browser, news.downloaded, news.busy);
@@ -1106,6 +1173,9 @@ impl<H: Host> Agent<H> {
             buttons,
         };
         if self.settings.quiet && self.host.busy() {
+            if !self.hushed {
+                self.listen_at = tokio::time::Instant::now() + QUIET_STEP;
+            }
             self.hushed = true;
             self.node.set_quiet(true);
             self.held.push(Held { what, note });
@@ -1133,6 +1203,7 @@ impl<H: Host> Agent<H> {
     /// The game or film may be over.
     fn listen_again(&mut self) {
         if self.settings.quiet && self.host.busy() {
+            self.listen_at = tokio::time::Instant::now() + QUIET_STEP;
             return;
         }
         self.hushed = false;

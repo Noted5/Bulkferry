@@ -105,8 +105,9 @@ pub fn animations() -> bool {
 }
 
 /// Top left corner for a window of this size, in pixels: in the middle of the screen
-/// with the mouse, or above the tray.
-pub fn position(width: f64, height: f64, tray: bool) -> Option<(i32, i32)> {
+/// with the mouse, or above the tray. The last number is the height that fits there: on a small screen
+/// with large letters, the buttons at the bottom would be cut off.
+pub fn position(width: f64, height: f64, tray: bool) -> Option<(i32, i32, f64)> {
     let mut mouse = POINT::default();
     let mut info = MONITORINFO {
         cbSize: size_of::<MONITORINFO>() as u32,
@@ -121,19 +122,20 @@ pub fn position(width: f64, height: f64, tray: bool) -> Option<(i32, i32)> {
         _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut same);
     }
     let scale = f64::from(dpi) / 96.0;
-    let (width, height, gap) = ((width * scale) as i32, (height * scale) as i32, (12.0 * scale) as i32);
     let RECT {
         left,
         top,
         right,
         bottom,
     } = info.rcWork;
+    let fits = height.min(f64::from(bottom - top) / scale - 24.0);
+    let (width, height, gap) = ((width * scale) as i32, (fits * scale) as i32, (12.0 * scale) as i32);
     let (x, y) = if tray {
         (right - width - gap, bottom - height - gap)
     } else {
         ((left + right - width) / 2, (top + bottom - height) / 2)
     };
-    Some((x.max(left), y.max(top)))
+    Some((x.max(left), y.max(top), fits))
 }
 
 pub fn move_to(window: isize, (x, y): (i32, i32)) {

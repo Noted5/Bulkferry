@@ -33,6 +33,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- A double click on "Remove" could crash the window.
+- An accepted transfer that could not be saved ended without a word. Now both sides hear why.
+- "Cancel" did nothing while an incoming transfer was paused.
+- Offers that waited for the end of a game stayed hidden as long as another transfer was running.
+- Choosing a folder for an offer that had just expired changed the normal folder for received files.
+- A text that somebody was writing was lost when an offer arrived. Files that are added during an offer wait too.
+- An answer that comes late no longer throws anybody out of the page they are on.
+- People who had left were still in the list when the window opened again.
+- After a long sleep of the computer, sending gave up at once instead of trying again.
+- With a very low speed limit and many receivers, transfers broke off again and again.
+- Unfinished files of old transfers were only removed if BulkShare started while online.
+- Cancelling and trying again while a large folder was being read could send it twice.
+- Files kept waiting for a device that was forgotten or blocked. Now that ends it.
+- Received files went to the wrong place if the Downloads folder of Windows was moved.
+- Updating switched "Start with Windows" and the right-click menu on again. BulkShare also sees now if the Task Manager has switched it off.
+- The tray icon could stay empty if BulkShare started before the taskbar, and it was blurry on screens with scaling.
+- On small screens, the buttons at the bottom of the window could be cut off.
+- A profile picture could not be removed any more.
+- "Send again" forgot that the files went as a zip.
+- The page for phones closed after a short loss of the network.
+- Transfers that you cancel yourself no longer look like an error, and messages no longer contain numbers for programmers.
 - The sign of a failed transfer was pale and not quite in the middle. Now it is as strong as the one for success, also in lists.
 - Speed limits above about 4 MB per second sent much slower than the limit.
 - A device that does not answer any more stayed in the list of people nearby.

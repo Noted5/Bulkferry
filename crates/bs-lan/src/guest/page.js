@@ -80,10 +80,19 @@ const send = (file, id, progress) => new Promise((done) => {
   request.send(file);
 });
 
+// A phone that was asleep needs a moment until its network works again.
 async function status() {
-  const answer = await fetch("status");
-  if (!answer.ok) throw new Error("closed");
-  return answer.json();
+  for (let tries = 0; ; tries++) {
+    let answer = null;
+    try {
+      answer = await fetch("status");
+    } catch (error) {
+      if (tries === 5) throw error;
+    }
+    if (answer && !answer.ok) throw new Error("closed");
+    if (answer) return answer.json();
+    await wait(1000);
+  }
 }
 
 async function give(files) {

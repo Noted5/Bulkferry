@@ -12,6 +12,8 @@ const MENU_CLASS: &str = r"Software\Classes\CLSID\{7b0f4c52-9d1e-4c7a-8a53-2f6e1
 const MENU_ENTRY: &str = r"Software\Classes\AllFilesystemObjects\shell\BulkShare";
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_NAME: &str = "BulkShare";
+/// Where the Task Manager and the settings of Windows switch programs off.
+const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 
 fn beside(name: &str) -> PathBuf {
     std::env::current_exe().unwrap_or_default().with_file_name(name)
@@ -41,11 +43,18 @@ fn start_line() -> String {
 
 pub fn autostart() -> bool {
     let line = CURRENT_USER.open(RUN).and_then(|key| key.get_string(RUN_NAME));
-    line.is_ok_and(|line| line == start_line())
+    let switched_off = CURRENT_USER.open(APPROVED).and_then(|key| key.get_value(RUN_NAME));
+    // The first byte is odd then.
+    let switched_off = switched_off.is_ok_and(|value| value.first().is_some_and(|first| first & 1 == 1));
+    line.is_ok_and(|line| line == start_line()) && !switched_off
 }
 
 pub fn set_autostart(on: bool) -> Result<()> {
     let key = CURRENT_USER.create(RUN)?;
+    // The person decides here again, so an older choice elsewhere no longer counts.
+    if let Ok(approved) = CURRENT_USER.options().read().write().open(APPROVED) {
+        _ = approved.remove_value(RUN_NAME);
+    }
     if on {
         return key.set_string(RUN_NAME, start_line());
     }

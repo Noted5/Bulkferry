@@ -60,7 +60,7 @@ fn walk(disk: &Path, path: String, selected: bool, result: &mut Selection) {
     };
     let meta = match meta {
         Ok(meta) => meta,
-        Err(error) => return result.skipped.push((disk.to_owned(), error.to_string())),
+        Err(error) => return result.skipped.push((disk.to_owned(), crate::text::reason(&error))),
     };
     let modified = meta.modified().ok().map(crate::to_ms);
     if meta.is_file() {
@@ -75,7 +75,7 @@ fn walk(disk: &Path, path: String, selected: bool, result: &mut Selection) {
     } else if meta.is_dir() {
         let mut names: Vec<_> = match std::fs::read_dir(disk) {
             Ok(entries) => entries.flatten().map(|entry| entry.file_name()).collect(),
-            Err(error) => return result.skipped.push((disk.to_owned(), error.to_string())),
+            Err(error) => return result.skipped.push((disk.to_owned(), crate::text::reason(&error))),
         };
         names.sort();
         if names.is_empty() {

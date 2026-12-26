@@ -37,16 +37,16 @@ impl Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Lost(why) => write!(f, "The connection was lost ({why}). Check the network and send again"),
-            Self::Unreachable(why) => write!(
-                f,
-                "The device does not answer ({why}). Check that BulkShare runs there, is online, and that its firewall allows it"
+            // What the system says about it stays in the debug output. It helps nobody here.
+            Self::Lost(_) => f.write_str("The connection was lost. Check the network and send again"),
+            Self::Unreachable(_) => f.write_str(
+                "The device does not answer. Check that BulkShare runs there, is online, and that its firewall allows it",
             ),
             Self::Protocol(why) => write!(f, "The other device sent something unexpected: {why}"),
             Self::Declined(reason) => f.write_str(reason.text()),
             Self::Remote(why) => write!(f, "The other device stopped the transfer: {why}"),
             Self::Cancelled { by_other: true } => f.write_str("The other person cancelled the transfer"),
-            Self::Cancelled { by_other: false } => f.write_str("Cancelled"),
+            Self::Cancelled { by_other: false } => f.write_str(bs_core::history::CANCELLED),
             Self::WrongDevice => f.write_str("Another device answered at this address, so nothing was sent"),
             Self::AlreadyRunning => f.write_str("These files are already being sent to this device"),
             Self::Local(why) => f.write_str(why),

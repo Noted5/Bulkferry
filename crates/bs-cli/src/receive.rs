@@ -140,6 +140,12 @@ pub async fn run(options: Options) -> Result<bool, Problem> {
                         return Ok(false);
                     }
                 }
+                Some(Event::NotStarted { reason, .. }) => {
+                    println!("{reason}");
+                    if options.once {
+                        return Ok(false);
+                    }
+                }
                 Some(Event::Text { peer, body }) => {
                     println!("Text from {} ({}):\n{}", peer.name, show::standing(&peer.standing), show::plain(&body));
                     if options.once {

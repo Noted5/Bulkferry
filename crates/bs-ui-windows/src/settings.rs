@@ -113,16 +113,24 @@ impl Window {
     fn profile(&self, context: &Context) -> View {
         let look = &self.look;
         let settings = &self.state.settings;
-        let picture = bs_core::dirs::data_dir().map(|dir| dir.join("picture.jpg"));
-        let picture = picture.filter(|path| path.exists());
+        // Not by its path: Windows would keep showing the old one after a change.
+        let picture = bs_core::dirs::data_dir().and_then(|dir| std::fs::read(dir.join("picture.jpg")).ok());
+        let picture = picture.map(|bytes| Image::new().source_data(EncodedImage::new(bytes)));
         let words = context.callback(|text: std::rc::Rc<str>| Message::Field(text.to_string()));
         let field = look.field(&self.field, "Your name", "Your name", words);
         let choose = context.message(Message::Pick(Pick::Picture));
+        let mut links: Vec<View> = vec![look.link("Choose picture", "Choose picture", choose).into()];
+        if picture.is_some() {
+            let remove = context.message(Message::NoPicture);
+            links.push(look.link("Remove", "Remove the picture", remove).into());
+        }
         let face = StackPanel::new().spacing(8.0).children((
-            look.face(&settings.name, picture.as_deref(), 84.0)
+            look.face(&settings.name, picture, 84.0)
                 .horizontal_alignment(HorizontalAlignment::Center),
-            look.link("Choose picture", "Choose picture", choose)
-                .horizontal_alignment(HorizontalAlignment::Center),
+            StackPanel::new()
+                .orientation(Orientation::Horizontal)
+                .horizontal_alignment(HorizontalAlignment::Center)
+                .children(links),
         ));
         let hide: fn(&mut Settings) = |settings| settings.anonymous = !settings.anonymous;
         let anonymous = look.toggle(

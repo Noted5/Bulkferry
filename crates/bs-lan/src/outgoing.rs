@@ -271,7 +271,7 @@ impl Job {
             accepted: None,
             resumed: 0,
             best: 0,
-            gained: Instant::now(),
+            lost: None,
         };
         let mut pause = 1;
         let result = loop {
@@ -282,7 +282,9 @@ impl Job {
             };
             let lost = matches!(error, Error::Lost(_) | Error::Unreachable(_));
             // Before the first yes, a break simply ends the attempt. Asking twice would be confusing.
-            if !lost || state.accepted.is_none() || state.gained.elapsed() > self.node.retry_for {
+            // Counted from the first break without progress since then. A computer that was asleep gets the whole time.
+            let since = *state.lost.get_or_insert_with(Instant::now);
+            if !lost || state.accepted.is_none() || since.elapsed() > self.node.retry_for {
                 break Err(error);
             }
             if state.best > before {
@@ -304,7 +306,7 @@ impl Job {
     fn write_history(&self, peer: &Peer, result: &Result<Report, Error>) {
         let problem = match result {
             Ok(report) if report.failed.is_empty() => None,
-            Ok(report) => Some(format!("{} files did not arrive", report.failed.len())),
+            Ok(report) => Some(format!("{} did not arrive", bs_core::text::files(report.failed.len()))),
             Err(error) => Some(error.to_string()),
         };
         self.node.write_history(Entry {
@@ -326,6 +328,7 @@ impl Job {
                 .as_ref()
                 .map_or(self.progress.borrow().bytes, |report| report.bytes),
             sources: self.selected.clone(),
+            zip: self.files.zip,
             folder: None,
             problem,
         });
@@ -413,7 +416,6 @@ impl Job {
             state.accepted = Some(Instant::now());
             self.node.remember(peer);
         }
-        state.gained = Instant::now();
         let Accept {
             token,
             files: accepted,
@@ -497,7 +499,7 @@ impl Job {
     fn note(&self, bytes: u64, state: &mut Attempt) {
         if bytes > state.best {
             state.best = bytes;
-            state.gained = Instant::now();
+            state.lost = None;
         }
         self.progress.send_modify(|p| p.bytes = bytes);
     }
@@ -568,7 +570,8 @@ struct Attempt {
     resumed: u64,
     /// Most bytes the other side has confirmed.
     best: u64,
-    gained: Instant,
+    /// When the connection broke, until something new arrives.
+    lost: Option<Instant>,
 }
 
 /// Decides when another connection is worth it.
@@ -835,7 +838,7 @@ impl Reader<'_> {
                 Ok(false) => return,
                 Err(error) => {
                     if self.queue.give_up(id) {
-                        _ = self.skip.send((id, error.to_string()));
+                        _ = self.skip.send((id, bs_core::text::reason(&error)));
                     }
                 }
             }

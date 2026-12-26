@@ -5,7 +5,6 @@ use crate::motion::{self, spring};
 use crate::system;
 use bs_core::kind::Kind;
 use bs_ipc::Person;
-use std::path::Path;
 use windows_reactor::*;
 
 // The name after # is the family alone. Windows 10 does not find "Inter Medium".
@@ -88,6 +87,15 @@ const LIGHT: Look = Look {
     alarm: hex(0xD92D20),
     still: false,
 };
+
+/// How a transfer ended.
+#[derive(Clone, Copy, PartialEq)]
+pub enum End {
+    Good,
+    Bad,
+    /// Somebody here wanted it to end, so nothing is wrong.
+    Stopped,
+}
 
 impl Look {
     pub fn new(dark: bool) -> Self {
@@ -517,12 +525,16 @@ impl Look {
     }
 
     pub fn avatar(&self, person: &Person, size: f64) -> Border {
-        self.face(&person.name, person.picture.as_deref(), size)
+        let picture = person.picture.as_deref();
+        self.face(
+            &person.name,
+            picture.and_then(|path| Image::new().source_file(path).ok()),
+            size,
+        )
     }
 
-    pub fn face(&self, name: &str, picture: Option<&Path>, size: f64) -> Border {
+    pub fn face(&self, name: &str, image: Option<Image>, size: f64) -> Border {
         let first = name.trim().chars().next().map(|first| first.to_uppercase().to_string());
-        let image = picture.and_then(|path| Image::new().source_file(path).ok());
         let content: View = match image {
             Some(image) => image.width(size).height(size).stretch(Stretch::UniformToFill).into(),
             None => text(first.unwrap_or_default(), size * 0.4, MEDIUM, self.text)
@@ -583,22 +595,38 @@ impl Look {
     }
 
     /// A round mark for the end of a transfer.
-    pub fn mark(&self, good: bool, above: f64) -> View {
-        let mark = if good {
+    pub fn mark(&self, end: End, above: f64) -> View {
+        let round = |color| {
             Border::new()
                 .width(72.0)
                 .height(72.0)
                 .corner_radius(36.0)
-                .background(self.on)
-                .content(icon("\u{E73E}", 30.0, self.on_text))
-        } else {
-            self.alarm(true)
+                .background(color)
         };
-        let mark = mark.horizontal_alignment(HorizontalAlignment::Center);
-        let phases = if good { motion::LAND } else { motion::SHAKE };
+        let (mark, phases) = match end {
+            End::Good => (
+                round(self.on).content(icon("\u{E73E}", 30.0, self.on_text)),
+                motion::LAND,
+            ),
+            End::Bad => (self.alarm(true), motion::SHAKE),
+            End::Stopped => {
+                let sign = Border::new()
+                    .width(20.0)
+                    .height(20.0)
+                    .corner_radius(5.0)
+                    .background(self.quiet)
+                    .horizontal_alignment(HorizontalAlignment::Center)
+                    .vertical_alignment(VerticalAlignment::Center);
+                (round(self.pressed).content(sign), motion::JOIN)
+            }
+        };
         Border::new()
             .margin(Thickness::new(0.0, above, 0.0, 6.0))
-            .content(motion::play(phases, self.still, mark))
+            .content(motion::play(
+                phases,
+                self.still,
+                mark.horizontal_alignment(HorizontalAlignment::Center),
+            ))
             .into()
     }
 

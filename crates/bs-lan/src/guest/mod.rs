@@ -459,6 +459,7 @@ impl Room {
             files: files().count(),
             bytes: files().map(|file| file.size).sum(),
             sources: self.selected.clone(),
+            zip: false,
             folder: None,
             problem: None,
         });

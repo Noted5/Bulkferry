@@ -2,5 +2,5 @@
 mod resources;
 
 fn main() {
-    resources::add_resources("bulkshare_menu.dll", "BulkShare right-click entry");
+    resources::add_resources("bulkshare_menu.dll", "BulkShare right-click entry", None);
 }
