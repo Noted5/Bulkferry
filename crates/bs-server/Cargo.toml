@@ -26,6 +26,7 @@ hyper = { version = "1.13", features = ["http1", "server"] }
 hyper-util = { version = "0.1.22", features = ["server-graceful", "service", "tokio"] }
 ipnet = { version = "2.12", features = ["serde"] }
 jiff.workspace = true
+qrcodegen = "1.8"
 serde.workspace = true
 serde_json.workspace = true
 sqlx = { version = "0.9", default-features = false, features = ["derive", "runtime-tokio", "sqlite-bundled"] }

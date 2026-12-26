@@ -4,7 +4,9 @@ What gets built, in which order, and how we know a step is finished. The full sp
 
 ## Where we are
 
-**M3, the server core, is built and tested in Docker on a PC.** A 10 GB upload survived two kills of the server, and expired links disappear from the disk. See the [results of M3](m3-results.md). It has only an API. The website is M4, which comes next.
+**The core of M4, the website, is built.** Setup, upload, the live page for visitors, links, account and settings work in Chrome on desktop and phone sizes. See the [results of M4](m4-results.md). Its extra features come next: F1, F4, F6, F7, F8, F13, F22, F24, F46 and F48.
+
+**M3, the server core, is built and tested in Docker on a PC.** A 10 GB upload survived two kills of the server, and expired links disappear from the disk. See the [results of M3](m3-results.md).
 
 **The core of M2 is built and tested on Windows 11 and Windows 10**: agent, window, right-click entry, notifications, sounds and settings. Transfers with the Mac work in both directions. See the [results of M2](m2-results.md). Its extra features are built too: texts, history, speed limit and several receivers (F29 to F32), guests with a browser (F34), waiting files (F35), the shortcut (F36), rules for folders (F38), quiet mode (F39), the connection check (F42) and waking (F43).
 

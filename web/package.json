@@ -1,0 +1,26 @@
+{
+  "name": "bulkshare-web",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w apps/server",
+    "build": "npm run build -w apps/server",
+    "check": "tsc -p tsconfig.json && oxlint",
+    "test": "playwright test -c apps/server"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "oxlint": "^1.99.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}

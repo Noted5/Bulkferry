@@ -70,6 +70,8 @@ CREATE TABLE shares (
     message TEXT NOT NULL DEFAULT '',
     sender TEXT NOT NULL DEFAULT '',
     password TEXT,
+    -- Visitors get one zip instead of single files
+    as_zip INTEGER NOT NULL DEFAULT 0,
     size INTEGER NOT NULL,
     upload_token BLOB,
     created INTEGER NOT NULL,

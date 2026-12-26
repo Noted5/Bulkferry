@@ -31,7 +31,9 @@ This copy does not update itself. The installer that `packaging\windows\release.
 
 Then right-click a file and choose **BulkShare**. On Windows 11 it is under **Show more options**.
 
-**The server** runs with Docker. It has no website yet, only an [API](docs/api.md), so for now it is for testing. See [Set up BulkShare Server](docs/setup-server.md).
+**The server** runs with Docker, for now only for testing. Then open `http://localhost:8080` and enter the setup code from the log. See [Set up BulkShare Server](docs/setup-server.md).
+
+![The upload page and the page that visitors see while an upload is running](docs/images/website.png)
 
 ```
 cd docker
@@ -44,6 +46,8 @@ docker compose logs
 - [Plan and milestones](docs/plan.md)
 - [Results of milestone 1: the transfer engine](docs/m1-results.md)
 - [Results of milestone 3: the server core](docs/m3-results.md)
+- [Results of milestone 4: the website](docs/m4-results.md)
+- [API of the server](docs/api.md)
 - [Local network protocol](docs/protocol-lan.md)
 - [Results of the first experiments](docs/experiments/README.md)
 - [Technical decisions](docs/decisions/)

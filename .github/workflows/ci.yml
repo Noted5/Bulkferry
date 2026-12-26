@@ -38,6 +38,26 @@ jobs:
       - if: runner.os == 'Windows'
         run: cargo test --release --workspace --locked --test windows_10
 
+  website:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run check
+      - run: npm run build
+      - run: npm audit --omit=dev
+      # The browser tests use the Chrome of the runner
+      - run: cargo build -p bs-server --locked
+      - run: npm test
+
   server-image:
     runs-on: ubuntu-latest
     steps:

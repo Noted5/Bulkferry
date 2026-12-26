@@ -2,6 +2,16 @@
 #   docker build -f docker/Dockerfile -t bulkshare-server .
 FROM --platform=$BUILDPLATFORM tonistiigi/xx:1.9.0 AS xx
 
+FROM --platform=$BUILDPLATFORM node:24-alpine AS web
+WORKDIR /src/web
+COPY web/package.json web/package-lock.json ./
+COPY web/packages/ui/package.json packages/ui/
+COPY web/apps/server/package.json apps/server/
+RUN npm ci --no-audit --no-fund
+COPY assets/sounds /src/assets/sounds
+COPY web ./
+RUN npm run build
+
 FROM --platform=$BUILDPLATFORM rust:1.100-alpine AS build
 COPY --from=xx / /
 RUN apk add --no-cache clang lld
@@ -12,6 +22,8 @@ WORKDIR /src
 COPY rust-toolchain.toml .
 RUN rustup toolchain install
 COPY . .
+# The website becomes part of the program.
+COPY --from=web /src/web/apps/server/dist web/apps/server/dist
 # The caches make the next build faster. Each platform has its own folder for results.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/target,id=bulkshare-$TARGETPLATFORM \

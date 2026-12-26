@@ -28,6 +28,11 @@ The libraries that BulkShare uses directly:
 | argon2 | Hashes of passwords | MIT or Apache-2.0 |
 | webauthn-rs | Passkeys | MPL-2.0, used unchanged. Its source is at https://github.com/kanidm/webauthn-rs |
 | crc32fast, fs4, ipnet | Checksums, free space and networks | MIT or Apache-2.0 |
+| React, Motion, Radix UI, get-nonce | The website of the server | MIT |
+| [Arc UI](https://uiarc.dev) v2, free components only | Look and controls of the website. The files are in `web/packages/ui/src/components/arc` | MIT |
+| Hugeicons, free icons | Icons of the website | MIT |
+| Geist, Inter | Fonts of the website | OFL-1.1 |
+| hash-wasm | Checksums in the browser | MIT |
 | winresource | Icon and version in the Windows programs, only while building | MIT |
 | windows-sys, rustix, xattr | Files on Windows, Linux and macOS | MIT or Apache-2.0 |
 

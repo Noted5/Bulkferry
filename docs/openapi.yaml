@@ -104,6 +104,31 @@ paths:
       responses:
         "200": { description: Done }
         default: { $ref: "#/components/responses/Error" }
+  /look/{which}:
+    parameters:
+      - { name: which, in: path, required: true, schema: { type: string, enum: [logo, background] } }
+    get:
+      summary: A picture of this server
+      security: []
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      summary: Change it. PNG, JPEG or WebP
+      description: Admins only.
+      security: [{ session: [] }]
+      requestBody:
+        content: { application/octet-stream: { schema: { type: string, format: binary } } }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Back to the one of BulkShare
+      description: Admins only.
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
   /invites/accept:
     post:
       summary: Create an account from an invitation
@@ -271,6 +296,7 @@ paths:
                 message: { type: string }
                 sender: { type: string }
                 anonymous: { type: boolean }
+                as_zip: { type: boolean, description: Visitors get one zip instead of single files }
                 password: { type: string }
                 lifetime: { type: [integer, "null"], description: Milliseconds or bytes. Null means no limit }
       responses:
@@ -623,6 +649,8 @@ components:
     Settings:
       type: object
       properties:
+        name: { type: string }
+        accent: { type: string, enum: [neutral, violet, blue, green, amber, orange, coral, rose] }
         public_url: { type: [string, "null"] }
         lan_url: { type: [string, "null"] }
         uploaders: { type: string, enum: [admin, users, anyone] }

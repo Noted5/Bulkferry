@@ -1,6 +1,6 @@
 # Set up BulkShare Server
 
-The server runs on any computer with Docker, on amd64 and arm64. **It has no website yet.** That comes with milestone 4. Until then it can only be used through its [API](api.md), so this guide is for testing.
+The server runs on any computer with Docker, on amd64 and arm64. There is no release yet, so for now you build it yourself, and this guide is for testing.
 
 ## Start
 
@@ -11,7 +11,7 @@ docker compose up -d
 docker compose logs
 ```
 
-The log shows a **setup code**. Whoever has it becomes the admin, so a stranger cannot claim a new server. A new code comes with every start until an admin exists.
+Open `http://localhost:8080`, or the address of that computer with `:8080`. The website asks for a **setup code**, which stands in the log. Whoever has it becomes the admin, so a stranger cannot claim a new server. A new code comes with every start until an admin exists.
 
 Everything that differs between computers goes into a file `docker/.env`. [`docker/.env.example`](../docker/.env.example) explains each line: port, folders, user, addresses.
 

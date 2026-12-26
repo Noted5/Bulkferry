@@ -529,6 +529,7 @@ dependencies = [
  "hyper-util",
  "ipnet",
  "jiff 0.2.46",
+ "qrcodegen",
  "serde",
  "serde_json",
  "sqlx",

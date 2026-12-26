@@ -5,6 +5,8 @@
 Caddyfile text eol=lf
 
 # Dockerfiles run on Linux
+*.svg text eol=lf
+web/** text=auto eol=lf
 Dockerfile text eol=lf
 *.dockerignore text eol=lf
 .env.example text eol=lf

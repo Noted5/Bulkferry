@@ -1,0 +1,6 @@
+.message { overflow-y: auto; max-height: 160px; overflow-wrap: anywhere; white-space: pre-line; }
+.size { font-variant-numeric: tabular-nums; }
+.center { text-align: center; }
+.between { display: flex; justify-content: space-between; gap: 12px; }
+.download { display: grid; flex: none; width: 44px; height: 44px; border-radius: var(--radius-control); color: var(--text-secondary); place-items: center; transition: background-color var(--duration-fast) var(--ease-standard); }
+.download:hover { background: var(--surface-muted); color: var(--foreground); }

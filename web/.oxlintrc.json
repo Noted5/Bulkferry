@@ -1,0 +1,5 @@
+{
+  "plugins": ["react", "typescript", "jsx-a11y"],
+  "rules": { "react/rules-of-hooks": "error", "react/exhaustive-deps": "error", "jsx-a11y/prefer-tag-over-role": "off", "jsx-a11y/no-autofocus": "off", "no-empty-pattern": "off" },
+  "ignorePatterns": ["**/dist", "packages/ui/src/components/arc"]
+}

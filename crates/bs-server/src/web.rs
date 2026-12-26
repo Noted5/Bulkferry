@@ -125,6 +125,9 @@ pub fn changes_something(method: &Method) -> bool {
     !matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS)
 }
 
+/// What pages may load. The pages of the website add to it, see `pages.rs`.
+pub const PROTECTION: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+
 pub async fn guard(app: S, ConnectInfo(peer): ConnectInfo<SocketAddr>, mut request: Request, next: Next) -> Response {
     let visitor = Visitor::new(peer.ip(), request.headers(), &app.config.proxies);
     // The health check comes from inside the container and has to work always.
@@ -145,10 +148,7 @@ pub async fn guard(app: S, ConnectInfo(peer): ConnectInfo<SocketAddr>, mut reque
     add(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
     add(header::REFERRER_POLICY, "no-referrer");
     add(header::X_FRAME_OPTIONS, "DENY");
-    add(
-        header::CONTENT_SECURITY_POLICY,
-        "default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
-    );
+    add(header::CONTENT_SECURITY_POLICY, PROTECTION);
     if api {
         add(header::CACHE_CONTROL, "no-store");
     }

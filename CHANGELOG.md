@@ -31,7 +31,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - A connection check that shows the real speed to a device, and whether both ends use cable or Wi-Fi. Also as `bs-cli check`.
 - Windows 10, with a script that fetches the small loader from Microsoft that it needs.
 - Movement that explains what changed: pages pop up from the main screen or glide in the direction of travel, switches spring, the progress bar glides, and the finish mark lands. None of it if animations are off in Windows.
-- **BulkShare Server, the core:** a Docker image for amd64 and arm64, and an API for links. It has no website yet.
+- **BulkShare Server, the core:** a Docker image for amd64 and arm64 with a website and an API for links.
+- **The website of the server,** for phones and desktops, light and dark: setup in three steps, upload files and folders, "Copy link" while the upload is still running, links with password and end date, account, and all settings for admins.
+- A page for visitors that shows the progress live, says when the files are ready, and reminds with a sound or a notification.
+- An upload in the browser goes on after a lost connection, and after a reload once the same files are chosen again.
+- Name, accent colour, logo and background picture of the server can be changed.
 - Uploads in parts that continue after a lost connection, a restart or a crash. The link exists from the start and shows the progress.
 - Links with a password and an end date. The files disappear from the disk within a minute after the end. Downloads can be resumed, also for the zip of all files.
 - Accounts with roles, limits and invitations, passkeys, authenticator apps with recovery codes, and API keys for scripts.

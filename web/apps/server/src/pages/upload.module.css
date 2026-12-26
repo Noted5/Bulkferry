@@ -1,0 +1,12 @@
+/* The faces inside bring their own space. */
+.flush { margin: calc(-1 * clamp(18px, 5vw, 28px)); }
+.center { display: flex; justify-content: center; }
+.between { display: flex; justify-content: space-between; gap: 12px; }
+.option { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; font-weight: 500; }
+.clip { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+.password { display: grid; align-items: end; gap: 8px; grid-template-columns: minmax(0, 1fr) auto; }
+.link { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-control); padding: 6px 6px 6px 14px; }
+.link a { color: var(--foreground); text-underline-offset: 3px; }
+.link > :last-child { flex: none; }
+.offline { display: inline-flex; align-items: center; gap: 6px; }
+.unfinished { display: grid; min-width: 0; gap: var(--space-3); border: 1px solid var(--border); border-radius: max(6px, calc(var(--radius-surface) - 10px)); padding: var(--space-4); }

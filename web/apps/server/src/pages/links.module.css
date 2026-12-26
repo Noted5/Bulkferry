@@ -1,0 +1,9 @@
+.row { display: flex; min-width: 0; align-items: center; gap: 10px; padding-right: 8px; }
+.open { display: grid; min-width: 0; min-height: 64px; flex: 1 1 auto; align-content: center; gap: 3px; border: 0; border-radius: inherit; padding: 10px 4px 10px var(--space-4); background: none; color: inherit; cursor: pointer; font: inherit; letter-spacing: inherit; text-align: left; }
+.name { font-weight: 500; }
+.open:hover .name { text-decoration: underline; text-underline-offset: 3px; }
+.facts { display: flex; flex-wrap: wrap; gap: 0 14px; }
+.link { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 12px; }
+.link a { color: var(--foreground); text-underline-offset: 3px; }
+.link > :last-child { flex: none; }
+.label { font-weight: 500; }

@@ -46,6 +46,9 @@ pub async fn file(
     headers: HeaderMap,
 ) -> Result<Response> {
     let share = open(&app, &slug, &headers).await?;
+    if share.as_zip {
+        return Err(Fail::not_found());
+    }
     let file = share.file(&app, &id).await?;
     if file.quarantine.is_some() {
         return Err(Fail::forbidden("An admin of this server holds this file back"));
@@ -88,27 +91,14 @@ pub async fn all(
     }
     // Changes when a file is held back, so that a half download does not go on with another zip.
     let mut version = blake3::Hasher::new();
-    let folder = app.folder(&share.id);
-    let entries = files
-        .into_iter()
-        .map(|file| {
-            version.update(file.id.as_bytes());
-            zip::Entry {
-                path: folder.join(&file.id),
-                name: file.path,
-                size: file.size as u64,
-                crc: file.crc.unwrap_or_default() as u32,
-                modified: file.modified.unwrap_or(share.created),
-            }
-        })
-        .collect();
+    files.iter().for_each(|file| _ = version.update(file.id.as_bytes()));
+    let pieces = zip::layout(entries(&app, &share, &files));
     let title = bs_core::filename::local_name(if share.title.is_empty() {
         bs_core::PRODUCT_NAME
     } else {
         &share.title
     });
     let etag = format!("\"{}\"", &version.finalize().to_hex()[..32]);
-    let pieces = zip::layout(entries);
     let answer = Answer {
         app: app.0,
         share,
@@ -120,6 +110,26 @@ pub async fn all(
         file: None,
     };
     answer.send(&headers).await
+}
+
+fn entries(app: &App, share: &Share, files: &[File]) -> Vec<zip::Entry> {
+    let folder = app.folder(&share.id);
+    files
+        .iter()
+        .map(|file| zip::Entry {
+            path: folder.join(&file.id),
+            name: file.path.clone(),
+            size: file.size as u64,
+            crc: file.crc.unwrap_or_default() as u32,
+            modified: file.modified.unwrap_or(share.created),
+        })
+        .collect()
+}
+
+/// Known before the download, because nothing is compressed.
+pub fn zip_size(app: &App, share: &Share, files: &[File]) -> u64 {
+    let files: Vec<File> = files.iter().filter(|file| file.quarantine.is_none()).cloned().collect();
+    zip::layout(entries(app, share, &files)).iter().map(Piece::size).sum()
 }
 
 struct Answer {

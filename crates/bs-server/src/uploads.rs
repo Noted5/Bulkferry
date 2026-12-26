@@ -287,6 +287,12 @@ async fn receive(app: Arc<App>, share: String, place: Place, body: Body) -> Resu
     // Always wait for the writer. Only then may another try write at the same place.
     let written = writer.await.map_err(Fail::internal)?;
     if let Some(problem) = problem {
+        // The next try may start now. This one still reads what is on its way, or its answer would get lost.
+        drop(turn);
+        _ = tokio::time::timeout(Duration::from_millis(500), async {
+            while let Some(Ok(_)) = stream.next().await {}
+        })
+        .await;
         return Err(problem);
     }
     let written = written?;

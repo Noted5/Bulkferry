@@ -1,0 +1,69 @@
+:root {
+  --font-geist: "Geist Variable";
+  --font-inter: "Inter Variable";
+}
+
+/* White on the blue of Arc is a little too faint in the dark theme (4.5:1 is needed). */
+:root[data-theme="dark"]:where(:not([data-accent]), [data-accent="blue"]) { --accent: oklch(56% .19 258); }
+
+*, ::before, ::after { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  letter-spacing: var(--tracking-body);
+  line-height: var(--leading-body);
+  -webkit-text-size-adjust: 100%;
+}
+
+h1, h2, h3, p, ul, ol, dl, dd, figure { margin: 0; padding: 0; }
+ul, ol { list-style: none; }
+
+h1 { font-family: var(--font-display); font-size: min(var(--text-3xl), 1.75rem); font-weight: 500; letter-spacing: var(--tracking-display); line-height: 1.2; overflow-wrap: anywhere; text-wrap: balance; }
+h2 { font-size: var(--text-lg); font-weight: 500; }
+
+/* Where a page lies: in the middle, with room for the dock */
+.place {
+  display: grid;
+  min-width: 0;
+  align-content: center;
+  justify-items: center;
+  padding: 24px max(16px, env(safe-area-inset-right)) calc(32px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+}
+.place[data-dock] { padding-bottom: calc(120px + env(safe-area-inset-bottom)); }
+/* On a phone, the dock would cover the button that comes next. */
+@media (max-width: 640px) {
+  .place[data-busy] { row-gap: 48px; padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
+  .place[data-busy] > nav { position: relative; bottom: auto; left: auto; translate: none; }
+}
+.place[data-top] { align-content: start; }
+
+.quiet { color: var(--text-secondary); }
+.small { font-size: var(--text-xs); }
+.numbers { font-variant-numeric: tabular-nums; }
+.wrap { overflow-wrap: anywhere; }
+.cut { overflow: hidden; min-width: 0; text-overflow: ellipsis; white-space: nowrap; }
+.hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.lines { display: grid; min-width: 0; gap: 4px; }
+.fields { display: grid; min-width: 0; gap: var(--space-4); }
+.sections { display: grid; min-width: 0; gap: var(--space-10); }
+.section { display: grid; min-width: 0; gap: var(--space-3); }
+.actions { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.actions[data-end] { justify-content: flex-end; }
+.actions > [data-wide] { flex: 1 1 auto; }
+.head { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); }
+
+/* One bordered group with a line between its rows */
+.group { display: grid; min-width: 0; border: 1px solid var(--border); border-radius: max(6px, calc(var(--radius-surface) - 8px)); }
+.group > * + * { border-top: 1px solid var(--border-subtle); }
+.row { display: flex; min-width: 0; min-height: 56px; align-items: center; justify-content: space-between; gap: var(--space-4); padding: 10px var(--space-4); }
+.row > .lines { flex: 1 1 auto; }
+.row > :last-child:not(.lines) { flex: 0 0 auto; }
+
+@media (max-width: 560px) {
+  .row[data-stack] { flex-direction: column; align-items: stretch; gap: var(--space-2); }
+}

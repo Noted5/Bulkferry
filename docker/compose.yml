@@ -1,6 +1,8 @@
 # BulkShare Server in the local network, without encryption.
 # Start it with: docker compose up -d
 # The setup code for the first start is in the log: docker compose logs
+name: bulkshare
+
 services:
   bulkshare:
     image: bulkshare-server

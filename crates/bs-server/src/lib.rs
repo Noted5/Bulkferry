@@ -12,6 +12,7 @@ mod error;
 mod hub;
 mod limit;
 mod log;
+mod pages;
 mod passkeys;
 pub mod session;
 mod settings;
@@ -24,7 +25,6 @@ mod zip;
 
 pub use app::App;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, State};
-use axum::http::StatusCode;
 use axum::routing::{delete, get, patch, post, put};
 use axum::{Extension, Json, Router, middleware};
 pub use config::Config;
@@ -57,6 +57,13 @@ fn router(app: Arc<App>) -> Router {
         .route(
             "/session/passkey",
             post(passkeys::begin_sign_in).put(passkeys::finish_sign_in),
+        )
+        .route(
+            "/look/{which}",
+            get(pages::picture)
+                .put(pages::set_picture)
+                .delete(pages::remove_picture)
+                .layer(DefaultBodyLimit::max(6 << 20)),
         )
         .route("/invites/accept", post(users::accept))
         .route("/account", get(account::overview))
@@ -111,17 +118,8 @@ fn router(app: Arc<App>) -> Router {
         .nest("/api/v1", api)
         .route("/s/{slug}/file/{id}", get(downloads::file))
         .route("/s/{slug}/zip", get(downloads::all))
-        .route(
-            "/",
-            get(async || "BulkShare Server is running. Its website comes with the next version."),
-        )
-        .fallback(async || {
-            Fail::new(
-                StatusCode::NOT_FOUND,
-                "no_such_page",
-                "There is no page at this address",
-            )
-        })
+        .route("/s/{slug}", get(pages::share))
+        .fallback(pages::other)
         .layer(middleware::from_fn_with_state(app.clone(), web::guard))
         .with_state(app)
 }

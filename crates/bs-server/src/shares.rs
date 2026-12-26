@@ -54,6 +54,7 @@ pub struct Share {
     pub message: String,
     pub sender: String,
     pub password: Option<String>,
+    pub as_zip: bool,
     pub size: i64,
     pub upload_token: Option<Vec<u8>>,
     pub created: i64,
@@ -190,6 +191,8 @@ pub struct New {
     sender: String,
     #[serde(default)]
     anonymous: bool,
+    #[serde(default)]
+    as_zip: bool,
     password: Option<String>,
     #[serde(default, deserialize_with = "given")]
     lifetime: Option<Option<i64>>,
@@ -375,8 +378,8 @@ pub async fn create(app: S, Uploader(user): Uploader, visitor: Visitor, In(new):
     let (id, slug, token, now) = (crypt::id(), crypt::id(), crypt::token("bsu_"), now_ms());
     let mut tx = db::write(&app.db).await?;
     sqlx::query(
-        "INSERT INTO shares (id, slug, owner, status, title, message, sender, password, size, upload_token, created, active, lifetime)
-         VALUES (?, ?, ?, 'uploading', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO shares (id, slug, owner, status, title, message, sender, password, as_zip, size, upload_token, created, active, lifetime)
+         VALUES (?, ?, ?, 'uploading', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(&slug)
@@ -385,6 +388,7 @@ pub async fn create(app: S, Uploader(user): Uploader, visitor: Visitor, In(new):
     .bind(message(&new.message))
     .bind(sender)
     .bind(password)
+    .bind(new.as_zip)
     .bind(size)
     .bind(crypt::fingerprint(&token))
     .bind(now)
@@ -462,6 +466,7 @@ async fn public(app: &App, share: &Share) -> Result<Value> {
         "title": share.title,
         "message": share.message,
         "sender": share.sender,
+        "as_zip": share.as_zip,
         "size": share.size,
         "created": share.created,
         "ready": share.ready,
@@ -479,6 +484,9 @@ async fn public(app: &App, share: &Share) -> Result<Value> {
         } else {
             Value::Null
         };
+    }
+    if share.status == Status::Ready {
+        view["zip_size"] = crate::downloads::zip_size(app, share, &files).into();
     }
     view["files"] = files
         .iter()
@@ -639,6 +647,7 @@ struct Listed {
     share: Share,
     owner_name: Option<String>,
     files: i64,
+    first: Option<String>,
 }
 
 pub async fn list(app: S, user: User, visitor: Visitor, Query(search): Query<Search>) -> Result<Json<Value>> {
@@ -647,7 +656,8 @@ pub async fn list(app: S, user: User, visitor: Visitor, Query(search): Query<Sea
         return Err(Fail::forbidden("Only an admin can see the links of others"));
     }
     let shares: Vec<Listed> = sqlx::query_as(
-        "SELECT s.*, u.name AS owner_name, (SELECT count(*) FROM files WHERE share_id = s.id) AS files
+        "SELECT s.*, u.name AS owner_name, (SELECT count(*) FROM files WHERE share_id = s.id) AS files,
+                (SELECT path FROM files WHERE share_id = s.id ORDER BY position LIMIT 1) AS first
          FROM shares s LEFT JOIN users u ON u.id = s.owner
          WHERE (?1 OR s.owner = ?2) AND s.deleted IS NULL AND s.created < ?3
            AND (?4 = '' OR instr(lower(s.title), ?4) OR instr(s.slug, ?4)
@@ -663,10 +673,10 @@ pub async fn list(app: S, user: User, visitor: Visitor, Query(search): Query<Sea
     let base = app.base(&visitor);
     let shares: Vec<Value> = shares
         .into_iter()
-        .map(|Listed { share, owner_name, files }| {
+        .map(|Listed { share, owner_name, files, first }| {
             json!({
                 "id": share.id, "url": format!("{base}/s/{}", share.slug), "status": share.status, "title": share.title,
-                "sender": share.sender, "owner": owner_name, "files": files, "size": share.size,
+                "sender": share.sender, "owner": owner_name, "files": files, "first": first, "size": share.size,
                 "password": share.password.is_some(), "created": share.created, "expires": share.expires, "downloads": share.downloads,
             })
         })

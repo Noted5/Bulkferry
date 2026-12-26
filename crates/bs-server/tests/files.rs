@@ -205,14 +205,26 @@ async fn a_lost_connection_costs_one_part_and_a_second_try_takes_over() {
         .open("PUT", &path, Some(data.len()))
         .await;
     cut.write_all(&data[..MIB]).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
     drop(cut);
+    let view = format!("/api/v1/shares/{}", text(&share, "slug"));
+    let arrived = async |bytes: usize| {
+        for _ in 0..200 {
+            if admin.get(&view).await.ok()["received"] == bytes {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("{bytes} bytes did not arrive");
+    };
+    arrived(0).await;
     // Not gone, but silent, as after a change from Wi-Fi to mobile data
     let mut silent = admin
         .with("Part-Hash", &hash)
         .open("PUT", &path, Some(data.len()))
         .await;
     silent.write_all(&data[..MIB]).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    arrived(MIB).await;
     let parts = admin.get(&format!("/api/v1/uploads/{id}")).await.ok();
     assert_eq!(parts["parts"], json!([]), "half a part does not count");
 
@@ -506,5 +518,65 @@ async fn limits_and_hostile_names_are_refused_before_the_upload() {
         let long = json!({ "files": [{ "path": "a", "size": 1 }], "lifetime": lifetime });
         assert_eq!(admin.post("/api/v1/shares", long).await.code(), "invalid");
     }
+    stop(server).await;
+}
+
+#[tokio::test]
+async fn pages_pictures_and_links_that_are_one_zip() {
+    let root = tempfile::tempdir().unwrap();
+    let (server, stranger, admin) = ready(config(root.path())).await;
+    let share = small(&admin, json!({ "as_zip": true })).await;
+    let slug = text(&share, "slug");
+    let view = stranger.get(&format!("/api/v1/shares/{slug}")).await.ok();
+    let zip = stranger.get(&format!("/s/{slug}/zip")).await;
+    assert_eq!(
+        (&view["as_zip"], view["zip_size"].as_u64().unwrap()),
+        (&json!(true), zip.body.len() as u64)
+    );
+    assert_eq!(
+        stranger
+            .get(&format!("/s/{slug}/file/{}", file(&share, 0)))
+            .await
+            .status,
+        404
+    );
+
+    // Browsers get a page with the right status, programs an error they can read.
+    assert_eq!(stranger.get(&format!("/s/{slug}")).await.status, 200);
+    assert_eq!(stranger.get("/s/unknown").await.status, 404);
+    admin
+        .send("DELETE", &format!("/api/v1/shares/{}", text(&share, "id")), b"")
+        .await
+        .ok();
+    assert_eq!(stranger.get(&format!("/s/{slug}")).await.status, 410);
+    for (path, status) in [
+        ("/", 200),
+        ("/settings/storage", 200),
+        ("/nonsense", 404),
+        ("/../server.key", 404),
+    ] {
+        assert_eq!(stranger.get(path).await.status, status, "{path}");
+    }
+    assert_eq!(stranger.get("/api/v1/nonsense").await.code(), "no_such_page");
+
+    let png = b"\x89PNG\r\n\x1a\nand so on";
+    assert_eq!(stranger.send("PUT", "/api/v1/look/logo", png).await.status, 401);
+    assert_eq!(
+        admin
+            .send("PUT", "/api/v1/look/logo", b"<svg onload=alert(1)>")
+            .await
+            .code(),
+        "invalid"
+    );
+    assert_eq!(admin.send("PUT", "/api/v1/look/server.key", png).await.status, 404);
+    admin.send("PUT", "/api/v1/look/logo", png).await.ok();
+    assert!(stranger.get("/api/v1/session").await.ok()["logo"].is_i64());
+    let logo = stranger.get("/api/v1/look/logo").await;
+    assert_eq!(
+        (logo.header("content-type"), &logo.body[..]),
+        (Some("image/png"), &png[..])
+    );
+    admin.send("DELETE", "/api/v1/look/logo", b"").await.ok();
+    assert_eq!(stranger.get("/api/v1/look/logo").await.status, 404);
     stop(server).await;
 }

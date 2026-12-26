@@ -1,0 +1,498 @@
+import {
+  ArrowLeft01Icon,
+  ArrowRight01Icon,
+  CloudUploadIcon,
+  Archive03Icon,
+  Database01Icon,
+  Globe02Icon,
+  InformationCircleIcon,
+  LeftToRightListBulletIcon,
+  PaintBoardIcon,
+  Shield01Icon,
+  Clock01Icon,
+  UserMultipleIcon,
+} from "@hugeicons/core-free-icons";
+import { type ComponentType, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { api, explain, send } from "@/api";
+import { Alert } from "@/components/arc/alert/alert";
+import { Button } from "@/components/arc/button/button";
+import { ConfirmMorph } from "@/components/arc/confirm-morph/confirm-morph";
+import { Input } from "@/components/arc/input/input";
+import { Icon } from "@/components/arc/lib/icons";
+import { NumberField } from "@/components/arc/number-field/number-field";
+import { RadioCards } from "@/components/arc/radio-cards/radio-cards";
+import SegmentedControl from "@/components/arc/segmented-control/segmented-control";
+import { Skeleton } from "@/components/arc/skeleton/skeleton";
+import { Switch } from "@/components/arc/switch/switch";
+import { UsageMeter } from "@/components/arc/usage-meter/usage-meter";
+import { bytes, count, t } from "@/lang";
+import { Swap } from "@/parts/panel";
+import { useAction, useLoad } from "@/use";
+import { GB, Lifetime, Row, SizeField } from "~/parts";
+import { link, usePath } from "~/router";
+import { useServer } from "~/state";
+import { BackupSection } from "./backup";
+import { LogSection } from "./logs";
+import styles from "./settings.module.css";
+import { UsersSection } from "./users";
+
+export type Settings = {
+  name: string;
+  accent: string;
+  public_url: string | null;
+  lan_url: string | null;
+  uploaders: "admin" | "users" | "anyone";
+  anonymous: boolean;
+  default_lifetime: number | null;
+  max_lifetime: number | null;
+  max_share_size: number | null;
+  storage_limit: number | null;
+  free_percent: number;
+  type_rule: "all" | "except" | "only";
+  types: string[];
+  log_days: number;
+  log_addresses: boolean;
+};
+type Loaded = { settings: Settings; locked: string[]; warnings: string[] };
+
+const SECTIONS = [
+  { id: "appearance", icon: PaintBoardIcon, page: Appearance },
+  { id: "access", icon: CloudUploadIcon, page: Access },
+  { id: "limits", icon: Clock01Icon, page: Sharing },
+  { id: "storage", icon: Database01Icon, page: StorageSection },
+  { id: "network", icon: Globe02Icon, page: Network },
+  { id: "security", icon: Shield01Icon, page: Security },
+  { id: "users", icon: UserMultipleIcon, page: UsersSection },
+  { id: "logs", icon: LeftToRightListBulletIcon, page: LogSection },
+  { id: "backup", icon: Archive03Icon, page: BackupSection },
+  { id: "about", icon: InformationCircleIcon, page: About },
+] as const satisfies { id: string; icon: unknown; page: ComponentType }[];
+
+/** A list first, then one section. Deeper goes to the left, back to the right. */
+export function SettingsPage() {
+  const id = usePath().split("/")[2];
+  const section = SECTIONS.find((one) => one.id === id);
+  return (
+    <div className={styles.flush}>
+      <Swap id={section?.id ?? "all"} way={section ? 1 : -1}>
+        {section ? (
+          <>
+            <header className={styles.title}>
+              <a className={styles.back} aria-label={t("settings.title")} {...link("/settings")}>
+                <Icon icon={ArrowLeft01Icon} size={20} />
+              </a>
+              <h1>{t(`settings.${section.id}`)}</h1>
+            </header>
+            <section.page />
+          </>
+        ) : (
+          <>
+            <h1>{t("settings.title")}</h1>
+            <nav aria-label={t("settings.sections")}>
+              <ul className={styles.sections}>
+                {SECTIONS.map((one) => (
+                  <li key={one.id}>
+                    <a className={styles.section} {...link(`/settings/${one.id}`)}>
+                      <Icon icon={one.icon} size={20} />
+                      <span className="lines">
+                        <span className={styles.name}>{t(`settings.${one.id}`)}</span>
+                        <span className="quiet small">{t(`settings.${one.id}Hint`)}</span>
+                      </span>
+                      <Icon icon={ArrowRight01Icon} />
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </nav>
+          </>
+        )}
+      </Swap>
+    </div>
+  );
+}
+
+type Edit = { value: Settings; set: (some: Partial<Settings>) => void; locked: string[] };
+
+/** Loads the settings, lets a section change some of them, and saves on request. */
+function Editor({ children }: { children: (edit: Edit) => ReactNode }) {
+  const { reload } = useServer();
+  const loaded = useLoad<Loaded>("/admin/settings");
+  const [changes, setChanges] = useState<Partial<Settings>>({});
+  const save = useAction(async () => {
+    loaded.set(await api<Loaded>("PUT", "/admin/settings", { ...loaded.data?.settings, ...changes }));
+    setChanges({});
+    await reload();
+  });
+  if (loaded.error) return <Alert tone="danger" title={explain(loaded.error)} />;
+  if (!loaded.data) return <Skeleton label={t("common.loading")} lines={6} />;
+  const { settings, locked } = loaded.data;
+  const changed = Object.entries(changes).some(([name, value]) => JSON.stringify(settings[name as keyof Settings]) !== JSON.stringify(value));
+  return (
+    <form
+      className="fields"
+      onSubmit={(event) => {
+        event.preventDefault();
+        save.run();
+      }}
+    >
+      {children({
+        value: { ...settings, ...changes },
+        locked,
+        set: (some) => {
+          save.clear();
+          setChanges((before) => ({ ...before, ...some }));
+        },
+      })}
+      {!!save.error && <Alert tone="danger" title={explain(save.error)} />}
+      <div className="actions" data-end>
+        <Button type="submit" loading={save.busy} disabled={!changed}>
+          {t(save.done && !changed ? "common.saved" : "common.save")}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+const ACCENTS = ["neutral", "violet", "blue", "green", "amber", "orange", "coral", "rose"] as const;
+
+function Appearance() {
+  const { state } = useServer();
+  // Shows a colour at once, and takes it back if it is not saved.
+  useEffect(
+    () => () => {
+      document.documentElement.dataset.accent = state.accent;
+    },
+    [state.accent],
+  );
+  return (
+    <div className="sections">
+      <Editor>
+        {({ value, set }) => (
+          <>
+            <Input label={t("settings.name")} maxLength={40} value={value.name} onChange={(event) => set({ name: event.target.value })} />
+            <fieldset className={styles.accents}>
+              <legend>{t("settings.accent")}</legend>
+              {ACCENTS.map((accent) => (
+                <label key={accent} className={styles.accent} data-accent={accent}>
+                  <input
+                    type="radio"
+                    name="accent"
+                    checked={value.accent === accent}
+                    onChange={() => {
+                      document.documentElement.dataset.accent = accent;
+                      set({ accent });
+                    }}
+                  />
+                  <span className={styles.colour} aria-hidden="true" />
+                  {t(`settings.accent.${accent}`)}
+                </label>
+              ))}
+            </fieldset>
+          </>
+        )}
+      </Editor>
+      <div className="group">
+        <Picture which="logo" version={state.logo} />
+        <Picture which="background" version={state.background} />
+      </div>
+    </div>
+  );
+}
+
+function Picture({ which, version }: { which: "logo" | "background"; version: number | null }) {
+  const { reload } = useServer();
+  const input = useRef<HTMLInputElement>(null);
+  const save = useAction(async (file: File) => {
+    await send("PUT", `/look/${which}`, { raw: file, headers: { "content-type": "application/octet-stream" } });
+    await reload();
+  });
+  const remove = useAction(async () => {
+    await api("DELETE", `/look/${which}`);
+    await reload();
+  });
+  return (
+    <div>
+      <Row title={t(`settings.${which}`)} hint={t(`settings.${which}Hint`)} stack>
+        <div className="actions">
+          {version && <img className={styles.picture} src={`/api/v1/look/${which}?v=${version}`} alt="" />}
+          <Button variant="secondary" size="sm" loading={save.busy} onClick={() => input.current?.click()}>
+            {t("settings.pictureChoose")}
+          </Button>
+          {version && (
+            <Button variant="ghost" size="sm" loading={remove.busy} onClick={remove.run}>
+              {t("settings.pictureRemove")}
+              <span className="hidden"> {t(`settings.${which}`)}</span>
+            </Button>
+          )}
+          <input
+            ref={input}
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            hidden
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              if (file) save.run(file);
+            }}
+          />
+        </div>
+      </Row>
+      {!!save.error && (
+        <div className={styles.inside}>
+          <Alert tone="danger" title={explain(save.error)} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Access() {
+  const anonymous = useId();
+  return (
+    <Editor>
+      {({ value, set }) => (
+        <>
+          <RadioCards
+            aria-label={t("settings.uploaders")}
+            layout="list"
+            value={value.uploaders}
+            onValueChange={(uploaders) => set({ uploaders: uploaders as Settings["uploaders"] })}
+            options={(["admin", "users", "anyone"] as const).map((who) => ({
+              value: who,
+              label: t(`settings.uploaders.${who}`),
+              description: t(`settings.uploaders.${who}Hint`),
+            }))}
+          />
+          {value.uploaders === "anyone" && value.public_url && <Alert tone="warning" title={t("settings.uploaders.warning")} />}
+          <div className="group">
+            <Row title={t("settings.anonymous")} hint={t("settings.anonymousHint")} id={anonymous}>
+              <Switch aria-labelledby={anonymous} checked={value.anonymous} onCheckedChange={(on) => set({ anonymous: on })} />
+            </Row>
+          </div>
+        </>
+      )}
+    </Editor>
+  );
+}
+
+function Sharing() {
+  return (
+    <Editor>
+      {({ value, set }) => (
+        <>
+          <Lifetime label={t("settings.defaultLifetime")} value={value.default_lifetime} max={value.max_lifetime} onChange={(default_lifetime) => set({ default_lifetime })} />
+          <Lifetime label={t("settings.maxLifetime")} value={value.max_lifetime} foreverLabel={t("settings.noLimit")} onChange={(max_lifetime) => set({ max_lifetime })} />
+          <SizeField label={t("settings.maxShare")} description={t("settings.maxShareHint")} value={value.max_share_size} onChange={(max_share_size) => set({ max_share_size })} />
+          <div className="lines">
+            <span className={styles.name}>{t("settings.types")}</span>
+            <SegmentedControl
+              fullWidth
+              label={t("settings.types")}
+              value={value.type_rule}
+              onValueChange={(rule) => set({ type_rule: rule as Settings["type_rule"] })}
+              options={(["all", "except", "only"] as const).map((rule) => ({ value: rule, label: t(`settings.types.${rule}`) }))}
+            />
+          </div>
+          {value.type_rule !== "all" && <Types value={value.types} onChange={(types) => set({ types })} />}
+        </>
+      )}
+    </Editor>
+  );
+}
+
+function Types({ value, onChange }: { value: string[]; onChange: (types: string[]) => void }) {
+  const [text, setText] = useState(value.join(" "));
+  return (
+    <Input
+      label={t("settings.typesList")}
+      description={t("settings.typesListHint")}
+      autoCapitalize="none"
+      spellCheck={false}
+      value={text}
+      onChange={(event) => {
+        setText(event.target.value);
+        onChange(event.target.value.split(/[\s,;]+/).filter(Boolean));
+      }}
+    />
+  );
+}
+
+type Storage = {
+  disk: { total: number; free: number; promised: number; usable: number };
+  used: number;
+  links: number;
+  limit: number | null;
+  owners: { name: string | null; used: number; links: number }[];
+};
+
+function StorageSection() {
+  const storage = useLoad<Storage>("/admin/storage");
+  const { disk, used, owners } = storage.data ?? {};
+  const gb = (size: number) => Math.max(0, size) / GB;
+  return (
+    <div className="sections">
+      {!!storage.error && <Alert tone="danger" title={explain(storage.error)} />}
+      {disk && used !== undefined && owners && (
+        <section className="section">
+          <UsageMeter
+            label={t("settings.disk")}
+            unit=" GB"
+            limit={gb(disk.total)}
+            segments={[
+              { id: "links", label: t("settings.diskLinks"), value: gb(used - disk.promised) },
+              { id: "promised", label: t("settings.diskPromised"), value: gb(disk.promised) },
+              { id: "other", label: t("settings.diskOther"), value: gb(disk.total - disk.free - (used - disk.promised)) },
+            ]}
+          />
+          <p className="quiet">{disk.usable > 0 ? t("settings.diskRoom", { size: bytes(disk.usable) }) : t("settings.diskFull")}</p>
+          {owners.length > 0 && (
+            <ul className="group" aria-label={t("settings.owners")}>
+              {owners.map((owner) => (
+                <li key={owner.name ?? ""} className="row">
+                  <span className="cut">{owner.name ?? t("settings.ownerNone")}</span>
+                  <span className="quiet numbers">{t("users.uses", { links: count("links", owner.links), size: bytes(owner.used) })}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+      <Editor>
+        {({ value, set }) => (
+          <>
+            <SizeField label={t("settings.storageLimit")} description={t("settings.maxShareHint")} value={value.storage_limit} onChange={(storage_limit) => set({ storage_limit })} />
+            <NumberField label={t("settings.freePercent")} suffix="%" min={0} max={90} value={value.free_percent} onValueChange={(free_percent) => set({ free_percent })} />
+          </>
+        )}
+      </Editor>
+    </div>
+  );
+}
+
+function Network() {
+  const locked = (names: string[], name: "public_url" | "lan_url", hint: string) =>
+    names.includes(name) ? t("settings.locked", { name: `BULKSHARE_${name.toUpperCase()}` }) : hint;
+  return (
+    <Editor>
+      {({ value, set, locked: names }) => (
+        <>
+          <Input
+            label={t("settings.publicUrl")}
+            description={locked(names, "public_url", t("settings.publicUrlHint"))}
+            type="url"
+            placeholder="https://share.example.com"
+            disabled={names.includes("public_url")}
+            value={value.public_url ?? ""}
+            onChange={(event) => set({ public_url: event.target.value || null })}
+          />
+          <Input
+            label={t("settings.lanUrl")}
+            description={locked(names, "lan_url", t("settings.lanUrlHint"))}
+            type="url"
+            placeholder="http://192.168.1.10:8080"
+            disabled={names.includes("lan_url")}
+            value={value.lan_url ?? ""}
+            onChange={(event) => set({ lan_url: event.target.value || null })}
+          />
+        </>
+      )}
+    </Editor>
+  );
+}
+
+function Security() {
+  const addresses = useId();
+  return (
+    <div className="sections">
+      <Blocked />
+      <Editor>
+        {({ value, set }) => (
+          <>
+            <NumberField label={t("settings.logDays")} suffix={(days) => ` ${days === 1 ? "day" : "days"}`} min={1} max={3650} value={value.log_days} onValueChange={(log_days) => set({ log_days })} />
+            <div className="group">
+              <Row title={t("settings.logAddresses")} hint={t("settings.logAddressesHint")} id={addresses}>
+                <Switch aria-labelledby={addresses} checked={value.log_addresses} onCheckedChange={(on) => set({ log_addresses: on })} />
+              </Row>
+            </div>
+          </>
+        )}
+      </Editor>
+    </div>
+  );
+}
+
+function Blocked() {
+  const blocked = useLoad<{ blocked: { id: string; net: string; reason: string }[] }>("/admin/blocked");
+  const [net, setNet] = useState("");
+  const [reason, setReason] = useState("");
+  const add = useAction(async () => {
+    await api("POST", "/admin/blocked", { net, reason });
+    setNet("");
+    setReason("");
+    blocked.reload();
+  });
+  const list = blocked.data?.blocked ?? [];
+  return (
+    <section className="section" aria-labelledby="blocked">
+      <div className="lines">
+        <h2 id="blocked">{t("settings.blocked")}</h2>
+        <p className="quiet">{list.length ? t("settings.blockedHint") : t("settings.blockedNone")}</p>
+      </div>
+      {list.length > 0 && (
+        <div className="group">
+          {list.map((one) => (
+            <Row key={one.id} title={one.net} hint={one.reason}>
+              <ConfirmMorph
+                tone="neutral"
+                label={
+                  <>
+                    {t("account.remove")}
+                    <span className="hidden"> {one.net}</span>
+                  </>
+                }
+                prompt={t("account.removeAsk")}
+                confirmLabel={t("account.remove")}
+                cancelLabel={t("common.back")}
+                errorLabel={t("error.title")}
+                retryLabel={t("common.retry")}
+                onConfirm={() => api("DELETE", `/admin/blocked/${one.id}`).then(blocked.reload)}
+              />
+            </Row>
+          ))}
+        </div>
+      )}
+      <form
+        className={styles.pair}
+        onSubmit={(event) => {
+          event.preventDefault();
+          add.run();
+        }}
+      >
+        <Input label={t("settings.blockNet")} description={t("settings.blockNetHint")} value={net} onChange={(event) => setNet(event.target.value)} />
+        <Input label={t("settings.blockReason")} description={t("common.optional")} maxLength={200} value={reason} onChange={(event) => setReason(event.target.value)} />
+        <Button type="submit" variant="secondary" loading={add.busy} disabled={!net.trim()}>
+          {t("settings.blockAdd")}
+        </Button>
+      </form>
+      {!!add.error && <Alert tone="danger" title={explain(add.error)} />}
+    </section>
+  );
+}
+
+function About() {
+  const { state } = useServer();
+  return (
+    <div className="fields">
+      <p>
+        {t("brand.server")}, {t("settings.aboutVersion", { version: state.version }).toLowerCase()}
+      </p>
+      <p className="quiet">{t("settings.aboutPrivacy")}</p>
+      <p className="quiet">
+        {t("settings.aboutLicence")}{" "}
+        <a className={styles.link} href="https://github.com/Noted5/BulkShare" target="_blank" rel="noreferrer">
+          github.com/Noted5/BulkShare
+        </a>
+      </p>
+    </div>
+  );
+}

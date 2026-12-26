@@ -25,9 +25,26 @@ pub enum TypeRule {
     Only,
 }
 
+/// The accents of Arc UI
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Accent {
+    Neutral,
+    Violet,
+    Blue,
+    Green,
+    Amber,
+    Orange,
+    Coral,
+    Rose,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
+    /// Shown on every page
+    pub name: String,
+    pub accent: Accent,
     /// Used in links
     pub public_url: Option<String>,
     /// Tried first by apps at home
@@ -53,6 +70,8 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            name: bs_core::PRODUCT_NAME.into(),
+            accent: Accent::Blue,
             public_url: None,
             lan_url: None,
             uploaders: Uploaders::Users,
@@ -73,6 +92,10 @@ impl Default for Settings {
 impl Settings {
     /// Brings everything into one form, or says what is wrong.
     pub fn checked(mut self) -> Result<Self, String> {
+        self.name = crate::web::line(&self.name, 40);
+        if self.name.is_empty() {
+            self.name = bs_core::PRODUCT_NAME.into();
+        }
         self.public_url = self
             .public_url
             .filter(|u| !u.trim().is_empty())

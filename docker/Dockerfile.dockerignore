@@ -5,4 +5,7 @@
 !rust-toolchain.toml
 !crates
 !assets
+!web
 **/target
+**/node_modules
+**/dist

@@ -1,0 +1,7 @@
+.dock { isolation: isolate; position: fixed; z-index: 5; bottom: calc(16px + env(safe-area-inset-bottom)); left: 50%; display: flex; max-width: calc(100% - 24px); gap: 2px; border: 1px solid var(--border); border-radius: var(--radius-surface); padding: 6px; background: var(--surface-raised); box-shadow: var(--shadow-floating); translate: -50%; }
+.tab { position: relative; display: grid; min-width: 72px; min-height: 52px; align-content: center; justify-items: center; gap: 3px; border-radius: calc(var(--radius-surface) - 7px); padding: 6px 10px; color: var(--text-secondary); font-size: var(--text-xs); text-decoration: none; transition: color var(--duration-fast) var(--ease-standard); }
+.tab:hover, .tab[aria-current] { color: var(--foreground); }
+.tab[aria-current] > svg { color: var(--accent); }
+/* Below the names of all pages, so it hides none of them on its way. */
+.tab > :not(.active) { position: relative; z-index: 1; }
+.active { position: absolute; z-index: 0; inset: 0; border-radius: inherit; background: var(--surface-muted); }

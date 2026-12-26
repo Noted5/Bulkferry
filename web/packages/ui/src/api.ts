@@ -1,0 +1,127 @@
+import { has, t } from "@/lang";
+
+export class ApiError extends Error {
+  status: number;
+  code: string;
+  more: Record<string, unknown>;
+
+  constructor(status: number, code: string, message: string, more: Record<string, unknown> = {}) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.more = more;
+  }
+}
+
+/** Translated if the language file knows the code, otherwise the sentence of the server. */
+export function explain(error: unknown): string {
+  if (!(error instanceof ApiError)) return t("error.unknown");
+  const key = `error.${error.code}`;
+  return has(key) ? t(key) : error.message;
+}
+
+type Options = { body?: unknown; raw?: BodyInit; headers?: Record<string, string>; signal?: AbortSignal };
+
+let askPassword: (() => Promise<boolean>) | undefined;
+
+/** The website shows a dialog when the server wants the password again. */
+export function onPasswordNeeded(ask: () => Promise<boolean>) {
+  askPassword = ask;
+  return () => {
+    askPassword = undefined;
+  };
+}
+
+let signedOut: (() => void) | undefined;
+
+/** Called when the session has ended. */
+export function onSignedOut(tell: () => void) {
+  signedOut = tell;
+  return () => {
+    signedOut = undefined;
+  };
+}
+
+export async function send(method: string, path: string, options: Options = {}): Promise<Response> {
+  const { body, raw, headers, signal } = options;
+  let response: Response;
+  try {
+    response = await fetch(`/api/v1${path}`, {
+      method,
+      signal,
+      headers: { ...(body !== undefined && { "content-type": "application/json" }), ...headers },
+      body: body !== undefined ? JSON.stringify(body) : raw,
+    });
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    throw new ApiError(0, "offline", t("error.offline"));
+  }
+  if (response.ok) return response;
+  const { code, message, ...more } = await response
+    .json()
+    .then((answer) => answer.error)
+    .catch(() => ({ code: "unknown", message: t("error.unknown") }));
+  if (code === "sign_in") signedOut?.();
+  if (code === "confirm" && askPassword && (await askPassword())) return send(method, path, options);
+  throw new ApiError(response.status, code, message, more);
+}
+
+export const api = async <T>(method: string, path: string, body?: unknown): Promise<T> =>
+  (await send(method, path, { body })).json();
+
+export const get = <T>(path: string, signal?: AbortSignal): Promise<T> =>
+  send("GET", path, { signal }).then((response) => response.json());
+
+// What the server answers. The full description is in docs/openapi.yaml.
+
+export type Role = "admin" | "user";
+
+export type State = {
+  setup_needed: boolean;
+  user: { id: string; name: string; role: Role; limits: Limits } | null;
+  https: boolean;
+  warning: string | null;
+  passkeys: boolean;
+  version: string;
+  name: string;
+  accent: string;
+  logo: number | null;
+  background: number | null;
+  uploaders: "admin" | "users" | "anyone";
+  anonymous: boolean;
+  default_lifetime: number | null;
+  max_lifetime: number | null;
+  max_share_size: number | null;
+};
+
+export type Limits = { storage_limit: number | null; share_limit: number | null; lifetime_limit: number | null };
+
+export type SharedFile = {
+  id: string;
+  path: string;
+  size: number;
+  modified: number | null;
+  received?: number;
+  held_back?: boolean | string | null;
+};
+
+export type Status = "uploading" | "stalled" | "ready" | "expired" | "revoked" | "failed";
+
+export type Share = {
+  status: Status;
+  title: string;
+  message: string;
+  sender: string;
+  as_zip: boolean;
+  size: number;
+  zip_size?: number;
+  created: number;
+  ready: number | null;
+  expires: number | null;
+  received?: number;
+  speed?: number;
+  seconds_left?: number | null;
+  files: SharedFile[];
+};
+
+export type OwnShare = Share & { id: string; url: string; password: boolean; lifetime: number | null; downloads: number };
