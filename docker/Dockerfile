@@ -1,0 +1,32 @@
+# BulkShare Server for amd64 and arm64. Build it from the main folder of the repository:
+#   docker build -f docker/Dockerfile -t bulkshare-server .
+FROM --platform=$BUILDPLATFORM tonistiigi/xx:1.9.0 AS xx
+
+FROM --platform=$BUILDPLATFORM rust:1.100-alpine AS build
+COPY --from=xx / /
+RUN apk add --no-cache clang lld
+ARG TARGETPLATFORM
+RUN xx-apk add --no-cache gcc musl-dev
+WORKDIR /src
+# The compiler has the same version as everywhere else, whatever the image above contains.
+COPY rust-toolchain.toml .
+RUN rustup toolchain install
+COPY . .
+# The caches make the next build faster. Each platform has its own folder for results.
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/target,id=bulkshare-$TARGETPLATFORM \
+    xx-cargo build --release --locked -p bs-server --target-dir /target \
+    && cp "/target/$(xx-cargo --print-target-triple)/release/bulkshare-server" /bulkshare-server \
+    && xx-verify --static /bulkshare-server
+# Writable for any user, because PUID and PGID can be changed. New Docker volumes take this over.
+RUN mkdir -p /volumes/data /volumes/files && chmod 777 /volumes/data /volumes/files
+
+FROM scratch
+COPY --from=build /bulkshare-server /bulkshare-server
+COPY --from=build /volumes/ /
+USER 1000:1000
+WORKDIR /data
+VOLUME ["/data", "/files"]
+EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s CMD ["/bulkshare-server", "health"]
+ENTRYPOINT ["/bulkshare-server"]

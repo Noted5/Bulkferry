@@ -1,0 +1,155 @@
+//! Ends shares on time and removes their files. It works from the database alone,
+//! so a crash at any point only delays it until the next start.
+
+use crate::app::App;
+use crate::error::Result;
+use crate::log::Category;
+use crate::settings::DAY;
+use crate::shares::{Status, count};
+use bs_core::now_ms;
+use std::time::Duration;
+
+const EVERY: Duration = Duration::from_secs(20);
+const UNFINISHED_FOR: i64 = DAY;
+/// So long an old link can say that it is over.
+const REMEMBERED_FOR: i64 = 30 * DAY;
+const AUDIT_FOR: i64 = 365 * DAY;
+
+pub async fn run(app: &App) {
+    if let Err(e) = lost_files(app).await {
+        app.log(Category::System, format!("The files cannot be checked: {e:?}"))
+            .error()
+            .await;
+    }
+    loop {
+        if let Err(e) = round(app).await {
+            app.log(Category::System, format!("Cleaning up failed: {e:?}"))
+                .error()
+                .await;
+        }
+        tokio::select! {
+            () = app.stop.cancelled() => return,
+            () = app.tidy.notified() => {}
+            () = tokio::time::sleep(EVERY) => {}
+        }
+    }
+}
+
+pub async fn round(app: &App) -> Result<()> {
+    let now = now_ms();
+    let expired: Vec<String> = sqlx::query_scalar(
+        "UPDATE shares SET status = 'expired', ended = ?1 WHERE status = 'ready' AND expires <= ?1 RETURNING id",
+    )
+    .bind(now)
+    .fetch_all(&app.db)
+    .await?;
+    for id in &expired {
+        app.hub.changed(id);
+        app.log(Category::Share, "Link expired").share(id).await;
+    }
+    let candidates: Vec<String> = sqlx::query_scalar("SELECT id FROM shares WHERE status = 'uploading' AND active < ?")
+        .bind(now - UNFINISHED_FOR)
+        .fetch_all(&app.db)
+        .await?;
+    for id in candidates.iter().filter(|id| !app.hub.is_writing(id)) {
+        sqlx::query("UPDATE shares SET status = 'failed', ended = ? WHERE id = ? AND status = 'uploading'")
+            .bind(now)
+            .bind(id)
+            .execute(&app.db)
+            .await?;
+        app.hub.end(id);
+        app.log(
+            Category::Upload,
+            "An unfinished upload was given up after a day of silence",
+        )
+        .share(id)
+        .warning()
+        .await;
+    }
+
+    let over: Vec<(String, Status)> =
+        sqlx::query_as("SELECT id, status FROM shares WHERE deleted IS NULL AND status NOT IN ('uploading', 'ready')")
+            .fetch_all(&app.db)
+            .await?;
+    for (id, status) in over {
+        if status != Status::Expired && app.hub.is_writing(&id) {
+            app.hub.end(&id);
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        match tokio::fs::remove_dir_all(app.folder(&id)).await {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                app.log(Category::System, format!("Files of an old link cannot be deleted: {e}"))
+                    .error()
+                    .share(&id)
+                    .await;
+                continue;
+            }
+            _ => {}
+        }
+        // Files first, then the record. The other way round, a crash could leave files that nobody knows.
+        let mut tx = crate::db::write(&app.db).await?;
+        sqlx::query("DELETE FROM files WHERE share_id = ?")
+            .bind(&id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "UPDATE shares SET deleted = ?, title = '', message = '', sender = '', password = NULL, upload_token = NULL WHERE id = ?",
+        )
+        .bind(now_ms())
+        .bind(&id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        app.log(Category::Share, "The files were deleted").share(&id).await;
+    }
+
+    let settings = app.settings();
+    for (sql, before) in [
+        ("DELETE FROM shares WHERE deleted < ?", now - REMEMBERED_FOR),
+        ("DELETE FROM sessions WHERE expires < ?", now),
+        ("DELETE FROM invites WHERE expires < ?", now),
+        (
+            "DELETE FROM logs WHERE time < ?",
+            now - i64::from(settings.log_days) * DAY,
+        ),
+        ("DELETE FROM audit WHERE time < ?", now - AUDIT_FOR),
+    ] {
+        sqlx::query(sql).bind(before).execute(&app.db).await?;
+    }
+    app.limits.clean();
+    app.hub.clean();
+    Ok(())
+}
+
+/// After restoring a backup, links may point to files that are gone.
+async fn lost_files(app: &App) -> Result<()> {
+    let files: Vec<(String, String, i64)> = sqlx::query_as(
+        "SELECT s.id, f.id, f.size FROM files f JOIN shares s ON s.id = f.share_id WHERE s.status = 'ready' ORDER BY s.id",
+    )
+    .fetch_all(&app.db)
+    .await?;
+    let root = app.config.files.clone();
+    let mut lost: Vec<String> = tokio::task::spawn_blocking(move || {
+        let there = |(share, file, size): &(String, String, i64)| {
+            std::fs::metadata(root.join(share).join(file)).is_ok_and(|m| m.len() == *size as u64)
+        };
+        files
+            .into_iter()
+            .filter(|file| !there(file))
+            .map(|(share, ..)| share)
+            .collect()
+    })
+    .await
+    .map_err(crate::error::Fail::internal)?;
+    lost.dedup();
+    if lost.is_empty() {
+        return Ok(());
+    }
+    // An unplugged disk looks the same as deleted files, so nothing is thrown away here.
+    let message = format!(
+        "{} without files on the disk. Is the folder for uploads the right one?",
+        count(lost.len(), "link")
+    );
+    app.log(Category::System, message).error().await;
+    Ok(())
+}

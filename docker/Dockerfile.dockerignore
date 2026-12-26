@@ -1,0 +1,8 @@
+# Only what the server needs, so private files can never get into the image.
+*
+!Cargo.toml
+!Cargo.lock
+!rust-toolchain.toml
+!crates
+!assets
+**/target

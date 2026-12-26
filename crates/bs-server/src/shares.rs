@@ -1,0 +1,934 @@
+//! Shares: reserve, show, change, withdraw.
+
+use crate::app::{App, S};
+use crate::crypt;
+use crate::db;
+use crate::error::{Fail, Result};
+use crate::limit;
+use crate::log::Category;
+use crate::settings::Uploaders;
+use crate::uploads::PART_UNIT;
+use crate::users::{Anybody, Role, Scope, User};
+use crate::web::{self, In, Visitor, given};
+use axum::Json;
+use axum::extract::{FromRequestParts, Path, Query};
+use axum::http::request::Parts;
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{IntoResponse as _, Response};
+use bs_core::filename::SafePath;
+use bs_core::now_ms;
+use futures_util::Stream;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
+use std::convert::Infallible;
+use std::sync::Arc;
+use std::time::Duration;
+
+const MOST_FILES: usize = 20_000;
+/// An upload without a sign of life for this long is shown as interrupted.
+const STALLED_AFTER: i64 = 60_000;
+const SHORTEST: i64 = 60_000;
+/// Longer lists come with the first and the last event only.
+const FILES_IN_EVENTS: usize = 100;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, sqlx::Type)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(rename_all = "snake_case")]
+pub enum Status {
+    Uploading,
+    Ready,
+    Expired,
+    Revoked,
+    Failed,
+}
+
+#[derive(Clone, sqlx::FromRow)]
+pub struct Share {
+    pub id: String,
+    pub slug: String,
+    pub owner: Option<String>,
+    pub status: Status,
+    pub title: String,
+    pub message: String,
+    pub sender: String,
+    pub password: Option<String>,
+    pub size: i64,
+    pub upload_token: Option<Vec<u8>>,
+    pub created: i64,
+    pub active: i64,
+    pub lifetime: Option<i64>,
+    pub ready: Option<i64>,
+    pub expires: Option<i64>,
+    pub downloads: i64,
+}
+
+#[derive(Clone, sqlx::FromRow)]
+pub struct File {
+    pub id: String,
+    pub path: String,
+    pub size: i64,
+    pub modified: Option<i64>,
+    pub crc: Option<i64>,
+    pub downloads: i64,
+    pub quarantine: Option<String>,
+    /// In finished parts
+    pub stored: i64,
+}
+
+impl Share {
+    pub async fn by_id(app: &App, id: &str) -> Result<Self> {
+        let share = sqlx::query_as("SELECT * FROM shares WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&app.db)
+            .await?;
+        share.ok_or_else(Fail::not_found)
+    }
+
+    /// For visitors. A link that is over says so, but nothing about what was in it.
+    pub async fn by_slug(app: &App, slug: &str) -> Result<Self> {
+        let share: Option<Self> = sqlx::query_as("SELECT * FROM shares WHERE slug = ?")
+            .bind(slug)
+            .fetch_optional(&app.db)
+            .await?;
+        let share = share.ok_or_else(|| {
+            Fail::new(
+                StatusCode::NOT_FOUND,
+                "unknown_link",
+                "This link does not exist. Check it for typing mistakes",
+            )
+        })?;
+        let gone = |code, message| Err(Fail::new(StatusCode::GONE, code, message));
+        match share.status {
+            Status::Expired => gone("expired", "This link has expired"),
+            // The clean-up comes a moment later. The link ends on time.
+            Status::Ready if share.expires.is_some_and(|end| end <= now_ms()) => {
+                gone("expired", "This link has expired")
+            }
+            Status::Revoked => gone("revoked", "This link was withdrawn"),
+            Status::Failed => gone("failed", "The upload was never finished"),
+            Status::Uploading | Status::Ready => Ok(share),
+        }
+    }
+
+    pub async fn files(&self, app: &App) -> Result<Vec<File>> {
+        self.find(app, None).await
+    }
+
+    pub async fn file(&self, app: &App, id: &str) -> Result<File> {
+        self.find(app, Some(id)).await?.pop().ok_or_else(Fail::not_found)
+    }
+
+    async fn find(&self, app: &App, id: Option<&str>) -> Result<Vec<File>> {
+        Ok(sqlx::query_as(
+            "SELECT id, path, size, modified, crc, downloads, quarantine,
+                    CASE WHEN crc IS NOT NULL THEN size
+                         ELSE coalesce((SELECT sum(size) FROM parts WHERE file_id = files.id), 0) END AS stored
+             FROM files WHERE share_id = ?1 AND (?2 IS NULL OR id = ?2) ORDER BY position",
+        )
+        .bind(&self.id)
+        .bind(id)
+        .fetch_all(&app.db)
+        .await?)
+    }
+
+    fn unlocked_by(&self, app: &App) -> Option<String> {
+        // The hash is part of it, so a new password locks everybody out.
+        self.password
+            .as_ref()
+            .map(|hash| app.key.sign("share", &format!("{} {hash}", self.id)))
+    }
+
+    pub fn check_unlocked(&self, app: &App, headers: &HeaderMap) -> Result<()> {
+        let Some(expected) = self.unlocked_by(app) else {
+            return Ok(());
+        };
+        match web::cookie(headers, &cookie_name(&self.slug)) {
+            Some(cookie) if crypt::same(cookie.as_bytes(), expected.as_bytes()) => Ok(()),
+            _ => Err(Fail::new(
+                StatusCode::UNAUTHORIZED,
+                "locked",
+                "This link needs a password",
+            )),
+        }
+    }
+
+    /// The owner, an admin, or whoever holds the token of this upload.
+    pub fn check_uploader(&self, user: Option<&User>, headers: &HeaderMap) -> Result<()> {
+        if let (Some(token), Some(expected)) = (web::bearer(headers), &self.upload_token)
+            && crypt::same(&crypt::fingerprint(token), expected)
+        {
+            return Ok(());
+        }
+        self.check_owner(user.ok_or_else(Fail::sign_in)?, Scope::Upload)
+    }
+
+    /// Others learn nothing, not even that the share exists.
+    pub fn check_owner(&self, user: &User, scope: Scope) -> Result<()> {
+        if user.is_admin() || self.owner.as_ref() == Some(&user.id) {
+            user.may(scope)
+        } else {
+            Err(Fail::not_found())
+        }
+    }
+}
+
+fn cookie_name(slug: &str) -> String {
+    format!("bulkshare_{slug}")
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct New {
+    files: Vec<NewFile>,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    message: String,
+    #[serde(default)]
+    sender: String,
+    #[serde(default)]
+    anonymous: bool,
+    password: Option<String>,
+    #[serde(default, deserialize_with = "given")]
+    lifetime: Option<Option<i64>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewFile {
+    path: String,
+    size: i64,
+    modified: Option<i64>,
+}
+
+fn smallest(a: Option<i64>, b: Option<i64>) -> Option<i64> {
+    a.into_iter().chain(b).min()
+}
+
+/// `None` as a wish means "as usual", `Some(None)` "without an end".
+fn lifetime(app: &App, user: Option<&User>, wish: Option<Option<i64>>) -> Result<Option<i64>> {
+    let settings = app.settings();
+    let most = smallest(settings.max_lifetime, user.and_then(|u| u.lifetime_limit));
+    let wish = match wish {
+        None => return Ok(smallest(settings.default_lifetime, most)),
+        Some(wish) => wish,
+    };
+    if wish.is_some_and(|time| time < SHORTEST) {
+        return Err(Fail::invalid("A link has to work for at least one minute"));
+    }
+    match most {
+        Some(most) if wish.is_none_or(|time| time > most) => Err(Fail::invalid(format!(
+            "On this server, a link can work for at most {}",
+            duration(most)
+        ))
+        .with("max_lifetime", most)),
+        _ => Ok(wish),
+    }
+}
+
+fn duration(ms: i64) -> String {
+    let (count, unit) = match ms / 60_000 {
+        minutes if minutes >= 2880 => (minutes / 1440, "days"),
+        minutes if minutes >= 120 => (minutes / 60, "hours"),
+        minutes => (minutes, "minutes"),
+    };
+    format!("{count} {unit}")
+}
+
+async fn hash_share_password(password: Option<&str>) -> Result<Option<String>> {
+    match password {
+        None | Some("") => Ok(None),
+        Some(password) if password.chars().count() > 200 => {
+            Err(Fail::invalid("The password can have at most 200 characters"))
+        }
+        Some(password) => Ok(Some(crypt::hash_password(password).await)),
+    }
+}
+
+/// Somebody who may upload here. Decided before the list of files is read, which can be long.
+pub struct Uploader(Option<User>);
+
+impl FromRequestParts<Arc<App>> for Uploader {
+    type Rejection = Fail;
+
+    async fn from_request_parts(parts: &mut Parts, app: &Arc<App>) -> Result<Self> {
+        let Anybody(user) = Anybody::from_request_parts(parts, app).await?;
+        let visitor = Visitor::from_request_parts(parts, app).await?;
+        match (&user, app.settings().uploaders) {
+            (None, Uploaders::Anyone) => app.limits.count(limit::NEW_SHARE_ANYONE, &limit::who(visitor.ip))?,
+            (None, _) => return Err(Fail::sign_in()),
+            (Some(user), Uploaders::Admin) if user.role != Role::Admin => {
+                return Err(Fail::forbidden("Only admins can upload to this server"));
+            }
+            (Some(user), _) => {
+                user.may(Scope::Upload)?;
+                app.limits.count(limit::NEW_SHARE, &user.id)?;
+            }
+        }
+        Ok(Self(user))
+    }
+}
+
+pub async fn create(app: S, Uploader(user): Uploader, visitor: Visitor, In(new): In<New>) -> Result<Response> {
+    let settings = app.settings();
+    let named = web::line(&new.sender, 60);
+    let sender = match &user {
+        _ if new.anonymous => "Anonymous".into(),
+        _ if !named.is_empty() => named,
+        Some(user) => user.name.clone(),
+        None => "Anonymous".into(),
+    };
+    if sender == "Anonymous" && !settings.anonymous {
+        return Err(Fail::forbidden(
+            "This server does not allow anonymous uploads. Add your name",
+        ));
+    }
+    if new.files.is_empty() || new.files.len() > MOST_FILES {
+        return Err(Fail::invalid(format!(
+            "A link holds 1 to {MOST_FILES} files. Pack more of them into a zip file"
+        )));
+    }
+    let mut paths = HashSet::new();
+    let mut size: i64 = 0;
+    let mut files = Vec::with_capacity(new.files.len());
+    for file in &new.files {
+        let shown = web::line(&file.path, 200);
+        let path = SafePath::parse(&file.path).map_err(|e| Fail::invalid(format!("{shown}: {e}")))?;
+        if !settings.allows_type(path.file_name()) {
+            return Err(Fail::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "type_not_allowed",
+                format!("This server does not accept files like {shown}"),
+            ));
+        }
+        let path = path.parts().join("/");
+        size = Some(file.size)
+            .filter(|s| *s >= 0)
+            .and_then(|s| size.checked_add(s))
+            .ok_or_else(|| Fail::invalid("A file size is wrong"))?;
+        if !paths.insert(path.clone()) {
+            return Err(Fail::invalid(format!("{shown} is there twice")));
+        }
+        files.push((crypt::id(), path, file.size, file.modified));
+    }
+    let too_large = |code, message: String, limit: i64| {
+        Err(Fail::new(StatusCode::PAYLOAD_TOO_LARGE, code, message).with("limit", limit))
+    };
+    if let Some(limit) = smallest(settings.max_share_size, user.as_ref().and_then(|u| u.share_limit))
+        && size > limit
+    {
+        return too_large(
+            "too_large",
+            format!("This is too large. One link can hold {}", bytes(limit)),
+            limit,
+        );
+    }
+    let lifetime = lifetime(&app, user.as_ref(), new.lifetime)?;
+    let password = hash_share_password(new.password.as_deref()).await?;
+
+    // From here on one after the other, so that the free space is given away only once.
+    let _turn = app.reserving.lock().await;
+    let owner = user.as_ref().map(|u| u.id.clone());
+    let (all, own): (i64, i64) = sqlx::query_as(
+        "SELECT coalesce(sum(size), 0), coalesce(sum(size) FILTER (WHERE owner = ?), 0) FROM shares WHERE deleted IS NULL",
+    )
+    .bind(&owner)
+    .fetch_one(&app.db)
+    .await?;
+    if let Some(limit) = user.as_ref().and_then(|u| u.storage_limit)
+        && own + size > limit
+    {
+        return too_large(
+            "storage_full",
+            format!("Your storage is full: {} of {} are used", bytes(own), bytes(limit)),
+            limit,
+        );
+    }
+    if let Some(limit) = settings.storage_limit
+        && all + size > limit
+    {
+        return too_large(
+            "storage_full",
+            "The storage of this server is full. Older links have to end first".into(),
+            limit,
+        );
+    }
+    let disk = crate::admin::disk(&app).await?;
+    if size > disk.usable {
+        app.log(
+            Category::Upload,
+            "An upload was refused, because the disk is almost full",
+        )
+        .warning()
+        .user(owner.as_deref())
+        .await;
+        return Err(Fail::new(
+            StatusCode::INSUFFICIENT_STORAGE,
+            "disk_full",
+            format!("The server has room for {} more", bytes(disk.usable.max(0))),
+        )
+        .with("limit", disk.usable.max(0)));
+    }
+
+    let (id, slug, token, now) = (crypt::id(), crypt::id(), crypt::token("bsu_"), now_ms());
+    let mut tx = db::write(&app.db).await?;
+    sqlx::query(
+        "INSERT INTO shares (id, slug, owner, status, title, message, sender, password, size, upload_token, created, active, lifetime)
+         VALUES (?, ?, ?, 'uploading', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&id)
+    .bind(&slug)
+    .bind(&owner)
+    .bind(web::line(&new.title, 200))
+    .bind(message(&new.message))
+    .bind(sender)
+    .bind(password)
+    .bind(size)
+    .bind(crypt::fingerprint(&token))
+    .bind(now)
+    .bind(now)
+    .bind(lifetime)
+    .execute(&mut *tx)
+    .await?;
+    let mut answer = Vec::with_capacity(files.len());
+    for (position, (file, path, size, modified)) in files.iter().enumerate() {
+        sqlx::query("INSERT INTO files (id, share_id, position, path, size, modified) VALUES (?, ?, ?, ?, ?, ?)")
+            .bind(file)
+            .bind(&id)
+            .bind(position as i64)
+            .bind(path)
+            .bind(size)
+            .bind(modified)
+            .execute(&mut *tx)
+            .await?;
+        answer.push(json!({ "id": file, "path": path, "size": size }));
+    }
+    tx.commit().await?;
+    app.log(
+        Category::Upload,
+        format!("Upload started: {}, {}", count(files.len(), "file"), bytes(size)),
+    )
+    .share(&id)
+    .user(owner.as_deref())
+    .ip(visitor.ip)
+    .await;
+    let url = format!("{}/s/{slug}", app.base(&visitor));
+    let body = json!({
+        "id": id, "slug": slug, "url": url, "upload_token": token, "lifetime": lifetime,
+        "part_unit": PART_UNIT, "max_part_size": crate::uploads::MOST_PER_PART, "files": answer,
+    });
+    Ok((StatusCode::CREATED, Json(body)).into_response())
+}
+
+/// Several lines are fine here.
+fn message(text: &str) -> String {
+    text.chars()
+        .filter(|c| *c == '\n' || !c.is_control())
+        .take(2000)
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+pub fn bytes(size: i64) -> String {
+    let mut value = size as f64;
+    for unit in ["bytes", "KB", "MB", "GB"] {
+        if value < 1000.0 {
+            return if unit == "bytes" {
+                format!("{size} bytes")
+            } else {
+                format!("{value:.1} {unit}")
+            };
+        }
+        value /= 1000.0;
+    }
+    format!("{value:.1} TB")
+}
+
+pub fn count(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+}
+
+/// What visitors see.
+async fn public(app: &App, share: &Share) -> Result<Value> {
+    let files = share.files(app).await?;
+    let (writing, speed) = app.hub.progress(&share.id);
+    let stored = |file: &File| (file.stored + writing.get(&file.id).copied().unwrap_or(0) as i64).min(file.size);
+    let received: i64 = files.iter().map(stored).sum();
+    let mut view = json!({
+        "status": share.status,
+        "title": share.title,
+        "message": share.message,
+        "sender": share.sender,
+        "size": share.size,
+        "created": share.created,
+        "ready": share.ready,
+        "expires": share.expires,
+    });
+    if share.status == Status::Uploading {
+        if now_ms() - share.active > STALLED_AFTER && !app.hub.is_writing(&share.id) {
+            view["status"] = "stalled".into();
+        }
+        view["received"] = received.into();
+        view["speed"] = speed.into();
+        // Without a speed there is no honest answer.
+        view["seconds_left"] = if speed > 0 {
+            (((share.size - received) as u64).div_ceil(speed)).into()
+        } else {
+            Value::Null
+        };
+    }
+    view["files"] = files
+        .iter()
+        .map(|file| {
+            let mut entry = json!({ "id": file.id, "path": file.path, "size": file.size, "modified": file.modified });
+            if share.status == Status::Uploading {
+                entry["received"] = stored(file).into();
+            }
+            if file.quarantine.is_some() {
+                entry["held_back"] = true.into();
+            }
+            entry
+        })
+        .collect();
+    Ok(view)
+}
+
+pub async fn show(app: S, Path(slug): Path<String>, headers: HeaderMap) -> Result<Json<Value>> {
+    let share = Share::by_slug(&app, &slug).await?;
+    if share.check_unlocked(&app, &headers).is_err() {
+        return Ok(Json(json!({ "status": "locked" })));
+    }
+    public(&app, &share).await.map(Json)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Unlock {
+    password: String,
+}
+
+pub async fn unlock(app: S, visitor: Visitor, Path(slug): Path<String>, In(unlock): In<Unlock>) -> Result<Response> {
+    let share = Share::by_slug(&app, &slug).await?;
+    let Some(value) = share.unlocked_by(&app) else {
+        return Ok(Json(json!({ "ok": true })).into_response());
+    };
+    let who = format!("{} {}", limit::who(visitor.ip), share.id);
+    app.limits.count(limit::SHARE, &who)?;
+    app.limits.count(limit::SHARE_TOTAL, &share.id)?;
+    if !crypt::check_password(&unlock.password, share.password.as_deref()).await {
+        app.log(Category::Share, "Wrong password for a link")
+            .warning()
+            .share(&share.id)
+            .ip(visitor.ip)
+            .await;
+        return Err(Fail::new(
+            StatusCode::UNAUTHORIZED,
+            "wrong_password",
+            "The password is wrong",
+        ));
+    }
+    app.limits.forget(limit::SHARE, &who);
+    let cookie = web::set_cookie(&visitor, &cookie_name(&slug), &value, 24 * 3600);
+    Ok((cookie, Json(json!({ "ok": true }))).into_response())
+}
+
+/// Live progress. Ends when the share is ready or gone.
+pub async fn events(
+    app: S,
+    Path(slug): Path<String>,
+    headers: HeaderMap,
+) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>> {
+    let share = Share::by_slug(&app, &slug).await?;
+    share.check_unlocked(&app, &headers)?;
+    let changed = app.hub.watch(&share.id);
+    let stop = app.stop.clone();
+    let app = app.0;
+    let start = (changed, Value::Null, false);
+    let stream = futures_util::stream::unfold(start, move |(mut changed, mut last, mut over)| {
+        let (app, slug, stop) = (app.clone(), slug.clone(), stop.clone());
+        async move {
+            loop {
+                if over {
+                    return None;
+                }
+                if !last.is_null() {
+                    // At most one message a second. The slow tick notices an upload that went quiet.
+                    let next = async {
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                        _ = tokio::time::timeout(Duration::from_secs(10), changed.changed()).await;
+                    };
+                    tokio::select! { () = stop.cancelled() => return None, () = next => {} }
+                }
+                changed.mark_unchanged();
+                let (name, view) = match Share::by_slug(&app, &slug).await {
+                    Ok(share) => {
+                        over = share.status == Status::Ready;
+                        let mut view = public(&app, &share).await.ok()?;
+                        let many = view["files"]
+                            .as_array()
+                            .is_some_and(|files| files.len() > FILES_IN_EVENTS);
+                        if many && !over && !last.is_null() {
+                            view.as_object_mut()?.remove("files");
+                        }
+                        ("share", view)
+                    }
+                    Err(fail) => {
+                        over = true;
+                        ("over", json!({ "code": fail.code, "message": fail.message }))
+                    }
+                };
+                if view != last {
+                    let event = Event::default().event(name).data(view.to_string());
+                    last = view;
+                    return Some((Ok(event), (changed, last, over)));
+                }
+            }
+        }
+    });
+    Ok(Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(20))))
+}
+
+/// What the owner sees.
+async fn details(app: &App, visitor: &Visitor, share: &Share) -> Result<Value> {
+    let mut view = public(app, share).await?;
+    view["id"] = share.id.clone().into();
+    view["url"] = format!("{}/s/{}", app.base(visitor), share.slug).into();
+    view["password"] = share.password.is_some().into();
+    view["lifetime"] = share.lifetime.into();
+    view["downloads"] = share.downloads.into();
+    let files = share.files(app).await?;
+    for (entry, file) in view["files"].as_array_mut().into_iter().flatten().zip(files) {
+        entry["downloads"] = file.downloads.into();
+        entry["held_back"] = file.quarantine.into();
+    }
+    Ok(view)
+}
+
+/// Also for an upload that goes on after a break: which files, and how much of each is there.
+pub async fn show_own(
+    app: S,
+    Anybody(user): Anybody,
+    visitor: Visitor,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Json<Value>> {
+    let share = Share::by_id(&app, &id).await?;
+    if share.check_uploader(user.as_ref(), &headers).is_err() {
+        share.check_owner(&user.ok_or_else(Fail::sign_in)?, Scope::Read)?;
+    }
+    details(&app, &visitor, &share).await.map(Json)
+}
+
+#[derive(Deserialize)]
+pub struct Search {
+    #[serde(default)]
+    search: String,
+    /// For the next page: `created` of the last one
+    before: Option<i64>,
+    /// Admins only: the shares of everybody
+    #[serde(default)]
+    all: bool,
+}
+
+#[derive(sqlx::FromRow)]
+struct Listed {
+    #[sqlx(flatten)]
+    share: Share,
+    owner_name: Option<String>,
+    files: i64,
+}
+
+pub async fn list(app: S, user: User, visitor: Visitor, Query(search): Query<Search>) -> Result<Json<Value>> {
+    user.may(Scope::Read)?;
+    if search.all && !user.is_admin() {
+        return Err(Fail::forbidden("Only an admin can see the links of others"));
+    }
+    let shares: Vec<Listed> = sqlx::query_as(
+        "SELECT s.*, u.name AS owner_name, (SELECT count(*) FROM files WHERE share_id = s.id) AS files
+         FROM shares s LEFT JOIN users u ON u.id = s.owner
+         WHERE (?1 OR s.owner = ?2) AND s.deleted IS NULL AND s.created < ?3
+           AND (?4 = '' OR instr(lower(s.title), ?4) OR instr(s.slug, ?4)
+                OR EXISTS (SELECT 1 FROM files WHERE share_id = s.id AND instr(lower(path), ?4)))
+         ORDER BY s.created DESC LIMIT 100",
+    )
+    .bind(search.all)
+    .bind(&user.id)
+    .bind(search.before.unwrap_or(i64::MAX))
+    .bind(search.search.trim().to_lowercase())
+    .fetch_all(&app.db)
+    .await?;
+    let base = app.base(&visitor);
+    let shares: Vec<Value> = shares
+        .into_iter()
+        .map(|Listed { share, owner_name, files }| {
+            json!({
+                "id": share.id, "url": format!("{base}/s/{}", share.slug), "status": share.status, "title": share.title,
+                "sender": share.sender, "owner": owner_name, "files": files, "size": share.size,
+                "password": share.password.is_some(), "created": share.created, "expires": share.expires, "downloads": share.downloads,
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "shares": shares })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Change {
+    /// Milliseconds from now, or after the upload is finished. `null`: no end
+    #[serde(default, deserialize_with = "given")]
+    lifetime: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "given")]
+    password: Option<Option<String>>,
+}
+
+pub async fn change(
+    app: S,
+    user: User,
+    visitor: Visitor,
+    Path(id): Path<String>,
+    In(change): In<Change>,
+) -> Result<Json<Value>> {
+    let share = Share::by_id(&app, &id).await?;
+    share.check_owner(&user, Scope::Manage)?;
+    let own = share.owner.as_ref() == Some(&user.id);
+    let mut done = Vec::new();
+    if let Some(wish) = change.lifetime {
+        let time = lifetime(&app, Some(&user), Some(wish))?;
+        done.push("lifetime");
+        let changed = sqlx::query(
+            "UPDATE shares SET lifetime = ?1, expires = CASE status WHEN 'ready' THEN ?2 + ?1 END
+             WHERE id = ?3 AND (status = 'uploading' OR (status = 'ready' AND (expires IS NULL OR expires > ?2)))",
+        )
+        .bind(time)
+        .bind(now_ms())
+        .bind(&id)
+        .execute(&app.db)
+        .await?;
+        if changed.rows_affected() == 0 {
+            return Err(Fail::conflict(
+                "over",
+                "This link is over. Its files are gone, so it cannot work again",
+            ));
+        }
+    }
+    if let Some(password) = change.password {
+        let hash = hash_share_password(password.as_deref()).await?;
+        sqlx::query("UPDATE shares SET password = ? WHERE id = ?")
+            .bind(hash)
+            .bind(&id)
+            .execute(&app.db)
+            .await?;
+        done.push("password");
+    }
+    app.hub.changed(&id);
+    app.log(Category::Share, format!("Changed: {}", done.join(", ")))
+        .share(&id)
+        .user(Some(&user.id))
+        .ip(visitor.ip)
+        .await;
+    if !own {
+        app.audit(&user, &visitor, "share.change", &id, &done.join(", "))
+            .await?;
+    }
+    details(&app, &visitor, &Share::by_id(&app, &id).await?).await.map(Json)
+}
+
+/// Withdraws a link or cancels an upload. The files disappear at once.
+pub async fn withdraw(
+    app: S,
+    Anybody(user): Anybody,
+    visitor: Visitor,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Json<Value>> {
+    let share = Share::by_id(&app, &id).await?;
+    // The token of an upload may cancel it, but not take back a finished link.
+    if share.status != Status::Uploading || share.check_uploader(user.as_ref(), &headers).is_err() {
+        share.check_owner(user.as_ref().ok_or_else(Fail::sign_in)?, Scope::Manage)?;
+    }
+    let done = sqlx::query(
+        "UPDATE shares SET status = 'revoked', ended = ? WHERE id = ? AND status IN ('uploading', 'ready')",
+    )
+    .bind(now_ms())
+    .bind(&id)
+    .execute(&app.db)
+    .await?;
+    if done.rows_affected() == 1 {
+        app.hub.end(&id);
+        app.tidy.notify_one();
+        let message = if share.status == Status::Uploading {
+            "Upload cancelled"
+        } else {
+            "Link withdrawn"
+        };
+        app.log(Category::Share, message)
+            .share(&id)
+            .user(user.as_ref().map(|u| u.id.as_str()))
+            .ip(visitor.ip)
+            .await;
+        if let Some(admin) = user.filter(|u| u.is_admin() && share.owner.as_ref() != Some(&u.id)) {
+            app.audit(&admin, &visitor, "share.withdraw", &id, "").await?;
+        }
+    }
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// Parts of a file, from the first byte to the last, without a gap. Returns the checksum for zip files.
+pub fn whole(size: i64, parts: &[(i64, i64, i64)]) -> Option<u32> {
+    let mut hasher = crc32fast::Hasher::new();
+    let mut end = 0;
+    for (n, size, crc) in parts {
+        if n * PART_UNIT != end {
+            return None;
+        }
+        end += size;
+        hasher.combine(&crc32fast::Hasher::new_with_initial_len(*crc as u32, *size as u64));
+    }
+    (end == size).then(|| hasher.finalize())
+}
+
+pub async fn complete(
+    app: S,
+    Anybody(user): Anybody,
+    visitor: Visitor,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Json<Value>> {
+    let share = Share::by_id(&app, &id).await?;
+    share.check_uploader(user.as_ref(), &headers)?;
+    match share.status {
+        // The answer to the first try may have been lost.
+        Status::Ready => return details(&app, &visitor, &share).await.map(Json),
+        Status::Uploading => {}
+        _ => {
+            return Err(Fail::new(
+                StatusCode::GONE,
+                "over",
+                "This upload was cancelled or is too old",
+            ));
+        }
+    }
+    if !app.hub.close(&id) {
+        return Err(Fail::conflict(
+            "still_arriving",
+            "Some parts are still arriving. Finish them first",
+        ));
+    }
+    let result = finish(&app, &share).await;
+    app.hub.reopen(&id);
+    result?;
+    app.hub.changed(&id);
+    app.log(Category::Upload, format!("Upload finished: {}", bytes(share.size)))
+        .share(&id)
+        .user(share.owner.as_deref())
+        .ip(visitor.ip)
+        .await;
+    details(&app, &visitor, &Share::by_id(&app, &id).await?).await.map(Json)
+}
+
+async fn finish(app: &App, share: &Share) -> Result<()> {
+    let files = share.files(app).await?;
+    let rows: Vec<(String, i64, i64, i64)> = sqlx::query_as(
+        "SELECT p.file_id, p.n, p.size, p.crc FROM parts p JOIN files f ON f.id = p.file_id WHERE f.share_id = ? ORDER BY p.file_id, p.n",
+    )
+    .bind(&share.id)
+    .fetch_all(&app.db)
+    .await?;
+    let mut parts: HashMap<String, Vec<(i64, i64, i64)>> = HashMap::new();
+    for (file, n, size, crc) in rows {
+        parts.entry(file).or_default().push((n, size, crc));
+    }
+    let mut sums = Vec::with_capacity(files.len());
+    let mut missing = Vec::new();
+    for file in &files {
+        match whole(file.size, parts.get(&file.id).map_or(&[], Vec::as_slice)) {
+            Some(crc) => sums.push(crc),
+            None => missing.push(file.id.clone()),
+        }
+    }
+    if !missing.is_empty() {
+        let message = format!(
+            "{} not complete yet",
+            if missing.len() == 1 {
+                "One file is".into()
+            } else {
+                format!("{} files are", missing.len())
+            }
+        );
+        missing.truncate(100);
+        return Err(Fail::conflict("incomplete", message).with("files", missing));
+    }
+    let folder = app.folder(&share.id);
+    let expected: Vec<(String, u64)> = files.iter().map(|f| (f.id.clone(), f.size as u64)).collect();
+    tokio::task::spawn_blocking(move || -> Result<()> {
+        std::fs::create_dir_all(&folder)?;
+        for (id, size) in expected {
+            let path = folder.join(id);
+            if size == 0 {
+                std::fs::File::create(&path)?;
+            }
+            if std::fs::metadata(&path)?.len() != size {
+                return Err(Fail::internal("a stored file has the wrong size"));
+            }
+        }
+        Ok(())
+    })
+    .await
+    .map_err(Fail::internal)??;
+    let now = now_ms();
+    let mut tx = db::write(&app.db).await?;
+    for (file, crc) in files.iter().zip(sums) {
+        sqlx::query("UPDATE files SET crc = ? WHERE id = ?")
+            .bind(i64::from(crc))
+            .bind(&file.id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    // The time starts now, not when the upload began.
+    let done = sqlx::query(
+        "UPDATE shares SET status = 'ready', ready = ?1, active = ?1, expires = ?1 + lifetime WHERE id = ?2 AND status = 'uploading'",
+    )
+    .bind(now)
+    .bind(&share.id)
+    .execute(&mut *tx)
+    .await?;
+    if done.rows_affected() == 0 {
+        return Err(Fail::new(StatusCode::GONE, "over", "This upload was cancelled"));
+    }
+    sqlx::query("DELETE FROM parts WHERE file_id IN (SELECT id FROM files WHERE share_id = ?)")
+        .bind(&share.id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_is_whole_only_without_gaps() {
+        let data: Vec<u8> = (0..3 * PART_UNIT + 5).map(|i| (i % 251) as u8).collect();
+        let crc =
+            |range: std::ops::Range<i64>| i64::from(crc32fast::hash(&data[range.start as usize..range.end as usize]));
+        let size = data.len() as i64;
+        let first = (0, 2 * PART_UNIT, crc(0..2 * PART_UNIT));
+        let last = (2, PART_UNIT + 5, crc(2 * PART_UNIT..size));
+        assert_eq!(whole(size, &[first, last]), Some(crc32fast::hash(&data)));
+        assert_eq!(whole(size, &[first]), None);
+        assert_eq!(whole(size, &[last]), None);
+        assert_eq!(whole(0, &[]), Some(0));
+    }
+
+    #[test]
+    fn sizes_for_people() {
+        assert_eq!(bytes(999), "999 bytes");
+        assert_eq!(bytes(10_000_000_000), "10.0 GB");
+        assert_eq!(bytes(2_500_000_000_000), "2.5 TB");
+        assert_eq!(count(1, "file"), "1 file");
+    }
+}

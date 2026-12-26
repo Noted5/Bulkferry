@@ -1,0 +1,97 @@
+//! Slows down guessing. The counts live in memory, a restart forgets them.
+
+use crate::error::{Fail, Result};
+use axum::http::StatusCode;
+use std::collections::HashMap;
+use std::net::IpAddr;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+/// How often something may happen in a while.
+#[derive(Clone, Copy)]
+pub struct Rule(&'static str, u32, Duration);
+
+const QUARTER: Duration = Duration::from_secs(15 * 60);
+pub const LOGIN: Rule = Rule("login", 10, QUARTER);
+/// Against many addresses that guess for one account or share together
+pub const LOGIN_NAME: Rule = Rule("login name", 100, QUARTER);
+pub const SHARE: Rule = Rule("share", 10, QUARTER);
+pub const SHARE_TOTAL: Rule = Rule("share total", 200, QUARTER);
+pub const SETUP: Rule = Rule("setup", 10, QUARTER);
+pub const INVITE: Rule = Rule("invite", 20, QUARTER);
+pub const NEW_SHARE: Rule = Rule("new share", 600, QUARTER);
+pub const NEW_SHARE_ANYONE: Rule = Rule("new share anyone", 30, QUARTER);
+
+#[derive(Default)]
+pub struct Limits(Mutex<HashMap<Key, (Instant, u32)>>);
+
+/// The rule, and who it is about
+type Key = (&'static str, String);
+
+impl Limits {
+    /// Counts one try, or refuses it.
+    pub fn count(&self, rule: Rule, who: &str) -> Result<()> {
+        let Rule(name, most, span) = rule;
+        let now = Instant::now();
+        let mut counts = self.0.lock().unwrap();
+        let (start, count) = counts.entry((name, who.to_owned())).or_insert((now, 0));
+        if now.duration_since(*start) >= span {
+            (*start, *count) = (now, 0);
+        }
+        if *count >= most {
+            let wait = (span - now.duration_since(*start)).as_secs() + 1;
+            let message = format!("Too many tries. Wait {} minutes and try again", wait.div_ceil(60));
+            return Err(Fail::new(StatusCode::TOO_MANY_REQUESTS, "too_many", message).with("wait_seconds", wait));
+        }
+        *count += 1;
+        Ok(())
+    }
+
+    /// After a success, so that normal use never reaches the limit.
+    pub fn forget(&self, rule: Rule, who: &str) {
+        self.0.lock().unwrap().remove(&(rule.0, who.to_owned()));
+    }
+
+    pub fn clean(&self) {
+        self.0.lock().unwrap().retain(|_, (start, _)| start.elapsed() < QUARTER);
+    }
+}
+
+/// One customer often has a whole /64 of IPv6 addresses, so they count as one.
+pub fn who(ip: IpAddr) -> String {
+    match ip {
+        IpAddr::V4(ip) => ip.to_string(),
+        IpAddr::V6(ip) => {
+            let s = ip.segments();
+            format!("{:x}:{:x}:{:x}:{:x}::", s[0], s[1], s[2], s[3])
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refuses_after_the_limit_and_forgets_after_a_success() {
+        let limits = Limits::default();
+        for _ in 0..10 {
+            limits.count(LOGIN, "a").unwrap();
+        }
+        let refused = limits.count(LOGIN, "a").unwrap_err();
+        assert_eq!(refused.status, StatusCode::TOO_MANY_REQUESTS);
+        limits.count(LOGIN, "b").unwrap();
+        limits.count(SHARE, "a").unwrap();
+        limits.forget(LOGIN, "a");
+        limits.count(LOGIN, "a").unwrap();
+    }
+
+    #[test]
+    fn neighbours_in_ipv6_count_as_one() {
+        assert_eq!(
+            who("2001:db8:1:2::1".parse().unwrap()),
+            who("2001:db8:1:2:ffff::9".parse().unwrap())
+        );
+        assert_ne!(who("203.0.113.1".parse().unwrap()), who("203.0.113.2".parse().unwrap()));
+    }
+}

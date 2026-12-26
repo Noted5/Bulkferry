@@ -1,0 +1,638 @@
+openapi: 3.1.0
+info:
+  title: BulkShare Server
+  version: "1"
+  description: See docs/api.md for how an upload works. Times are milliseconds since 1970, sizes are bytes.
+servers:
+  - url: /api/v1
+paths:
+  /health:
+    get:
+      summary: Whether the server works
+      security: []
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /setup:
+    post:
+      summary: Create the first admin with the setup code from the log
+      security: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, name, password]
+              properties:
+                code: { type: string }
+                name: { type: string }
+                password: { type: string }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /session:
+    get:
+      summary: Who is signed in, and what this server allows
+      security: []
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      summary: Sign in
+      security: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, password]
+              properties:
+                name: { type: string }
+                password: { type: string }
+                code: { type: string }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Sign out
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /session/confirm:
+    post:
+      summary: Enter the password again before a sensitive change
+      security: [{ session: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: { type: string }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /session/passkey:
+    post:
+      summary: Begin to sign in with a passkey
+      security: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      summary: Finish it
+      security: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, credential]
+              properties:
+                id: { type: string }
+                credential: { type: object }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /invites/accept:
+    post:
+      summary: Create an account from an invitation
+      security: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, name, password]
+              properties:
+                token: { type: string }
+                name: { type: string }
+                password: { type: string }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /account:
+    get:
+      summary: The own account, its keys and second steps
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /account/password:
+    put:
+      summary: Change the password and sign out everywhere else
+      security: [{ session: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [old, new]
+              properties:
+                old: { type: string }
+                new: { type: string }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /account/authenticator:
+    post:
+      summary: Get a secret for an authenticator app
+      description: After the password was entered in the last 10 minutes.
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      summary: Add the app with its first code
+      description: After the password was entered in the last 10 minutes.
+      security: [{ session: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [proof, code]
+              properties:
+                proof: { type: string }
+                code: { type: string }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Remove the app
+      description: After the password was entered in the last 10 minutes.
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /account/recovery-codes:
+    post:
+      summary: Replace the recovery codes
+      description: After the password was entered in the last 10 minutes.
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /account/passkeys:
+    post:
+      summary: Begin to add a passkey
+      description: After the password was entered in the last 10 minutes.
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      summary: Finish it
+      description: After the password was entered in the last 10 minutes.
+      security: [{ session: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, name, credential]
+              properties:
+                id: { type: string }
+                name: { type: string }
+                credential: { type: object }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /account/passkeys/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    delete:
+      summary: Remove a passkey
+      description: After the password was entered in the last 10 minutes.
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /account/keys:
+    post:
+      summary: Create an API key. It is shown once
+      description: After the password was entered in the last 10 minutes.
+      security: [{ session: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, scopes]
+              properties:
+                name: { type: string }
+                scopes: { type: array, items: { type: string, enum: [upload, read, manage] } }
+                lifetime: { type: integer }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /account/keys/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    delete:
+      summary: Remove an API key
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /shares:
+    get:
+      summary: The own links, newest first
+      security: [{ session: [] }, { bearer: [] }]
+      parameters:
+        - { name: search, in: query, schema: { type: string } }
+        - { name: before, in: query, schema: { type: integer } }
+        - { name: all, in: query, schema: { type: boolean } }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      summary: Reserve a link. It works at once and shows the progress
+      security: [{ session: [] }, { bearer: [] }, {}]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [files]
+              properties:
+                files: { type: array, items: { $ref: "#/components/schemas/NewFile" } }
+                title: { type: string }
+                message: { type: string }
+                sender: { type: string }
+                anonymous: { type: boolean }
+                password: { type: string }
+                lifetime: { type: [integer, "null"], description: Milliseconds or bytes. Null means no limit }
+      responses:
+        "201": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /shares/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      summary: What visitors see. Here, id is the last part of the link
+      security: []
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      summary: Change the lifetime or the password
+      security: [{ session: [] }, { bearer: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                lifetime: { type: [integer, "null"], description: Milliseconds or bytes. Null means no limit }
+                password: { type: [string, "null"] }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Withdraw a link or cancel an upload
+      security: [{ session: [] }, { bearer: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /shares/{id}/details:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      summary: What the owner sees, also to continue an upload
+      security: [{ session: [] }, { bearer: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /shares/{id}/complete:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Check that everything arrived, and publish it
+      security: [{ session: [] }, { bearer: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /shares/{id}/unlock:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Enter the password of a link. Sets a cookie
+      security: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: { type: string }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /shares/{id}/events:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      summary: Live progress as Server-Sent Events
+      security: []
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /uploads/{file}:
+    parameters:
+      - { name: file, in: path, required: true, schema: { type: string } }
+    get:
+      summary: Which parts are stored
+      security: [{ session: [] }, { bearer: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /uploads/{file}/parts/{n}:
+    parameters:
+      - { name: file, in: path, required: true, schema: { type: string } }
+      - { name: n, in: path, required: true, schema: { type: integer } }
+    put:
+      summary: Send one part
+      security: [{ session: [] }, { bearer: [] }]
+      parameters:
+        - { name: Part-Hash, in: header, required: true, description: BLAKE3 hash of the part in hex, schema: { type: string } }
+      requestBody:
+        content: { application/octet-stream: { schema: { type: string, format: binary } } }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /admin/settings:
+    get:
+      summary: All settings
+      description: Admins only.
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      summary: Replace all settings
+      description: Admins only, after the password was entered in the last 10 minutes.
+      security: [{ session: [] }]
+      requestBody:
+        content: { application/json: { schema: { $ref: "#/components/schemas/Settings" } } }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /admin/storage:
+    get:
+      summary: Disk, use and limits
+      description: Admins only.
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /admin/logs:
+    get:
+      summary: The log, newest first
+      description: Admins only.
+      security: [{ session: [] }]
+      parameters:
+        - { name: level, in: query, schema: { type: string } }
+        - { name: category, in: query, schema: { type: string } }
+        - { name: share, in: query, schema: { type: string } }
+        - { name: user, in: query, schema: { type: string } }
+        - { name: search, in: query, schema: { type: string } }
+        - { name: before, in: query, schema: { type: integer } }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /admin/logs/live:
+    get:
+      summary: New entries as Server-Sent Events
+      description: Admins only.
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /admin/logs/export:
+    get:
+      summary: The log as CSV
+      description: Admins only.
+      security: [{ session: [] }]
+      parameters:
+        - { name: level, in: query, schema: { type: string } }
+        - { name: category, in: query, schema: { type: string } }
+        - { name: share, in: query, schema: { type: string } }
+        - { name: user, in: query, schema: { type: string } }
+        - { name: search, in: query, schema: { type: string } }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /admin/audit:
+    get:
+      summary: Who changed what
+      description: Admins only.
+      security: [{ session: [] }]
+      parameters:
+        - { name: before, in: query, schema: { type: integer } }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /admin/blocked:
+    get:
+      summary: Blocked addresses
+      description: Admins only.
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      summary: Block an address or network
+      description: Admins only.
+      security: [{ session: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [net]
+              properties:
+                net: { type: string }
+                reason: { type: string }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /admin/blocked/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    delete:
+      summary: Unblock it
+      description: Admins only.
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /admin/files/{id}/hold:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      summary: Hold a file back, or let it go with null
+      description: Admins only.
+      security: [{ session: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: [string, "null"] }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /admin/users:
+    get:
+      summary: All accounts
+      description: Admins only.
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /admin/users/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    patch:
+      summary: Change role, limits or whether the account is active
+      description: Admins only, after the password was entered in the last 10 minutes.
+      security: [{ session: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                role: { type: string }
+                active: { type: boolean }
+                storage_limit: { type: [integer, "null"], description: Milliseconds or bytes. Null means no limit }
+                share_limit: { type: [integer, "null"], description: Milliseconds or bytes. Null means no limit }
+                lifetime_limit: { type: [integer, "null"], description: Milliseconds or bytes. Null means no limit }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Remove an account and its links
+      description: Admins only, after the password was entered in the last 10 minutes.
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /admin/invites:
+    get:
+      summary: Open invitations
+      description: Admins only.
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      summary: Create an invitation that works once
+      description: Admins only, after the password was entered in the last 10 minutes.
+      security: [{ session: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                role: { type: string }
+                limits: { type: object }
+                lifetime: { type: integer }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /admin/invites/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    delete:
+      summary: Withdraw an invitation
+      description: Admins only.
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /admin/backup:
+    post:
+      summary: Save settings, accounts and records, encrypted
+      description: Admins only, after the password was entered in the last 10 minutes.
+      security: [{ session: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [passphrase]
+              properties:
+                passphrase: { type: string }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /admin/restore:
+    post:
+      summary: Replace everything with a backup and start again
+      description: Admins only, after the password was entered in the last 10 minutes.
+      security: [{ session: [] }]
+      parameters:
+        - { name: Backup-Passphrase, in: header, required: true, description: The passphrase as base64url, schema: { type: string } }
+      requestBody:
+        content: { application/octet-stream: { schema: { type: string, format: binary } } }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+components:
+  securitySchemes:
+    session: { type: apiKey, in: cookie, name: bulkshare_session }
+    bearer: { type: http, scheme: bearer, description: An API key (bsk_) or the token of one upload (bsu_) }
+  responses:
+    Error:
+      description: What went wrong, for programs and for people
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: object
+                required: [code, message]
+                properties:
+                  code: { type: string }
+                  message: { type: string }
+  schemas:
+    NewFile:
+      type: object
+      required: [path, size]
+      properties:
+        path: { type: string, description: Folders are separated by / }
+        size: { type: integer }
+        modified: { type: integer }
+    Settings:
+      type: object
+      properties:
+        public_url: { type: [string, "null"] }
+        lan_url: { type: [string, "null"] }
+        uploaders: { type: string, enum: [admin, users, anyone] }
+        anonymous: { type: boolean }
+        default_lifetime: { type: [integer, "null"] }
+        max_lifetime: { type: [integer, "null"] }
+        max_share_size: { type: [integer, "null"] }
+        storage_limit: { type: [integer, "null"] }
+        free_percent: { type: integer }
+        type_rule: { type: string, enum: [all, except, only] }
+        types: { type: array, items: { type: string } }
+        log_days: { type: integer }
+        log_addresses: { type: boolean }

@@ -23,6 +23,11 @@ The libraries that BulkShare uses directly:
 | tray-icon | Icon next to the clock | MIT or Apache-2.0 |
 | velopack, ureq | Loading and installing updates | MIT, and MIT or Apache-2.0 |
 | webpki-roots | Certificate authorities of Mozilla, for updates | CDLA-Permissive-2.0 |
+| axum, tower, futures-util | The server | MIT, and MIT or Apache-2.0 |
+| sqlx, SQLite | Database of the server | MIT or Apache-2.0, and public domain |
+| argon2 | Hashes of passwords | MIT or Apache-2.0 |
+| webauthn-rs | Passkeys | MPL-2.0, used unchanged. Its source is at https://github.com/kanidm/webauthn-rs |
+| crc32fast, fs4, ipnet | Checksums, free space and networks | MIT or Apache-2.0 |
 | winresource | Icon and version in the Windows programs, only while building | MIT |
 | windows-sys, rustix, xattr | Files on Windows, Linux and macOS | MIT or Apache-2.0 |
 

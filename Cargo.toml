@@ -36,3 +36,9 @@ all = "warn"
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# Hashing passwords is slow on purpose. Without this, tests would wait minutes for it.
+[profile.dev.package]
+argon2.opt-level = 3
+blake2.opt-level = 3
+blake3.opt-level = 3

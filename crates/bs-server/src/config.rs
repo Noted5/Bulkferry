@@ -1,0 +1,148 @@
+//! What differs between machines. It comes from environment variables, everything else is set in the WebUI.
+
+use ipnet::IpNet;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+
+#[derive(Clone, Debug)]
+pub struct Config {
+    pub listen: SocketAddr,
+    pub data: PathBuf,
+    pub files: PathBuf,
+    /// Proxies that may tell the address of a visitor and whether the visitor uses HTTPS
+    pub proxies: Vec<IpNet>,
+    /// These two are locked in the WebUI if they are set here.
+    pub public_url: Option<String>,
+    pub lan_url: Option<String>,
+}
+
+impl Config {
+    pub fn from_env() -> Result<Self, String> {
+        Self::read(|name| std::env::var(name).ok())
+    }
+
+    pub fn read(get: impl Fn(&str) -> Option<String>) -> Result<Self, String> {
+        let get = |name: &str| get(name).map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
+        let wrong = |name: &str, why: String| format!("{name} is wrong: {why}");
+        let listen = get("BULKSHARE_LISTEN").unwrap_or_else(|| "0.0.0.0:8080".into());
+        let url = |name, check: fn(&str) -> Result<String, String>| {
+            get(name).map(|v| check(&v).map_err(|e| wrong(name, e))).transpose()
+        };
+        Ok(Self {
+            listen: listen.parse().map_err(|_| {
+                wrong(
+                    "BULKSHARE_LISTEN",
+                    format!("{listen} is not an address with a port, such as 0.0.0.0:8080"),
+                )
+            })?,
+            data: get("BULKSHARE_DATA").unwrap_or_else(|| "/data".into()).into(),
+            files: get("BULKSHARE_FILES").unwrap_or_else(|| "/files".into()).into(),
+            proxies: get("BULKSHARE_TRUSTED_PROXIES")
+                .unwrap_or_default()
+                .split(',')
+                .map(str::trim)
+                .filter(|part| !part.is_empty())
+                .map(|part| {
+                    network(part).ok_or_else(|| {
+                        wrong(
+                            "BULKSHARE_TRUSTED_PROXIES",
+                            format!("{part} is not an address or network, such as 172.30.50.0/24"),
+                        )
+                    })
+                })
+                .collect::<Result<_, _>>()?,
+            public_url: url("BULKSHARE_PUBLIC_URL", public_url)?,
+            lan_url: url("BULKSHARE_LAN_URL", lan_url)?,
+        })
+    }
+}
+
+/// One address or a network, for example 203.0.113.10 or 203.0.113.0/24.
+pub fn network(text: &str) -> Option<IpNet> {
+    let net: IpNet = text
+        .parse()
+        .or_else(|_| text.parse::<std::net::IpAddr>().map(|ip| ip.to_canonical().into()))
+        .ok()?;
+    Some(net.trunc())
+}
+
+/// The address in links. It reaches the internet, so it must be encrypted.
+pub fn public_url(text: &str) -> Result<String, String> {
+    if text.to_ascii_lowercase().starts_with("http://") {
+        return Err(
+            "a public address must start with https://, otherwise passwords and files travel unprotected".into(),
+        );
+    }
+    origin(text, "https://")
+        .ok_or_else(|| "write it like https://share.example.com, without anything after the name".into())
+}
+
+pub fn lan_url(text: &str) -> Result<String, String> {
+    ["http://", "https://"]
+        .iter()
+        .find_map(|scheme| origin(text, scheme))
+        .ok_or_else(|| "write it like http://192.168.1.10:8080, without anything after the port".into())
+}
+
+fn origin(text: &str, scheme: &str) -> Option<String> {
+    let text = text.trim().trim_end_matches('/').to_ascii_lowercase();
+    let host = text.strip_prefix(scheme)?;
+    let authority: axum::http::uri::Authority = host.parse().ok()?;
+    (!authority.host().is_empty() && !host.contains('@')).then_some(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn addresses() {
+        assert_eq!(
+            public_url("https://Share.example.com/").unwrap(),
+            "https://share.example.com"
+        );
+        assert_eq!(
+            public_url("https://share.example.com:8443").unwrap(),
+            "https://share.example.com:8443"
+        );
+        for bad in [
+            "http://share.example.com",
+            "share.example.com",
+            "https://",
+            "https://a/b",
+            "https://me@a",
+            "ftp://a",
+        ] {
+            assert!(public_url(bad).is_err(), "{bad}");
+        }
+        assert_eq!(lan_url("http://192.168.1.10:8080").unwrap(), "http://192.168.1.10:8080");
+        assert!(lan_url("192.168.1.10").is_err());
+    }
+
+    #[test]
+    fn mistakes_name_the_variable() {
+        let read =
+            |name: &'static str, value: &'static str| Config::read(move |n| (n == name).then(|| value.to_owned()));
+        assert!(
+            read("BULKSHARE_LISTEN", "8080")
+                .unwrap_err()
+                .starts_with("BULKSHARE_LISTEN")
+        );
+        assert!(
+            read("BULKSHARE_TRUSTED_PROXIES", "172.30.50.0/24, caddy")
+                .unwrap_err()
+                .contains("caddy")
+        );
+        assert!(
+            read("BULKSHARE_PUBLIC_URL", "http://share.example.com")
+                .unwrap_err()
+                .contains("https://")
+        );
+        let config = read("BULKSHARE_TRUSTED_PROXIES", "172.30.50.7/24,203.0.113.10").unwrap();
+        assert_eq!(
+            config.proxies.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            ["172.30.50.0/24", "203.0.113.10/32"]
+        );
+        assert_eq!(config.listen.port(), 8080);
+    }
+}

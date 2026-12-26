@@ -1,0 +1,183 @@
+//! What an admin can change while the server runs.
+
+use crate::config;
+use serde::{Deserialize, Serialize};
+
+pub const HOUR: i64 = 3_600_000;
+pub const DAY: i64 = 24 * HOUR;
+
+/// Who may upload.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Uploaders {
+    Admin,
+    Users,
+    Anyone,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TypeRule {
+    All,
+    /// Everything except the list
+    Except,
+    /// Nothing but the list
+    Only,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Settings {
+    /// Used in links
+    pub public_url: Option<String>,
+    /// Tried first by apps at home
+    pub lan_url: Option<String>,
+    pub uploaders: Uploaders,
+    /// Whether a share may hide who sent it
+    pub anonymous: bool,
+    /// Milliseconds. `None`: links do not end
+    pub default_lifetime: Option<i64>,
+    pub max_lifetime: Option<i64>,
+    pub max_share_size: Option<i64>,
+    /// For all shares together
+    pub storage_limit: Option<i64>,
+    /// This part of the disk always stays free.
+    pub free_percent: u8,
+    pub type_rule: TypeRule,
+    /// Endings without the dot
+    pub types: Vec<String>,
+    pub log_days: u16,
+    pub log_addresses: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            public_url: None,
+            lan_url: None,
+            uploaders: Uploaders::Users,
+            anonymous: true,
+            default_lifetime: Some(7 * DAY),
+            max_lifetime: None,
+            max_share_size: None,
+            storage_limit: None,
+            free_percent: 5,
+            type_rule: TypeRule::All,
+            types: Vec::new(),
+            log_days: 30,
+            log_addresses: true,
+        }
+    }
+}
+
+impl Settings {
+    /// Brings everything into one form, or says what is wrong.
+    pub fn checked(mut self) -> Result<Self, String> {
+        self.public_url = self
+            .public_url
+            .filter(|u| !u.trim().is_empty())
+            .map(|u| config::public_url(&u))
+            .transpose()?;
+        self.lan_url = self
+            .lan_url
+            .filter(|u| !u.trim().is_empty())
+            .map(|u| config::lan_url(&u))
+            .transpose()?;
+        if self.default_lifetime.is_some_and(|t| t < HOUR / 60) || self.max_lifetime.is_some_and(|t| t < HOUR / 60) {
+            return Err("A link has to work for at least one minute".into());
+        }
+        if let Some(max) = self.max_lifetime
+            && self.default_lifetime.is_none_or(|t| t > max)
+        {
+            return Err("The usual lifetime of a link is longer than the longest one that is allowed".into());
+        }
+        if self.max_share_size.is_some_and(|s| s < 1) || self.storage_limit.is_some_and(|s| s < 1) {
+            return Err("A size limit must be larger than zero".into());
+        }
+        if self.free_percent > 90 {
+            return Err("At most 90 percent of the disk can stay free".into());
+        }
+        if !(1..=3650).contains(&self.log_days) {
+            return Err("The log can be kept for 1 to 3650 days".into());
+        }
+        self.types = self
+            .types
+            .iter()
+            .map(|t| t.trim().trim_start_matches('.').to_lowercase())
+            .filter(|t| !t.is_empty())
+            .collect();
+        self.types.sort();
+        self.types.dedup();
+        if self.type_rule == TypeRule::Only && self.types.is_empty() {
+            return Err("Name at least one file type that is allowed".into());
+        }
+        Ok(self)
+    }
+
+    pub fn allows_type(&self, name: &str) -> bool {
+        let ending = name
+            .rsplit_once('.')
+            .map(|(_, ending)| ending.to_lowercase())
+            .unwrap_or_default();
+        let listed = self.types.contains(&ending);
+        match self.type_rule {
+            TypeRule::All => true,
+            TypeRule::Except => !listed,
+            TypeRule::Only => listed,
+        }
+    }
+
+    pub fn warnings(&self) -> Vec<&'static str> {
+        let mut warnings = Vec::new();
+        if self.uploaders == Uploaders::Anyone && self.public_url.is_some() {
+            warnings.push("Anyone on the internet can upload files to this server");
+        }
+        warnings
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_types() {
+        let rule = |type_rule, types: &[&str]| {
+            Settings {
+                type_rule,
+                types: types.iter().map(ToString::to_string).collect(),
+                ..Default::default()
+            }
+            .checked()
+            .unwrap()
+        };
+        let except = rule(TypeRule::Except, &[".EXE", " bat ", "exe"]);
+        assert_eq!(except.types, ["bat", "exe"]);
+        assert!(!except.allows_type("a.jpg.Exe") && except.allows_type("exe") && except.allows_type("a.txt"));
+        let only = rule(TypeRule::Only, &["jpg"]);
+        assert!(only.allows_type("a.JPG") && !only.allows_type("a.png") && !only.allows_type("noending"));
+        assert!(
+            Settings {
+                type_rule: TypeRule::Only,
+                ..Default::default()
+            }
+            .checked()
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn contradictions_are_refused() {
+        let wrong = |change: fn(&mut Settings)| {
+            let mut settings = Settings::default();
+            change(&mut settings);
+            settings.checked().unwrap_err()
+        };
+        assert!(wrong(|s| s.max_lifetime = Some(DAY)).contains("longer"));
+        assert!(wrong(|s| s.public_url = Some("http://share.example.com".into())).contains("https://"));
+        wrong(|s| s.max_share_size = Some(0));
+        wrong(|s| s.free_percent = 100);
+        wrong(|s| s.log_days = 0);
+        assert!(Settings::default().checked().is_ok());
+    }
+}

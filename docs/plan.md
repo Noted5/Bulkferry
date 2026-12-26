@@ -4,7 +4,9 @@ What gets built, in which order, and how we know a step is finished. The full sp
 
 ## Where we are
 
-**The core of M2 is built and tested on Windows 11 and Windows 10**: agent, window, right-click entry, notifications, sounds and settings. Transfers with the Mac work in both directions. See the [results of M2](m2-results.md). Its extra features are built too: texts, history, speed limit and several receivers (F29 to F32), guests with a browser (F34), waiting files (F35), the shortcut (F36), rules for folders (F38), quiet mode (F39), the connection check (F42) and waking (F43). M3 comes next.
+**M3, the server core, is built and tested in Docker on a PC.** A 10 GB upload survived two kills of the server, and expired links disappear from the disk. See the [results of M3](m3-results.md). It has only an API. The website is M4, which comes next.
+
+**The core of M2 is built and tested on Windows 11 and Windows 10**: agent, window, right-click entry, notifications, sounds and settings. Transfers with the Mac work in both directions. See the [results of M2](m2-results.md). Its extra features are built too: texts, history, speed limit and several receivers (F29 to F32), guests with a browser (F34), waiting files (F35), the shortcut (F36), rules for folders (F38), quiet mode (F39), the connection check (F42) and waking (F43).
 
 **M1 is built and tested on Windows, Linux and macOS**, also between the PC and the Mac. A speed test with a cable on the Mac is still open. See the [results of M1](m1-results.md).
 
@@ -24,8 +26,6 @@ What gets built, in which order, and how we know a step is finished. The full sp
 
 | Question | Proposal | Needed before |
 | --- | --- | --- |
-| [Zips for links](decisions/0004-store-only-zips-for-links.md): compress or only store? | Only store | M3 |
-| [Plain HTTP at home](decisions/0006-plain-http-on-the-lan.md): allow it? | Yes, with a clear warning | M3 |
 | 10 GbE target: no test hardware | Report it as untested | M1 |
 
 ## Milestones
@@ -69,7 +69,6 @@ With the first dependencies, `cargo audit` and `cargo deny` join the checks.
 ## What M0 changed for later milestones
 
 - **M2:** test a clean Windows without the runtime first. Leave Mica off. Hand over the foreground explicitly. Build the window in the style of [decision 0007](decisions/0007-native-window-in-arc-style.md).
-- **M3:** put users, roles and ownership into the first database schema. Test the arm64 image with SQLite early.
 - **M4:** load the public page separately from the admin pages. Five Arc components already use 123 of 200 KB.
 - **M8:** the installer also carries Microsoft's loader for Windows 10 and its licence. People who install BulkShare have to agree to terms that protect Microsoft's file as its licence asks. See [decision 0002](decisions/0002-windows-app-runtime.md).
 - **M8:** updates with our own signature are built for Windows already. Still to do: releases made by GitHub Actions, macOS and Linux. See [decision 0003](decisions/0003-sign-updates-ourselves.md).

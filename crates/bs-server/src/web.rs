@@ -1,0 +1,308 @@
+//! What every request goes through: who is asking, from where, and is that allowed.
+
+use crate::app::{App, S};
+use crate::error::{Fail, Result};
+use axum::body::Bytes;
+use axum::extract::{ConnectInfo, FromRequest, FromRequestParts, Request};
+use axum::http::request::Parts;
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
+use axum::middleware::Next;
+use axum::response::{IntoResponse as _, Response};
+use ipnet::IpNet;
+use serde::de::DeserializeOwned;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Visitor {
+    pub ip: IpAddr,
+    pub https: bool,
+    pub host: String,
+}
+
+impl Visitor {
+    fn new(peer: IpAddr, headers: &HeaderMap, proxies: &[IpNet]) -> Self {
+        let trusted = |ip: &IpAddr| proxies.iter().any(|net| net.contains(ip));
+        let mut ip = peer.to_canonical();
+        let mut https = false;
+        // Anyone can send these headers. Only a proxy of our own is believed, and only what it added at the end.
+        if trusted(&ip) {
+            let last = |name: &str| list(headers, name).last().cloned();
+            https = last("x-forwarded-proto").is_some_and(|proto| proto.eq_ignore_ascii_case("https"));
+            for hop in list(headers, "x-forwarded-for").iter().rev() {
+                let Ok(before) = hop.parse::<IpAddr>() else { break };
+                ip = before.to_canonical();
+                if !trusted(&ip) {
+                    break;
+                }
+            }
+        }
+        let host = headers
+            .get(header::HOST)
+            .and_then(|h| h.to_str().ok())
+            .unwrap_or("localhost");
+        Self {
+            ip,
+            https,
+            host: host.to_ascii_lowercase(),
+        }
+    }
+
+    pub fn origin(&self) -> String {
+        format!("{}://{}", if self.https { "https" } else { "http" }, self.host)
+    }
+
+    /// Whether passwords would cross the internet in the clear.
+    pub fn needs_https(&self) -> Result<()> {
+        if self.https || is_near(self.ip) {
+            return Ok(());
+        }
+        Err(Fail::new(
+            StatusCode::FORBIDDEN,
+            "https_needed",
+            "From the internet, sign in through the https:// address of this server. Without it, others can read your password",
+        ))
+    }
+
+    pub fn warning(&self) -> Option<&'static str> {
+        (!self.https).then_some(
+            "This page is not encrypted. Passwords cross your network in the clear, so use it only at home. Passkeys and notifications need an https:// address",
+        )
+    }
+}
+
+/// The same computer, the home network, or a private network such as Tailscale.
+fn is_near(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => {
+            let [a, b, ..] = ip.octets();
+            ip.is_private() || ip.is_loopback() || ip.is_link_local() || (a == 100 && (64..128).contains(&b))
+        }
+        IpAddr::V6(ip) => ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local(),
+    }
+}
+
+fn list(headers: &HeaderMap, name: &str) -> Vec<String> {
+    headers
+        .get_all(name)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .map(|part| part.trim().to_owned())
+        .collect()
+}
+
+pub fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(';'))
+        .filter_map(|pair| pair.trim().split_once('='))
+        .find_map(|(key, value)| (key == name).then_some(value))
+}
+
+/// `age` in seconds. Zero deletes the cookie.
+pub fn set_cookie(visitor: &Visitor, name: &str, value: &str, age: i64) -> [(HeaderName, String); 1] {
+    // Browsers drop a Secure cookie on a plain address, so signing in at home would fail with it.
+    let secure = if visitor.https { "; Secure" } else { "" };
+    [(
+        header::SET_COOKIE,
+        format!("{name}={value}; Path=/; Max-Age={age}; HttpOnly; SameSite=Lax{secure}"),
+    )]
+}
+
+pub fn bearer(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(header::AUTHORIZATION)?
+        .to_str()
+        .ok()?
+        .strip_prefix("Bearer ")
+        .map(str::trim)
+}
+
+pub fn changes_something(method: &Method) -> bool {
+    !matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS)
+}
+
+pub async fn guard(app: S, ConnectInfo(peer): ConnectInfo<SocketAddr>, mut request: Request, next: Next) -> Response {
+    let visitor = Visitor::new(peer.ip(), request.headers(), &app.config.proxies);
+    // The health check comes from inside the container and has to work always.
+    if app.is_blocked(visitor.ip) {
+        return Fail::forbidden("Your address is blocked on this server").into_response();
+    }
+    if changes_something(request.method()) && !own_page(request.headers(), &visitor) {
+        return Fail::forbidden("Another website sent this request").into_response();
+    }
+    let api = request.uri().path().starts_with("/api/");
+    let https = visitor.https;
+    request.extensions_mut().insert(visitor);
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    let mut add = |name: HeaderName, value: &'static str| {
+        headers.entry(name).or_insert(HeaderValue::from_static(value));
+    };
+    add(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
+    add(header::REFERRER_POLICY, "no-referrer");
+    add(header::X_FRAME_OPTIONS, "DENY");
+    add(
+        header::CONTENT_SECURITY_POLICY,
+        "default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+    );
+    if api {
+        add(header::CACHE_CONTROL, "no-store");
+    }
+    if https {
+        add(header::STRICT_TRANSPORT_SECURITY, "max-age=31536000");
+    }
+    response
+}
+
+/// Browsers say which page a changing request comes from. Programs do not, and they carry no cookies either.
+fn own_page(headers: &HeaderMap, visitor: &Visitor) -> bool {
+    match headers
+        .get(header::ORIGIN)
+        .map(|origin| origin.to_str().unwrap_or_default())
+    {
+        None => true,
+        Some(origin) => origin
+            .split_once("://")
+            .is_some_and(|(_, host)| host.eq_ignore_ascii_case(&visitor.host)),
+    }
+}
+
+impl<T: Send + Sync> FromRequestParts<T> for Visitor {
+    type Rejection = Fail;
+
+    async fn from_request_parts(parts: &mut Parts, _: &T) -> Result<Self> {
+        parts
+            .extensions
+            .get::<Self>()
+            .cloned()
+            .ok_or_else(|| Fail::internal("a route without the guard"))
+    }
+}
+
+/// JSON with our own way to say what is wrong.
+pub struct In<T>(pub T);
+
+impl<T: DeserializeOwned> FromRequest<Arc<App>> for In<T> {
+    type Rejection = Fail;
+
+    async fn from_request(request: Request, app: &Arc<App>) -> Result<Self> {
+        let json = request
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|t| t.to_str().ok())
+            .is_some_and(|t| t.starts_with("application/json"));
+        if !json {
+            return Err(Fail::new(
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "invalid",
+                "Send JSON with the content type application/json",
+            ));
+        }
+        let body = Bytes::from_request(request, app)
+            .await
+            .map_err(|e| Fail::new(e.status(), "invalid", "The request is too large or was cut off"))?;
+        serde_json::from_slice(&body)
+            .map(Self)
+            .map_err(|e| Fail::invalid(format!("The request cannot be read: {e}")))
+    }
+}
+
+/// Tells `null` ("none") from a missing value ("as before").
+pub fn given<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(
+    d: D,
+) -> std::result::Result<Option<Option<T>>, D::Error> {
+    serde::Deserialize::deserialize(d).map(Some)
+}
+
+/// One line of text from a stranger.
+pub fn line(text: &str, most: usize) -> String {
+    text.chars()
+        .filter(|c| !c.is_control())
+        .take(most)
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn visitor(peer: &str, headers: &[(&'static str, &str)]) -> Visitor {
+        let mut map = HeaderMap::new();
+        for (name, value) in headers {
+            map.append(*name, value.parse().unwrap());
+        }
+        Visitor::new(peer.parse().unwrap(), &map, &["172.30.50.0/24".parse().unwrap()])
+    }
+
+    #[test]
+    fn strangers_cannot_fake_their_address() {
+        let forged = [("x-forwarded-for", "10.0.0.1"), ("x-forwarded-proto", "https")];
+        let direct = visitor("203.0.113.9", &forged);
+        assert_eq!((direct.ip.to_string().as_str(), direct.https), ("203.0.113.9", false));
+
+        // The visitor wrote 10.0.0.1, our proxy added the real one.
+        let behind = visitor(
+            "172.30.50.3",
+            &[
+                ("x-forwarded-for", "10.0.0.1, 203.0.113.9"),
+                ("x-forwarded-proto", "https"),
+            ],
+        );
+        assert_eq!((behind.ip.to_string().as_str(), behind.https), ("203.0.113.9", true));
+        let twice = visitor(
+            "::ffff:172.30.50.3",
+            &[
+                ("x-forwarded-for", "10.0.0.1"),
+                ("x-forwarded-for", "203.0.113.9, 172.30.50.4"),
+            ],
+        );
+        assert_eq!(twice.ip.to_string(), "203.0.113.9");
+        assert_eq!(
+            visitor("172.30.50.3", &[("x-forwarded-for", "nonsense")])
+                .ip
+                .to_string(),
+            "172.30.50.3"
+        );
+    }
+
+    #[test]
+    fn passwords_from_the_internet_need_https() {
+        for near in ["192.168.1.20", "127.0.0.1", "100.100.1.1", "fd00::1", "fe80::1"] {
+            assert!(visitor(near, &[]).needs_https().is_ok(), "{near}");
+        }
+        assert!(visitor("203.0.113.9", &[]).needs_https().is_err());
+        assert!(
+            visitor("172.30.50.3", &[("x-forwarded-for", "203.0.113.9")])
+                .needs_https()
+                .is_err()
+        );
+        assert!(
+            visitor(
+                "172.30.50.3",
+                &[("x-forwarded-for", "203.0.113.9"), ("x-forwarded-proto", "https")]
+            )
+            .needs_https()
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn cookies_are_secure_only_where_that_works() {
+        assert!(
+            !set_cookie(&visitor("192.168.1.20", &[]), "a", "b", 1)[0]
+                .1
+                .contains("Secure")
+        );
+        assert!(
+            set_cookie(&visitor("172.30.50.3", &[("x-forwarded-proto", "https")]), "a", "b", 1)[0]
+                .1
+                .contains("; Secure")
+        );
+    }
+}

@@ -5,6 +5,8 @@ targets = [
     "aarch64-pc-windows-msvc",
     "x86_64-unknown-linux-gnu",
     "aarch64-unknown-linux-gnu",
+    "x86_64-unknown-linux-musl",
+    "aarch64-unknown-linux-musl",
     "x86_64-apple-darwin",
     "aarch64-apple-darwin",
 ]
@@ -15,6 +17,14 @@ yanked = "deny"
 [licenses]
 # CDLA-Permissive-2.0 is for a list: the certificate authorities of Mozilla, for downloads of updates.
 allow = ["MIT", "0BSD", "Apache-2.0", "BSD-3-Clause", "CDLA-Permissive-2.0", "ISC", "Unicode-3.0", "Zlib"]
+# The Mozilla licence asks to publish changes to these files. They are used unchanged.
+exceptions = [
+    { allow = ["MPL-2.0"], crate = "crypto-glue" },
+    { allow = ["MPL-2.0"], crate = "webauthn-attestation-ca" },
+    { allow = ["MPL-2.0"], crate = "webauthn-rs" },
+    { allow = ["MPL-2.0"], crate = "webauthn-rs-core" },
+    { allow = ["MPL-2.0"], crate = "webauthn-rs-proto" },
+]
 
 [bans]
 multiple-versions = "allow"
