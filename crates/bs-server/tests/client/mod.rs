@@ -192,7 +192,15 @@ pub async fn ready(config: Config) -> (Server, Client, Client) {
     let code = server.app.setup_code.lock().unwrap().clone().unwrap();
     let body = serde_json::json!({ "code": code, "name": "Alex", "password": PASSWORD });
     let admin = stranger.signed_in(&stranger.post("/api/v1/setup", body).await);
+    use_all_room(&server).await;
     (server, stranger, admin)
+}
+
+/// The disk of this computer may be almost full, and a server keeps some of it free.
+pub async fn use_all_room(server: &Server) {
+    let mut settings = (*server.app.settings()).clone();
+    settings.free_percent = 0;
+    assert!(server.app.save_settings(settings).await.is_ok());
 }
 
 pub async fn stop(server: Server) {

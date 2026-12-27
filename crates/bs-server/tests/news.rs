@@ -69,8 +69,13 @@ impl Service {
     }
 
     async fn wait_for(&self, count: usize) -> Vec<(String, Value)> {
+        self.wait_for_those(count, |_| true).await
+    }
+
+    async fn wait_for_those(&self, count: usize, wanted: impl Fn(&Value) -> bool) -> Vec<(String, Value)> {
         for _ in 0..200 {
-            let heard = self.heard.lock().unwrap().clone();
+            let mut heard = self.heard.lock().unwrap().clone();
+            heard.retain(|(_, body)| wanted(body));
             if heard.len() >= count {
                 return heard;
             }
@@ -256,6 +261,8 @@ impl Front {
         let now = time::OffsetDateTime::now_utc();
         wish.not_before = now + time::Duration::days(begins);
         wish.not_after = now + time::Duration::days(ends);
+        // Apple asks for this in every certificate that was made since July 2019.
+        wish.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::ServerAuth];
         let key = rcgen::KeyPair::generate().unwrap();
         let certificate = wish.self_signed(&key).unwrap();
         let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
@@ -309,10 +316,6 @@ async fn a_broken_way_to_the_internet_is_noticed_after_five_minutes() {
     let service = Service::new().await;
     let wish = json!({ "kind": "slack", "name": "Work", "url": service.url("/services/T/B/x"), "near": true, "events": ["health"] });
     admin.post("/api/v1/admin/channels", wish).await.ok();
-    // The disk of this computer may be almost full, which would be another problem.
-    let mut settings = admin.get("/api/v1/admin/settings").await.ok()["settings"].clone();
-    settings["free_percent"] = 0.into();
-    admin.json("PUT", "/api/v1/admin/settings", settings).await.ok();
     let start = bs_core::now_ms();
     let look = async |minutes: i64| {
         health::round(&server.app, start + minutes * MINUTE).await.unwrap();
@@ -347,16 +350,20 @@ async fn a_broken_way_to_the_internet_is_noticed_after_five_minutes() {
     assert_eq!(look(34).await.1, 0);
     let (_, news, health) = look(35).await;
     assert_eq!(news, 1);
-    assert_eq!(health["problems"][0]["since"], start + 30 * MINUTE);
+    let problems = health["problems"].as_array().unwrap();
+    let reach = problems.iter().find(|problem| problem["kind"] == "reach").unwrap();
+    assert_eq!(reach["since"], start + 30 * MINUTE);
     look(36).await;
-    let heard = service.wait_for(1).await;
+    // The disk of this computer may be almost full, and then the server says that too.
+    let not_the_disk = |body: &Value| !body["text"].as_str().unwrap().contains("disk");
+    let heard = service.wait_for_those(1, not_the_disk).await;
     let text = heard[0].1["text"].as_str().unwrap();
     assert!(text.contains("cannot be reached") && text.contains("Oracle"), "{text}");
     assert_eq!(stranger.get("/api/v1/session").await.ok()["news"], 0);
 
     front.to.store(server.address.port(), Ordering::Relaxed);
     assert_eq!(look(73).await.1, 0);
-    let heard = service.wait_for(2).await;
+    let heard = service.wait_for_those(2, not_the_disk).await;
     let text = heard[1].1["text"].as_str().unwrap();
     assert!(text.contains("again") && text.contains("43 minutes"), "{text}");
     assert_eq!(heard.len(), 2, "told only once");

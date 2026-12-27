@@ -1,17 +1,19 @@
-import { existsSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
-import { choose, file, linkOn, PASSWORD, Server, signIn, test as base } from "./server";
+import { choose, file, linkOn, Server, signIn, test as base } from "./server";
 
 /** A server with two disks, and a storage that keeps everything in memory */
 const test = base.extend<{ home: Server; storage: { url: string; objects: Map<string, Buffer> } }>({
   home: async ({ page }, run) => {
     const server = new Server();
+    // Without its folder, a disk counts as not connected.
+    mkdirSync(join(server.folder, "second"));
     await server.start({ BULKSHARE_FILES_2: join(server.folder, "second"), BULKSHARE_FILES_NAME: "Small disk", BULKSHARE_FILES_2_NAME: "Large disk" });
-    await server.call("POST", "/setup", { code: server.code, name: "Alex", password: PASSWORD });
+    await server.setUp();
     await signIn(page, server.url);
     await run(server);
     await server.kill();

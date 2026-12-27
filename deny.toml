@@ -29,6 +29,11 @@ exceptions = [
     { allow = ["MPL-2.0"], crate = "webauthn-rs" },
     { allow = ["MPL-2.0"], crate = "webauthn-rs-core" },
     { allow = ["MPL-2.0"], crate = "webauthn-rs-proto" },
+    # Boost: like MIT. The clipboard library of the Linux app names both, but only for Windows. No program has them.
+    { allow = ["BSL-1.0"], crate = "clipboard-win" },
+    { allow = ["BSL-1.0"], crate = "error-code" },
+    # Apache with fewer duties. Only used while building.
+    { allow = ["Apache-2.0 WITH LLVM-exception"], crate = "target-lexicon" },
 ]
 
 [bans]

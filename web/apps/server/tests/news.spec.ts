@@ -3,7 +3,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
-import { PASSWORD, Server, signIn, test } from "./server";
+import { Server, signIn, test } from "./server";
 
 type Heard = { path: string; headers: http.IncomingHttpHeaders; body: string };
 
@@ -70,7 +70,7 @@ test("a new version shows up in the settings, with what changed", async ({ brows
   const github = await service({ tag_name: "v99.0.0", body: "- Faster\n- <b>Safer</b>", html_url: "https://example.com/r", published_at: null });
   const server = new Server();
   await server.start({ BULKSHARE_RELEASES: `${github.url}/latest` });
-  await server.call("POST", "/setup", { code: server.code, name: "Alex", password: PASSWORD });
+  await server.setUp();
   const page = await (await browser.newContext()).newPage();
   await signIn(page, server.url);
   await page.goto(`${server.url}/settings/about`);
@@ -109,7 +109,7 @@ test("Telegram needs only the token of a bot", async ({ browser }) => {
   const telegram = await service({ ok: true, result: [{ update_id: 1, message: { chat: { id: 4711 } } }] });
   const server = new Server();
   await server.start({ BULKSHARE_TELEGRAM: telegram.url });
-  await server.call("POST", "/setup", { code: server.code, name: "Alex", password: PASSWORD });
+  await server.setUp();
   const page = await (await browser.newContext()).newPage();
   await signIn(page, server.url);
   await page.goto(`${server.url}/settings/channels`);

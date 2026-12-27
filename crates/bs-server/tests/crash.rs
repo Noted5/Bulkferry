@@ -40,6 +40,10 @@ async fn an_upload_survives_a_killed_server() {
     let (mut server, stranger, code) = start(root.path());
     let setup = json!({ "code": code.unwrap(), "name": "Alex", "password": PASSWORD });
     let admin = stranger.signed_in(&stranger.post("/api/v1/setup", setup).await);
+    // The disk of this computer may be almost full, and a server keeps some of it free.
+    let mut settings = admin.get("/api/v1/admin/settings").await.ok()["settings"].clone();
+    settings["free_percent"] = 0.into();
+    admin.json("PUT", "/api/v1/admin/settings", settings).await.ok();
     let data = noise(24 * MIB, 7);
     let share = admin
         .post(

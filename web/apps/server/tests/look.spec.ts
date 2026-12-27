@@ -1,4 +1,4 @@
-import { readdirSync } from "node:fs";
+import { mkdirSync, readdirSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
 import { PASSWORD, Server, signIn, test } from "./server";
@@ -78,11 +78,15 @@ test("changing the tab moves the panel without a jump", async ({ page, ready }) 
   await tab("Links").click();
   await page.waitForTimeout(1300);
   const film = await page.evaluate(() => (window as any).film.map((r: DOMRect) => [r.x, r.y, r.width]) as number[][]);
-  const step = (k: number) => Math.max(...film.slice(1).map((frame, i) => Math.abs(frame[k] - film[i][k])));
+  // Places on the way, at least 10 pixels from both ends
+  const between = (k: number) => {
+    const [from, to] = [film[0][k], film.at(-1)![k]].sort((a, b) => a - b);
+    return new Set(film.map((frame) => frame[k]).filter((at) => at > from + 10 && at < to - 10)).size;
+  };
   expect(film.at(-1)![2] - film[0][2], "narrow, then wide").toBeGreaterThan(250);
-  // It used to be all at once: 300 pixels wider and 160 higher. A busy computer may skip some frames.
-  expect(step(2)).toBeLessThan(150);
-  expect(step(1)).toBeLessThan(80);
+  // It used to be all at once: 300 pixels wider and 160 higher. A busy computer skips many frames, but never all.
+  expect(between(2)).toBeGreaterThan(3);
+  expect(between(1)).toBeGreaterThan(3);
   void ready;
 });
 
@@ -270,8 +274,10 @@ test("users are added, found and managed by admins only", async ({ page, browser
 
 test("videos go to a disk of their own", async ({ browser }) => {
   const server = new Server();
+  // Without its folder, a disk counts as not connected.
+  mkdirSync(`${server.folder}/two`);
   await server.start({ BULKSHARE_FILES_2: `${server.folder}/two`, BULKSHARE_FILES_2_NAME: "/mnt/large" });
-  await server.call("POST", "/setup", { code: server.code, name: "Alex", password: PASSWORD });
+  await server.setUp();
   const page = await (await browser.newContext()).newPage();
   await signIn(page, server.url);
   await page.goto(`${server.url}/settings/storage`);

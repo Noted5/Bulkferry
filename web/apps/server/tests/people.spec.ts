@@ -64,7 +64,7 @@ test("a passkey signs in over https, and nothing breaks the content policy", asy
   await new Promise<void>((resolve) => proxy.listen(0, resolve));
   const url = `https://localhost:${(proxy.address() as AddressInfo).port}`;
   await server.start({ BULKSHARE_PUBLIC_URL: url, BULKSHARE_TRUSTED_PROXIES: "127.0.0.1" });
-  await server.call("POST", "/setup", { code: server.code, name: "Alex", password: PASSWORD });
+  await server.setUp();
 
   const page = await (await browser.newContext({ ignoreHTTPSErrors: true })).newPage();
   const complaints: string[] = [];

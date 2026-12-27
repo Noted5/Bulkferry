@@ -56,6 +56,15 @@ export class Server {
     return `http://127.0.0.1:${this.port}`;
   }
 
+  /** Makes the admin Alex. */
+  async setUp() {
+    const answer = await this.call("POST", "/setup", { code: this.code, name: "Alex", password: PASSWORD });
+    const cookie = answer.headers.getSetCookie()[0].split(";")[0];
+    // The disk of this computer may be almost full, and a server keeps some of it free.
+    const { settings } = (await (await this.call("GET", "/admin/settings", undefined, cookie)).json()) as { settings: object };
+    await this.call("PUT", "/admin/settings", { ...settings, free_percent: 0 }, cookie);
+  }
+
   async call(method: string, path: string, body?: unknown, cookie?: string) {
     const answer = await fetch(`${this.url}/api/v1${path}`, {
       method,
@@ -132,7 +141,7 @@ export const test = base.extend<{ server: Server; ready: Server; line: Line }>({
     rmSync(server.folder, { recursive: true, force: true, maxRetries: 5 });
   },
   ready: async ({ server, page }, run) => {
-    await server.call("POST", "/setup", { code: server.code, name: "Alex", password: PASSWORD });
+    await server.setUp();
     await signIn(page, server.url);
     await run(server);
   },

@@ -31,6 +31,10 @@ impl Home {
             _ => None,
         });
         let host = Host::start(config.unwrap()).await.unwrap();
+        // The disk of this computer may be almost full, and a server keeps some of it free.
+        let mut settings = (*host.app.settings()).clone();
+        settings.free_percent = 0;
+        assert!(host.app.save_settings(settings).await.is_ok());
         let code = host.app.setup_code.lock().unwrap().clone().unwrap();
         let body = format!(r#"{{"code":"{code}","name":"Alex","password":"correct horse battery"}}"#);
         let answer = raw(host.address, "POST", "/api/v1/setup", "", &body).await;

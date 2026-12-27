@@ -543,7 +543,7 @@ async fn limits_and_hostile_names_are_refused_before_the_upload() {
 
     let hour = 3_600_000;
     let limits = json!({ "max_share_size": 100, "storage_limit": 150, "max_lifetime": 48 * hour, "default_lifetime": hour,
-        "type_rule": "except", "types": ["exe"], "anonymous": false });
+        "type_rule": "except", "types": ["exe"], "anonymous": false, "free_percent": 0 });
     admin.json("PUT", "/api/v1/admin/settings", limits).await.ok();
     assert_eq!(new(&admin, "a", 101).await.code(), "too_large");
     assert_eq!(new(&admin, "photo.jpg.EXE", 1).await.code(), "type_not_allowed");

@@ -60,7 +60,9 @@ mod tests {
             .write(true)
             .open(r"\\.\pipe\lsass")
             .unwrap();
-        assert!(!is_own(other.as_handle()).unwrap());
+        // Windows makes it in the name of all administrators. Only they may open the disk itself.
+        let administrator = std::fs::File::open(r"\\.\PhysicalDrive0").is_ok();
+        assert_eq!(is_own(other.as_handle()).unwrap(), administrator);
 
         let folder = std::env::temp_dir().join(format!("bulkshare-owner-{}", std::process::id()));
         let _listener = crate::listener(&folder).unwrap().create_sync().unwrap();
