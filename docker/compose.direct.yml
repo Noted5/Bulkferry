@@ -26,7 +26,7 @@ services:
       - "443:443"
       - "443:443/udp"
     volumes:
-      - ${CADDY_DATA:-caddy_data}:/data
+      - ${APP_FOLDER:+${APP_FOLDER}/}caddy_data:/data
     networks:
       web:
         # The server believes only this address what it says about visitors.

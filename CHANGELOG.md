@@ -53,6 +53,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Send files from the website to a computer with the app. Somebody there accepts first, all files or some of them.
 - File lists in the app show files below their folders, with the whole name and the size, on a page of their own. In an offer, a whole folder can be left out with one click.
 - The state of the server in the app, with the room that is left, and a list of the connected computers on the website.
+- Two lines in the settings of the compose files choose where the app and the uploaded files go, for example on two different disks.
 - Compose files for four ways to the internet: own relay, direct, Tailscale Funnel and Cloudflare Tunnel.
 - **Messages from the server** to Discord, Slack, ntfy, Gotify or a program of your own: warnings, new versions, received files and new links. They never contain passwords, links or names of files, and wait if the internet is down.
 - The server warns when its disk is almost full, when nobody can reach it from the internet for 5 minutes, when the certificate is not renewed, and when DuckDNS fails. It names the likely reasons.

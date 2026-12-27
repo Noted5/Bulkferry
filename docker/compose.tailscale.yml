@@ -29,7 +29,7 @@ services:
       TS_STATE_DIR: /var/lib/tailscale
       TS_SERVE_CONFIG: /config/funnel.json
     volumes:
-      - tailscale:/var/lib/tailscale
+      - ${APP_FOLDER:+${APP_FOLDER}/}tailscale:/var/lib/tailscale
       # A folder and not a file, so that Tailscale notices changes.
       - ./tailscale:/config:ro
 

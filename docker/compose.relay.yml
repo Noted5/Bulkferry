@@ -20,7 +20,7 @@ services:
       SHARE_DOMAIN: ${SHARE_DOMAIN}
     volumes:
       - ./Caddyfile.relay:/etc/caddy/Caddyfile:ro
-      - ${CADDY_DATA:-caddy_data}:/data
+      - ${APP_FOLDER:+${APP_FOLDER}/}caddy_data:/data
     networks:
       web:
         # The server believes only this address what it says about visitors.

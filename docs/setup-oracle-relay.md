@@ -154,7 +154,7 @@ You need the whole repository on the home server now, not only `relay/home`.
 
 1. Stop the test page. In its folder, run `docker compose down`.
 2. In the folder `docker` of the repository, copy `.env.example` to `.env`. Fill in `SHARE_DOMAIN`, `RELAY_IP` and `FRP_TOKEN` with the values from the test page, and `BULKSHARE_LAN_URL` with the address of the server at home, such as `http://HOME_IP:8080`.
-3. On Unraid, also set the folders and the user, so that everything lies in appdata: `DATA_FOLDER`, `FILES_FOLDER`, `CADDY_DATA`, `PUID=99` and `PGID=100`. If another container uses port 8080 already, choose another `BULKSHARE_PORT`.
+3. On Unraid, also set the folders and the user, `APP_FOLDER` for the app in appdata, `FILES_FOLDER` for the uploads, `PUID=99` and `PGID=100`. See [Choose where everything goes](setup-server.md#choose-where-everything-goes). If another container uses port 8080 already, choose another `BULKSHARE_PORT`.
 4. Start it, and read the setup code in the log:
    ```bash
    docker compose -f compose.relay.yml up -d --build

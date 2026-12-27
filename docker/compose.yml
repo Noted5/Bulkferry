@@ -18,8 +18,8 @@ services:
       BULKSHARE_PUBLIC_URL: ${BULKSHARE_PUBLIC_URL:-}
       BULKSHARE_TRUSTED_PROXIES: ${BULKSHARE_TRUSTED_PROXIES:-}
     volumes:
-      # Docker volumes by default. Set folders of your own in .env.
-      - ${DATA_FOLDER:-data}:/data
+      # Choose both places in .env. Without a choice, Docker volumes hold everything.
+      - ${APP_FOLDER:+${APP_FOLDER}/}data:/data
       - ${FILES_FOLDER:-files}:/files
     read_only: true
     cap_drop: [ALL]

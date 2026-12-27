@@ -4,6 +4,8 @@ The server runs on any computer with Docker, on amd64 and arm64. There is no rel
 
 ## Start
 
+To choose where the app and the uploaded files are stored, read [the next section](#choose-where-everything-goes) first.
+
 ```
 git clone https://github.com/Noted5/BulkShare.git
 cd BulkShare/docker
@@ -15,18 +17,35 @@ Open `http://localhost:8080`, or the address of that computer with `:8080`. The 
 
 Everything that differs between computers goes into a file `docker/.env`. [`docker/.env.example`](../docker/.env.example) explains each line: port, folders, user, addresses.
 
-## Folders of your own
+## Choose where everything goes
 
-By default, Docker volumes hold the data. With folders of your own, set `DATA_FOLDER` and `FILES_FOLDER`, and give them to the user in `PUID` and `PGID`:
+Do this before the first start. Copy `.env.example` to `.env`. The first two lines ask for the places:
+
+| | What is in it | Good place |
+| --- | --- | --- |
+| `APP_FOLDER` | The app itself: database, `server.key`, certificates. Small | An SSD |
+| `FILES_FOLDER` | The files that people upload | The disk with the most room |
+
+Leave both empty, and Docker keeps everything in volumes of its own. You can also choose only one of them.
+
+Make the folders, and give them to the user in `PUID` and `PGID`. For example with `APP_FOLDER=/srv/bulkshare` and `FILES_FOLDER=/mnt/storage/bulkshare`:
 
 ```
-mkdir -p /srv/bulkshare/data /srv/bulkshare/files
-chown -R 1000:1000 /srv/bulkshare
+mkdir -p /srv/bulkshare/data /mnt/storage/bulkshare
+chown 1000:1000 /srv/bulkshare/data /mnt/storage/bulkshare
 ```
 
-If the rights are wrong, the server does not start, and the log says which folder it is about. On Unraid, use folders in `appdata` with `PUID=99` and `PGID=100`.
+On Unraid, with `PUID=99` and `PGID=100`:
 
-`data` holds the database and `server.key`. Never share this folder. `files` holds the uploads.
+```
+mkdir -p /mnt/user/appdata/bulkshare/data /mnt/user/uploads/bulkshare
+chown 99:100 /mnt/user/appdata/bulkshare/data /mnt/user/uploads/bulkshare
+```
+
+- **If the rights are wrong,** the server does not start, and the log says which folder it is about.
+- **Never share `APP_FOLDER`** in your network. It holds the keys. Do not share `FILES_FOLDER` either, because everybody could open the uploads without a password.
+- **With Docker Desktop on Windows or macOS,** leave `APP_FOLDER` empty. A database works more safely in a Docker volume there.
+- **Changing it later:** stop the server, move the content to the new folder with its owner, change `.env` and start again. The links stay.
 
 ## Without HTTPS only at home
 
@@ -46,7 +65,7 @@ First stop the simple version with `docker compose down`. Your data stays. Then 
 | Tailscale Funnel | `compose.tailscale.yml` | A free Tailscale account | No domain and no open port. Tailscale limits the speed |
 | Cloudflare Tunnel | `compose.cloudflare.yml` | A domain at Cloudflare | For small files only. Their free plans restrict large ones |
 
-**The relay and the direct way were tested on one computer with a replacement for the internet. The other two are untested.** They count as experimental.
+**The relay was tested with a real cloud server.** The direct way was only tested on one computer with a replacement for the internet, and the other two are untested. These three count as experimental.
 
 ```
 cp .env.example .env
