@@ -18,7 +18,7 @@ use std::collections::VecDeque;
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::Notify;
 use x509_cert::der::Decode as _;
 
@@ -438,49 +438,51 @@ pub struct Meter {
     begun: Notify,
 }
 
+/// The start of a download only fills the memory of the systems in between, so it looks faster than it is.
+const WARM_UP: Duration = Duration::from_secs(5);
+
 /// One download to the internet
-pub struct Far(Arc<App>);
+pub struct Far {
+    app: Arc<App>,
+    begun: Instant,
+}
 
 impl Far {
     pub fn new(app: &Arc<App>) -> Self {
         app.meter.running.fetch_add(1, Ordering::Relaxed);
         app.meter.begun.notify_one();
-        Self(app.clone())
+        Self {
+            app: app.clone(),
+            begun: Instant::now(),
+        }
     }
 
     pub fn sent(&self, bytes: usize) {
-        self.0.meter.sent.fetch_add(bytes as u64, Ordering::Relaxed);
+        if self.begun.elapsed() >= WARM_UP {
+            self.app.meter.sent.fetch_add(bytes as u64, Ordering::Relaxed);
+        }
     }
 }
 
 impl Drop for Far {
     fn drop(&mut self) {
-        self.0.meter.running.fetch_sub(1, Ordering::Relaxed);
+        self.app.meter.running.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
-/// The first seconds only fill the memory of the systems in between, so they look faster than they are.
-const WARM_UP: usize = 5;
 const WINDOW: usize = 10;
 
 /// Best speed over ten seconds, from what was sent in each second of a busy time
 #[derive(Default)]
-struct Window {
-    seconds: VecDeque<u64>,
-    seen: usize,
-}
+struct Window(VecDeque<u64>);
 
 impl Window {
     fn add(&mut self, bytes: u64) -> Option<u64> {
-        self.seen += 1;
-        if self.seen <= WARM_UP {
-            return None;
+        self.0.push_back(bytes);
+        if self.0.len() > WINDOW {
+            self.0.pop_front();
         }
-        self.seconds.push_back(bytes);
-        if self.seconds.len() > WINDOW {
-            self.seconds.pop_front();
-        }
-        (self.seconds.len() == WINDOW).then(|| self.seconds.iter().sum::<u64>() / WINDOW as u64)
+        (self.0.len() == WINDOW).then(|| self.0.iter().sum::<u64>() / WINDOW as u64)
     }
 }
 
@@ -488,7 +490,7 @@ pub async fn measure(app: &App) {
     let meter = &app.meter;
     let mut window = Window::default();
     let mut best = (0, 0);
-    let mut before = std::time::Instant::now();
+    let mut before = Instant::now();
     loop {
         let idle = meter.running.load(Ordering::Relaxed) == 0;
         if idle {
@@ -499,14 +501,14 @@ pub async fn measure(app: &App) {
             () = async {
                 if idle {
                     meter.begun.notified().await;
-                    before = std::time::Instant::now();
+                    before = Instant::now();
                 }
                 tokio::time::sleep(Duration::from_secs(1)).await;
             } => {}
         }
         let sent = meter.sent.swap(0, Ordering::Relaxed) as f64;
         let seconds = before.elapsed().as_secs_f64();
-        before = std::time::Instant::now();
+        before = Instant::now();
         let today = now_ms() / DAY;
         if best.0 != today {
             best = (today, 0);
@@ -537,13 +539,7 @@ mod tests {
     #[test]
     fn the_speed_comes_from_ten_steady_seconds() {
         let mut window = Window::default();
-        // The burst at the start does not count.
-        let speeds: Vec<_> = [900, 900, 900, 900, 900]
-            .into_iter()
-            .chain([10; 9])
-            .map(|n| window.add(n))
-            .collect();
-        assert!(speeds.iter().all(Option::is_none));
+        assert!((0..9).all(|_| window.add(10).is_none()));
         assert_eq!(window.add(10), Some(10));
         assert_eq!(window.add(110), Some(20));
     }

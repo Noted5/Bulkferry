@@ -4,7 +4,7 @@ What gets built, in which order, and how we know a step is finished. The full sp
 
 ## Where we are
 
-**M5 is built:** the app makes links on a server, uses the home address first, and takes files from the website. It was tested on one PC, also with a rebuilt relay. Its extra features are built too: messages to Discord, Slack, ntfy, Gotify and webhooks (F11), uploads from ShareX (F21), warnings about the server (F51) and the notice about new versions (F52). The real relay is still open. See the [results of M5](m5-results.md).
+**M5 is built:** the app makes links on a server, uses the home address first, and takes files from the website. It was tested on one PC, also with a rebuilt relay. Its extra features are built too: messages to Discord, Slack, ntfy, Gotify and webhooks (F11), uploads from ShareX (F21), warnings about the server (F51) and the notice about new versions (F52). It was tested with a real relay at Oracle and a real home server: 5 GB arrived unchanged, also with a restart of the relay in the middle. See the [results of M5](m5-results.md).
 
 **M4, the website, is built.** Setup, upload, the live page for visitors, links, account and settings work in Chrome on desktop and phone sizes. See the [results of M4](m4-results.md). Its extra features are built too: links for receiving files (F1), QR codes (F4), previews (F6), editing (F7), pasting (F8), statistics (F13), themes and slideshow (F22), legal pages (F24), link cards (F46) and file versions (F48).
 
@@ -23,7 +23,7 @@ What gets built, in which order, and how we know a step is finished. The full sp
 | [3. Speed with TLS](experiments/03-tls-speed.md) | Proceed | PC to Mac |
 | [4. Arc in Docker](experiments/04-arc-in-docker.md) | Proceed | Nothing before M3 |
 | [5. Velopack](experiments/05-velopack.md) | Proceed on Windows | macOS |
-| [6. Relay](experiments/06-relay.md) | Proceed | DNS entry, 5 GB download and phones, before M5 |
+| [6. Relay](experiments/06-relay.md) | Proceed | Nothing. Tested for real in M5 |
 | [7. macOS app](experiments/07-macos-ad-hoc.md) | Open | Everything, before M7 |
 
 ## Decisions the owner still has to make

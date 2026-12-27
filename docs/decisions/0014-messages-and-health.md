@@ -28,7 +28,7 @@ The server looks at itself once a minute.
 
 One small question a minute is a watch and not a way to keep an idle cloud server busy.
 
-**The upload speed is measured while visitors download,** and nothing is sent just for measuring. It is the best average over ten seconds, for all visitors from the internet together. The first five seconds of a busy time do not count, because they only fill the memory of the systems in between.
+**The upload speed is measured while visitors download,** and nothing is sent just for measuring. It is the best average over ten seconds, for all visitors from the internet together. The first five seconds of each download do not count. With the real relay, every new download first filled about 15 MB of memory between server and visitor within two seconds, so several of them together looked twice as fast as the line is.
 
 ## New versions
 

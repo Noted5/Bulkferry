@@ -1,6 +1,6 @@
 # Experiment 6: the relay
 
-**Result: proceed. The files work in a local rehearsal. The real relay is connected and waits for its DNS entry.**
+**Result: proceed. The files work, first in a local rehearsal and since M5 with the real server too.**
 
 Both halves of `relay/` ran on one PC in Docker, with copies of the files and small overrides for the test.
 
@@ -21,8 +21,6 @@ The download resumed by asking for the missing range. A browser does the same on
 - Plain HTTP goes from the internet through the relay to Caddy at home, which answers with the redirect to HTTPS.
 - HTTPS does not work yet. Let's Encrypt refuses the certificate because the address has no DNS entry (`NXDOMAIN`).
 
-## Not tested
+## Later
 
-- HTTPS and large downloads through the real relay.
-- iPhone and Android.
-- Speed next to the home upload speed.
+The rest was tested in M5 with the finished server, see the [results of M5](../m5-results.md#with-the-real-relay). Still open: the speed next to that of the line at home, because the Oracle server is the slower one here.

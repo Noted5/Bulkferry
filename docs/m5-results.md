@@ -15,7 +15,23 @@
 | Direct way | The compose file starts, with HTTPS and the redirect. Not tested with a real public address |
 | Tailscale Funnel, Cloudflare Tunnel | **Untested.** The compose files are only checked for mistakes. They need accounts |
 
-**Still open: the real relay at Oracle and the real home server.** The speeds above show what the programs can do, not what an internet line allows.
+The speeds above show what the programs can do, not what an internet line allows.
+
+## With the real relay
+
+On 27 December 2026, with the server on a real Unraid machine at home and the relay on a free Oracle server, whose internet speed is limited to 50 Mbit per second.
+
+| | Result |
+| --- | --- |
+| 5 GB from the app to the server | 57 seconds, 88 MB per second. The app used the address at home and skipped the relay |
+| 5 GB back through the relay, on a PC | The downloaded file is identical |
+| Relay program restarted in the middle | The download paused for about 3 seconds and went on at the same place |
+| Speed of one download alone | 6.0 MB per second, which is the limit of that Oracle server. Two downloads share it fairly, with 3 each |
+| Phone in the mobile network | Download works. Its real address arrives at the server |
+| Health page | The way from the internet is recognized as working |
+| Memory at home | 3 MB for the server while idle, 22 MB together with the proxy and the tunnel |
+
+**Found there and fixed:** the measured speed was far too high when several downloads started together.
 
 ## Checked by tests
 
@@ -62,6 +78,6 @@ After the extra features, 169 Rust tests and 22 browser tests pass on Windows. T
 
 ## Not there yet
 
-- The real relay at Oracle and the real home server.
+- Tailscale Funnel, Cloudflare Tunnel and the direct way with a real public address.
 - The setup of the website does not explain the ways to the internet one by one. The guide does.
 - The app on Linux and macOS cannot store the key yet. That comes with M6 and M7.
