@@ -1,6 +1,7 @@
 //! What the window shows about transfers, and how fast they are.
 
-use bs_ipc::{File, MAX_SHOWN, Person, Stage, Transfer};
+use bs_client::{Monitor, Reserved, Wish};
+use bs_ipc::{File, MAX_SHOWN, Person, ShareLink, Stage, Transfer};
 use bs_lan::{OfferedFile, Outgoing, Phase, Progress};
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -25,12 +26,22 @@ pub struct Job {
     pub made: Option<String>,
 }
 
+/// A link that was asked for
+#[derive(Clone)]
+pub struct Share {
+    pub paths: Vec<PathBuf>,
+    pub wish: Wish,
+    /// Set as soon as the server has made the link, with a fingerprint of the files
+    pub reserved: Option<(Reserved, String)>,
+}
+
 /// Where the numbers come from.
 pub enum Source {
     /// Not started yet, or over.
     None,
     Sending(watch::Receiver<Progress>, Arc<AtomicU32>),
     Receiving(watch::Receiver<u64>, Arc<AtomicU32>),
+    Uploading(Arc<Monitor>),
 }
 
 pub struct Running {
@@ -41,6 +52,8 @@ pub struct Running {
     pub paths: Vec<(u32, String)>,
     /// Only for sending.
     pub job: Option<Job>,
+    /// Only for links.
+    pub share: Option<Share>,
     /// A received file or folder.
     pub saved: Option<PathBuf>,
     /// Counts how often its files were listed.
@@ -64,15 +77,33 @@ impl Running {
                 current: None,
                 stage: Stage::Connecting,
                 failed: Vec::new(),
+                link: None,
             },
             source: Source::None,
             cancel: None,
             paths: Vec::new(),
             job: None,
+            share: None,
             saved: None,
             round: 0,
             samples: VecDeque::new(),
         }
+    }
+
+    pub fn sharing(id: String, server: String, share: Share) -> Self {
+        let person = Person {
+            name: server,
+            ..Person::default()
+        };
+        let mut running = Self::new(id, false, person);
+        let url = share.reserved.as_ref().map(|(reserved, _)| reserved.url.clone());
+        running.shown.link = Some(ShareLink {
+            url: url.unwrap_or_default(),
+            password: share.wish.password.is_some(),
+            expires: None,
+        });
+        running.share = Some(share);
+        running
     }
 
     pub fn set_files(&mut self, files: Vec<OfferedFile>) {
@@ -112,6 +143,12 @@ impl Running {
                 }
                 self.shown.bytes = bytes;
                 current
+            }
+            Source::Uploading(monitor) => {
+                let offline = monitor.offline.load(Ordering::Relaxed);
+                self.shown.stage = if offline { Stage::Paused } else { Stage::Running };
+                self.shown.bytes = monitor.bytes();
+                &monitor.current
             }
         };
         let id = current.load(Ordering::Relaxed);

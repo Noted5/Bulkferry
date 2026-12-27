@@ -3,10 +3,11 @@
 use crate::app::{App, S};
 use crate::crypt;
 use crate::db;
+use crate::devices::{self, Offer};
 use crate::error::{Fail, Result};
 use crate::limit;
 use crate::log::Category;
-use crate::settings::Uploaders;
+use crate::settings::{DAY, Uploaders};
 use crate::uploads::PART_UNIT;
 use crate::users::{Anybody, Role, Scope, User};
 use crate::web::{self, In, Visitor, given};
@@ -66,6 +67,10 @@ pub struct Share {
     pub request_id: Option<String>,
     pub card: bool,
     pub purge: Option<i64>,
+    pub device_id: Option<String>,
+    /// Set if this is no link, but goes to one computer
+    pub offer: Option<Offer>,
+    pub near: bool,
 }
 
 #[derive(Clone, sqlx::FromRow)]
@@ -101,7 +106,7 @@ impl Share {
 
     /// For visitors. A link that is over says so, but nothing about what was in it.
     pub async fn by_slug(app: &App, slug: &str) -> Result<Self> {
-        let share: Option<Self> = sqlx::query_as("SELECT * FROM shares WHERE slug = ?")
+        let share: Option<Self> = sqlx::query_as("SELECT * FROM shares WHERE slug = ? AND offer IS NULL")
             .bind(slug)
             .fetch_optional(&app.db)
             .await?;
@@ -201,6 +206,14 @@ impl Share {
         self.check_owner(user.ok_or_else(Fail::sign_in)?, Scope::Upload)
     }
 
+    /// Nothing is sent to a computer before somebody there says yes.
+    pub fn check_accepted(&self) -> Result<()> {
+        match self.offer {
+            None | Some(Offer::Accepted) => Ok(()),
+            _ => Err(Fail::conflict("not_accepted", "Nobody has accepted these files yet")),
+        }
+    }
+
     /// Others learn nothing, not even that the share exists.
     pub fn check_owner(&self, user: &User, scope: Scope) -> Result<()> {
         if user.is_admin() || self.owner.as_ref() == Some(&user.id) {
@@ -234,6 +247,14 @@ pub struct New {
     password: Option<String>,
     #[serde(default, deserialize_with = "given")]
     lifetime: Option<Option<i64>>,
+    /// Send the files to this computer instead of making a link
+    device: Option<String>,
+}
+
+impl New {
+    pub fn without_target(self) -> Self {
+        Self { device: None, ..self }
+    }
 }
 
 fn yes() -> bool {
@@ -435,9 +456,15 @@ pub async fn create(
     visitor: Visitor,
     In(new): In<New>,
 ) -> Result<(StatusCode, Json<Value>)> {
-    reserve(&app, &visitor, user.as_ref(), new, None)
-        .await
-        .map(|answer| (StatusCode::CREATED, Json(answer)))
+    if let Some(device) = &new.device {
+        devices::check_target(&app, user.as_ref().ok_or_else(Fail::sign_in)?, device).await?;
+    }
+    let device = new.device.clone();
+    let answer = reserve(&app, &visitor, user.as_ref(), new, None).await?;
+    if let Some(device) = &device {
+        app.devices.tell(device);
+    }
+    Ok((StatusCode::CREATED, Json(answer)))
 }
 
 /// Who may upload was decided before. With a `request`, a stranger sends files to its owner.
@@ -450,6 +477,8 @@ pub async fn reserve(
 ) -> Result<Value> {
     let named = web::line(&new.sender, 60);
     let sender = match owner {
+        // Somebody decides by this name whether to accept, so nobody can choose another one.
+        Some(user) if new.device.is_some() => user.name.clone(),
         _ if new.anonymous => "Anonymous".into(),
         _ if !named.is_empty() => named,
         Some(user) if request.is_none() => user.name.clone(),
@@ -463,6 +492,8 @@ pub async fn reserve(
     check_size(app, owner, request.and_then(|r| r.max_size), size)?;
     let (title, lifetime, password) = match request {
         Some(request) => (request.title.clone(), request.keep, None),
+        // Long enough for a computer that loses its connection
+        None if new.device.is_some() => (String::new(), Some(DAY), None),
         None => {
             let password = hash_share_password(new.password.as_deref()).await?;
             (
@@ -483,8 +514,8 @@ pub async fn reserve(
     let mut tx = db::write(&app.db).await?;
     sqlx::query(
         "INSERT INTO shares (id, slug, owner, status, title, message, sender, password, as_zip, card, size, upload_token,
-                             created, active, lifetime, request_id)
-         VALUES (?, ?, ?, 'uploading', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                             created, active, lifetime, request_id, device_id, offer, near)
+         VALUES (?, ?, ?, 'uploading', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(&slug)
@@ -501,12 +532,17 @@ pub async fn reserve(
     .bind(now)
     .bind(lifetime)
     .bind(request.map(|r| &r.id))
+    .bind(&new.device)
+    .bind(new.device.as_ref().map(|_| Offer::Waiting))
+    .bind(bs_core::net::is_near(visitor.ip))
     .execute(&mut *tx)
     .await?;
     let answer = insert_files(&mut tx, &id, 0, &files).await?;
     tx.commit().await?;
     let what = if request.is_some() {
         "Somebody is sending files"
+    } else if new.device.is_some() {
+        "Files were offered to a computer"
     } else {
         "Upload started"
     };
@@ -523,7 +559,7 @@ pub async fn reserve(
         "part_unit": PART_UNIT, "max_part_size": crate::uploads::MOST_PER_PART, "files": answer,
     });
     // Strangers get no link to what they sent. It belongs to the owner of the request.
-    if request.is_none() {
+    if request.is_none() && new.device.is_none() {
         body["slug"] = slug.clone().into();
         body["url"] = format!("{}/s/{slug}", app.base(visitor)).into();
     }
@@ -718,6 +754,10 @@ pub async fn details(app: &App, visitor: &Visitor, share: &Share) -> Result<Valu
     view["card"] = share.card.into();
     view["purge"] = share.purge.into();
     view["received_files"] = share.request_id.is_some().into();
+    if let Some(offer) = share.offer {
+        view["offer"] = json!(offer);
+        view.as_object_mut().map(|view| view.remove("url"));
+    }
     let pending = share.pending(app).await?;
     if share.status == Status::Ready && !pending.is_empty() {
         view["adding"] = pending
@@ -796,7 +836,7 @@ pub async fn list(app: S, user: User, visitor: Visitor, Query(search): Query<Sea
         "SELECT s.*, u.name AS owner_name, (SELECT count(*) FROM files WHERE share_id = s.id AND replaced IS NULL) AS files,
                 (SELECT path FROM files WHERE share_id = s.id AND replaced IS NULL ORDER BY position LIMIT 1) AS first
          FROM shares s LEFT JOIN users u ON u.id = s.owner
-         WHERE (?1 OR s.owner = ?2) AND s.deleted IS NULL AND (s.status <> 'revoked' OR s.purge IS NOT NULL) AND s.created < ?3
+         WHERE (?1 OR s.owner = ?2) AND s.deleted IS NULL AND s.offer IS NULL AND (s.status <> 'revoked' OR s.purge IS NOT NULL) AND s.created < ?3
            AND (?4 = '' OR instr(lower(s.title), ?4) OR instr(s.slug, ?4)
                 OR EXISTS (SELECT 1 FROM files WHERE share_id = s.id AND instr(lower(path), ?4)))
          ORDER BY s.created DESC LIMIT 100",
@@ -958,7 +998,7 @@ pub async fn withdraw(
         share.check_owner(user.as_ref().ok_or_else(Fail::sign_in)?, Scope::Manage)?;
     }
     let now = now_ms();
-    let purge = (share.status == Status::Ready && !how.now).then_some(now + UNDO_FOR);
+    let purge = (share.status == Status::Ready && share.offer.is_none() && !how.now).then_some(now + UNDO_FOR);
     let done = sqlx::query(
         "UPDATE shares SET status = 'revoked', ended = coalesce(ended, ?1), purge = ?2 WHERE id = ?3 AND deleted IS NULL
          AND (status IN ('uploading', 'ready') OR (status = 'revoked' AND ?4))",
@@ -972,6 +1012,9 @@ pub async fn withdraw(
     if done.rows_affected() == 1 {
         app.hub.end(&id);
         app.tidy.notify_one();
+        if let Some(device) = &share.device_id {
+            app.devices.tell(device);
+        }
         let message = match share.status {
             Status::Uploading => "Upload cancelled",
             Status::Ready => "Link withdrawn",
@@ -1008,6 +1051,7 @@ pub async fn complete(
 ) -> Result<Json<Value>> {
     let share = Share::by_id(&app, &id).await?;
     share.check_uploader(user.as_ref(), &headers)?;
+    share.check_accepted()?;
     let files = match share.status {
         // Files were added, or the answer to the first try was lost.
         Status::Ready => share.pending(&app).await?,
@@ -1036,6 +1080,9 @@ pub async fn complete(
     crate::stats::count(&app, "uploads", 1).await?;
     crate::stats::count(&app, "received", size).await?;
     app.hub.changed(&id);
+    if let Some(device) = &share.device_id {
+        app.devices.tell(device);
+    }
     app.log(Category::Upload, format!("Upload finished: {}", bytes(size)))
         .share(&id)
         .user(share.owner.as_deref())

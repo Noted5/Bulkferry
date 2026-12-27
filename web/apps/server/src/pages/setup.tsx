@@ -10,6 +10,7 @@ import { useAction } from "@/use";
 import { Lifetime, SizeField } from "~/parts";
 import { go } from "~/router";
 import { useServer } from "~/state";
+import { Connect } from "./computers";
 import { Form, longEnough, NewPassword, PlainWarning } from "./enter";
 import type { Settings } from "./settings";
 
@@ -17,6 +18,7 @@ const STEPS = [
   { id: "admin", label: t("setup.step.admin") },
   { id: "reach", label: t("setup.step.reach") },
   { id: "limits", label: t("setup.step.limits") },
+  { id: "computer", label: t("setup.step.computer") },
 ];
 
 export function Setup() {
@@ -28,7 +30,8 @@ export function Setup() {
       <Stepper steps={STEPS} current={step} compact label={t("setup.steps")} />
       {step === 0 && <CreateAdmin onDone={() => setStep(1)} />}
       {step === 1 && <Reach onDone={() => setStep(2)} />}
-      {step === 2 && <Limits />}
+      {step === 2 && <Limits onDone={() => setStep(3)} />}
+      {step === 3 && <Computer />}
     </>
   );
 }
@@ -99,7 +102,22 @@ function Reach({ onDone }: { onDone: () => void }) {
   );
 }
 
-function Limits() {
+function Computer() {
+  return (
+    <>
+      <header className="lines">
+        <h1>{t("setup.computer")}</h1>
+        <p className="quiet">{t("setup.computerHint")}</p>
+      </header>
+      <Connect onDone={() => go("/")} />
+      <Button variant="ghost" onClick={() => go("/")}>
+        {t("computers.later")}
+      </Button>
+    </>
+  );
+}
+
+function Limits({ onDone }: { onDone: () => void }) {
   const { state, reload } = useServer();
   const [lifetime, setLifetime] = useState(state.default_lifetime);
   const [storage, setStorage] = useState<number | null>(null);
@@ -107,7 +125,7 @@ function Limits() {
   const save = useAction(async () => {
     await change({ default_lifetime: lifetime, storage_limit: storage, free_percent: free });
     await reload();
-    go("/");
+    onDone();
   });
   return (
     <Form title={t("setup.limits")} hint={t("setup.limitsHint")} error={save.error} onSubmit={save.run}>

@@ -48,10 +48,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Accounts with roles, limits and invitations, passkeys, authenticator apps with recovery codes, and API keys for scripts.
 - Limits for size, storage and file types, blocked addresses, files that an admin holds back, a log and an audit log.
 - Encrypted backup and restore of settings, accounts and records.
+- **The app and the server together:** connect a computer with a code from the website. "Get a link" then stands next to "Send to someone nearby", with a password and an end date. The link works from the start and is copied when it is ready.
+- Uploads from the app go on after a lost connection and after a restart of the app. At home they use the home network and skip the tunnel.
+- Send files from the website to a computer with the app. Somebody there accepts first, all files or some of them.
+- File lists in the app show files below their folders, with the whole name and the size, on a page of their own. In an offer, a whole folder can be left out with one click.
+- The state of the server in the app, with the room that is left, and a list of the connected computers on the website.
+- Compose files for four ways to the internet: own relay, direct, Tailscale Funnel and Cloudflare Tunnel.
 - Results of the seven M0 experiments, the decision notes and the plan.
 
 ### Fixed
 
+- Outside of Windows, a second start of the agent took over from the running one instead of noticing it.
 - A double click on "Remove" could crash the window.
 - An accepted transfer that could not be saved ended without a word. Now both sides hear why.
 - "Cancel" did nothing while an incoming transfer was paused.

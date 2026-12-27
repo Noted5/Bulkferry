@@ -4,6 +4,7 @@
 mod copied;
 mod notify;
 mod registry;
+mod secret;
 mod setup;
 mod sound;
 mod tray;
@@ -354,6 +355,19 @@ impl Host for Windows {
         }
         let name = keys.map(|keys| keys.to_string()).unwrap_or_default();
         Err(format!("Another program uses {name} already"))
+    }
+
+    fn copy(&mut self, text: &str) -> Result<(), String> {
+        let window = HWND(self.shared.window.get().copied().unwrap_or_default() as _);
+        copied::put(window, text).map_err(|_| "Another program blocks the clipboard. Try again".into())
+    }
+
+    fn secret(&self, name: &str) -> Option<String> {
+        secret::read(name)
+    }
+
+    fn set_secret(&mut self, name: &str, secret: Option<&str>) -> Result<(), String> {
+        secret::write(name, secret).map_err(|error| format!("Windows cannot keep the key of the server ({error})"))
     }
 
     fn quit(&mut self) {

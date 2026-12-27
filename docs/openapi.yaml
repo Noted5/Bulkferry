@@ -346,6 +346,7 @@ paths:
                 card: { type: boolean, description: Whether chats may show the title and a picture }
                 password: { type: string }
                 lifetime: { type: [integer, "null"], description: Milliseconds or bytes. Null means no limit }
+                device: { type: string, description: Send the files to this computer instead of making a link }
       responses:
         "201": { description: Done }
         default: { $ref: "#/components/responses/Error" }
@@ -594,6 +595,118 @@ paths:
       security: [{ session: [] }, { bearer: [] }]
       requestBody:
         content: { application/octet-stream: { schema: { type: string, format: binary } } }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /devices:
+    get:
+      summary: The own computers, and those of others that take files right now
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /devices/codes:
+    post:
+      summary: A code that connects one computer. It works once, for 10 minutes
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /devices/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    delete:
+      summary: Remove one of the own computers
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /device/pair:
+    post:
+      summary: Exchange a code for the key of this computer
+      security: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, name, os]
+              properties:
+                code: { type: string }
+                name: { type: string }
+                os: { type: string }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /device/hello:
+    get:
+      summary: Shows on an address without encryption that this is the right server
+      security: []
+      parameters:
+        - { name: id, in: query, required: true, schema: { type: string } }
+        - { name: nonce, in: query, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /device/wait:
+    post:
+      summary: Answers when something is new for this computer, or after 50 seconds
+      security: [{ bearer: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, receiving]
+              properties:
+                seen: { type: [string, "null"], description: The version of the last answer }
+                name: { type: string }
+                receiving: { type: boolean }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /device:
+    delete:
+      summary: This computer disconnects itself
+      security: [{ bearer: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /device/offers/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Answer an offer. Nothing is uploaded before "accept"
+      security: [{ bearer: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [answer]
+              properties:
+                answer: { type: string, enum: [accept, decline, expire, fail] }
+                files: { type: array, items: { type: string }, description: Only these files }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /device/offers/{id}/files/{file}/pieces/{n}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: file, in: path, required: true, schema: { type: string } }
+      - { name: n, in: path, required: true, schema: { type: integer } }
+    get:
+      summary: 8 MiB of a file, starting at n times 8 MiB. The header Part-Hash has the BLAKE3 hash
+      security: [{ bearer: [] }]
+      responses:
+        "200": { description: The bytes }
+        default: { $ref: "#/components/responses/Error" }
+  /device/offers/{id}/taken:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      summary: The computer has all files, so the server can delete them
+      security: [{ bearer: [] }]
       responses:
         "200": { description: Done }
         default: { $ref: "#/components/responses/Error" }

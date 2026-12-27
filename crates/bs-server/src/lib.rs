@@ -7,6 +7,7 @@ pub mod backup;
 pub mod config;
 pub mod crypt;
 pub mod db;
+mod devices;
 mod downloads;
 mod edit;
 mod error;
@@ -126,6 +127,19 @@ fn router(app: Arc<App>) -> Router {
         .route("/uploads/{file}", get(uploads::stored))
         .route("/uploads/{file}/thumb", put(uploads::thumb))
         .route("/uploads/{file}/parts/{n}", put(uploads::part))
+        .route("/devices", get(devices::list))
+        .route("/devices/codes", post(devices::new_code))
+        .route("/devices/{id}", delete(devices::forget))
+        .route("/device", delete(devices::leave))
+        .route("/device/pair", post(devices::pair))
+        .route("/device/hello", get(devices::hello))
+        .route("/device/wait", post(devices::wait))
+        .route(
+            "/device/offers/{id}",
+            post(devices::answer).layer(DefaultBodyLimit::max(2 << 20)),
+        )
+        .route("/device/offers/{id}/files/{file}/pieces/{n}", get(devices::piece))
+        .route("/device/offers/{id}/taken", post(devices::taken))
         .route("/admin/settings", get(admin::settings).put(admin::save_settings))
         .route("/admin/storage", get(admin::storage))
         .route("/admin/statistics", get(stats::show))

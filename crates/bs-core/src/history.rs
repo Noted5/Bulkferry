@@ -38,6 +38,9 @@ pub struct Entry {
     /// A received file or folder, or the folder around it, to show it again.
     #[serde(default)]
     pub folder: Option<PathBuf>,
+    /// The link, if the files went to a server.
+    #[serde(default)]
+    pub link: Option<String>,
     /// `None` if everything worked.
     #[serde(default)]
     pub problem: Option<String>,
@@ -90,6 +93,7 @@ mod tests {
             sources: vec![],
             zip: false,
             folder: None,
+            link: None,
             problem: None,
         };
         store::save(&history.path, &(0..MAX_ENTRIES as i64).map(entry).collect::<Vec<_>>()).unwrap();

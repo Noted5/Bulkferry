@@ -3,13 +3,14 @@
 use crate::look::*;
 use crate::motion::{self, Page, Turning, spring};
 use crate::system::Pick;
+use crate::tree;
 use crate::window::{After, Click, Item, Message, Screen, Window};
 use bs_core::devices::Trust;
 use bs_core::history::{CANCELLED, Direction, Entry};
 use bs_core::kind::Kind;
 use bs_core::settings::{Existing, Shortcut};
-use bs_core::text::{count, files, size, time_left, when};
-use bs_ipc::{Command, File, Offer, Person, Stage, Transfer, Update};
+use bs_core::text::{count, files, size, time_left, until, when};
+use bs_ipc::{Command, File, Offer, Person, Stage, Transfer, Update, Way};
 use windows_reactor::*;
 
 type Context = ViewContext<Window>;
@@ -133,7 +134,8 @@ impl Window {
                 if !matches!(
                     self.screen,
                     Screen::Address | Screen::Write | Screen::Profile | Screen::Device(_)
-                ) {
+                ) && !self.is_connecting()
+                {
                     back = back.element_ref(&self.first);
                 }
                 StackPanel::new().spacing(4.0).children((back, heading)).into()
@@ -189,6 +191,9 @@ impl Window {
             Screen::Send => format!("Share {}", count(self.items.len(), "item", "items")),
             Screen::Nearby => "Who gets it?".into(),
             Screen::Address => "Enter an address".into(),
+            Screen::Link => "Get a link".into(),
+            Screen::Server if self.is_connecting() => "Connect a server".into(),
+            Screen::Server => "Server".into(),
             Screen::Write => "Send a text".into(),
             Screen::Guest => match self.state.guest.as_ref().and_then(|guest| guest.browser.as_ref()) {
                 Some(browser) => format!("{browser} is connected"),
@@ -205,6 +210,7 @@ impl Window {
                 None if self.about_to_start() => "Getting ready".into(),
                 None => "Transfer".into(),
             },
+            Screen::Files(_) => "Files".into(),
             Screen::Text(id) => {
                 let text = self.state.texts.iter().find(|text| text.id == *id);
                 text.map_or("Text".into(), |text| format!("Text from {}", text.from.name))
@@ -232,6 +238,8 @@ impl Window {
             Screen::Send => self.send(context),
             Screen::Nearby => self.nearby(context),
             Screen::Address => self.address(context),
+            Screen::Link => self.link(context),
+            Screen::Server => self.server(context),
             Screen::Write => self.write(context),
             Screen::Guest => self.guest(context),
             Screen::History => self.history(context),
@@ -239,6 +247,15 @@ impl Window {
             Screen::Offer(_) => match self.offer() {
                 Some(offer) => self.incoming(context, offer),
                 None => self.page(context, "", self.look.note(""), vec![]),
+            },
+            Screen::Files(_) => match self.transfer() {
+                Some(transfer) => self.listed(context, transfer),
+                None => self.page(
+                    context,
+                    "",
+                    self.look.note("This transfer is not in the list any more."),
+                    vec![],
+                ),
             },
             Screen::Transfer(_) => match self.transfer() {
                 Some(transfer) => self.progress(context, transfer),
@@ -253,6 +270,11 @@ impl Window {
             Screen::Text(id) => self.text(context, id),
             _ => self.settings(context),
         }
+    }
+
+    /// The page of the server asks for an address and a code.
+    fn is_connecting(&self) -> bool {
+        self.screen == Screen::Server && (self.connecting || self.state.server.is_none())
     }
 
     /// Something that can appear while the page is open.
@@ -389,6 +411,11 @@ impl Window {
             (None, true) => format!("Online as {}", state.settings.shown_name()),
             (None, false) => "Offline. Others cannot send you files".into(),
         };
+        let note = match &state.server {
+            Some(server) if matches!(server.way, Way::Lost(_)) => format!("{note}\n{} is not reachable", server.name),
+            Some(server) => format!("{note}\nConnected to {}", server.name),
+            None => note,
+        };
         let choose = look.primary("Choose files", pick(Pick::Files)).element_ref(&self.first);
         let buttons = Grid::new()
             .columns([GridLength::STAR, GridLength::STAR])
@@ -467,7 +494,7 @@ impl Window {
             Stage::Done if transfer.failed.is_empty() => format!("{}, {}", files(transfer.count), size(transfer.total)),
             Stage::Done => format!("{} missing", files(transfer.failed.len())),
             Stage::Running => format!("{} of {}", size(transfer.bytes), size(transfer.total)),
-            stage => stage_words(stage),
+            _ => state_words(transfer),
         };
         let go = context.message(Message::Go(Screen::Transfer(transfer.id.clone())));
         if transfer.stage != Stage::Running {
@@ -524,7 +551,16 @@ impl Window {
             Some(person) => look.primary(&format!("Send to {}", person.name), self.send_to(context, person)),
             None => look.primary("Send to someone nearby", context.message(Message::Go(Screen::Nearby))),
         };
+        let (label, screen) = match &self.state.server {
+            Some(_) => ("Get a link", Screen::Link),
+            None => ("Connect a server", Screen::Server),
+        };
+        let link = usable(look.secondary(label, context.message(Message::Go(screen))), !self.busy);
         let more = look.secondary("Add files", context.message(Message::Pick(Pick::Files)));
+        let more = Grid::new()
+            .columns([GridLength::STAR, GridLength::STAR])
+            .column_spacing(8.0)
+            .children((link, more.grid_column(1)));
         let content = Grid::new()
             .rows([GridLength::STAR, GridLength::Auto])
             .row_spacing(16.0)
@@ -796,21 +832,18 @@ impl Window {
         let Some(entry) = self.past.get(index) else {
             return self.page(context, "", look.note("This entry is gone."), vec![]);
         };
-        let mut rows: Vec<View> = Vec::new();
-        for name in &entry.names {
-            let words = StackPanel::new()
-                .vertical_alignment(VerticalAlignment::Center)
-                .children((look.strong(name).text_trimming(TextTrimming::CharacterEllipsis),));
-            rows.push(
-                look.row(icon(glyph(Kind::of(name)), 18.0, look.secondary), words, Border::new())
-                    .into(),
-            );
-        }
-        if entry.files > entry.names.len() {
-            let more = format!("and {} more", files(entry.files - entry.names.len()));
-            rows.push(look.note(more).margin(Thickness::xy(16.0, 12.0)).into());
-        }
+        let names = (0..).zip(&entry.names).map(|(id, name)| File {
+            id,
+            path: name.clone(),
+            size: None,
+            dir: false,
+        });
+        let names: Vec<File> = names.collect();
         let mut buttons: Vec<View> = Vec::new();
+        if let Some(link) = &entry.link {
+            let copy = context.message(Message::Copy(link.clone()));
+            buttons.push(look.primary("Copy link", copy).into());
+        }
         if !entry.sources.is_empty() {
             let short = entry.device.get(..16).unwrap_or_default();
             if self.state.devices.iter().any(|known| known.id == short) {
@@ -830,16 +863,17 @@ impl Window {
             buttons.push(look.primary("Open folder", open).into());
         }
         let note = format!("{}, {}, {}", when(entry.time), files(entry.files), size(entry.bytes));
-        let mut parts: Vec<View> = Vec::new();
-        if let Some(problem) = &entry.problem {
-            parts.push(
-                text(problem, 13.0, REGULAR, look.danger)
-                    .text_wrapping(TextWrapping::Wrap)
-                    .into(),
-            );
-        }
-        parts.push(look.group(rows).into());
-        let content = scroll(StackPanel::new().spacing(12.0).children(parts));
+        let problem: View = match &entry.problem {
+            Some(problem) => text(problem, 13.0, REGULAR, look.danger)
+                .text_wrapping(TextWrapping::Wrap)
+                .margin(Thickness::new(0.0, 0.0, 0.0, 12.0))
+                .into(),
+            None => Border::new().into(),
+        };
+        let list = self.tree(context, &names, entry.files, false).grid_row(1);
+        let content = Grid::new()
+            .rows([GridLength::Auto, GridLength::STAR])
+            .children((problem, list));
         self.page(context, &note, content, buttons)
     }
 
@@ -852,13 +886,16 @@ impl Window {
             .children((
                 look.avatar(person, 44.0),
                 lines(
-                    look.strong(if person.guest {
-                        format!("From the {} that used your code", system_name(&person.os))
-                    } else {
-                        format!("From a {} on your network", system_name(&person.os))
+                    look.strong(match person.server {
+                        Some(true) => "From the server, local user".into(),
+                        Some(false) => "From the server, remote user".into(),
+                        None if person.guest => format!("From the {} that used your code", system_name(&person.os)),
+                        None => format!("From a {} on your network", system_name(&person.os)),
                     }),
                     if person.name_taken {
                         text("Not the device you know by this name", 12.0, REGULAR, look.danger)
+                    } else if person.server.is_some() {
+                        look.small("Sent on the website. Accept only if you expect this")
                     } else if person.guest {
                         look.small("A browser. Accept only if you expect this")
                     } else if person.known {
@@ -870,22 +907,6 @@ impl Window {
                 .grid_column(1),
             ));
         let choice = offer.count > 1 && offer.count == offer.files.len();
-        let mut rows: Vec<View> = Vec::new();
-        for file in &offer.files {
-            let words = lines(look.strong(&file.path), look.small(file_detail(file)));
-            let row = look.row(icon(glyph(kind(file)), 18.0, look.secondary), words, Border::new());
-            rows.push(if choice {
-                let on = !self.without.contains(&file.id);
-                look.check(&file.path, on, row, context.message(Message::Untick(file.id)))
-                    .into()
-            } else {
-                row.into()
-            });
-        }
-        if offer.count > offer.files.len() {
-            let more = format!("and {} more", files(offer.count - offer.files.len()));
-            rows.push(look.note(more).margin(Thickness::xy(16.0, 12.0)).into());
-        }
         let left_out = offer.files.iter().filter(|file| self.without.contains(&file.id));
         let total = offer.total - left_out.filter_map(|file| file.size).sum::<u64>().min(offer.total);
         let space = offer.free.is_none_or(|free| free > total);
@@ -946,7 +967,7 @@ impl Window {
             .row_spacing(16.0)
             .children((
                 sender,
-                look.group(rows).grid_row(1),
+                self.tree(context, &offer.files, offer.count, choice).grid_row(1),
                 StackPanel::new().grid_row(2).spacing(10.0).children(below),
             ));
         let nothing = choice && self.without.len() >= offer.files.len();
@@ -972,13 +993,26 @@ impl Window {
             };
             parts.push(look.mark(end, 8.0));
             let words = match &transfer.stage {
-                Stage::Done => format!("{}, {}", files(transfer.count), size(transfer.total)),
+                Stage::Done => {
+                    let what = format!("{}, {}", files(transfer.count), size(transfer.total));
+                    match transfer.link.as_ref().map(|link| link.expires) {
+                        Some(Some(end)) => format!("{what}. It works until {}", until(end)),
+                        Some(None) => format!("{what}. It works until you withdraw it on the website"),
+                        None => what,
+                    }
+                }
                 Stage::Failed(reason) => reason.clone(),
                 _ if transfer.receiving => "Unfinished files were removed".into(),
                 _ => "Nothing more is sent".into(),
             };
             parts.push(wide_note(look.note(words)).into());
-            if transfer.stage == Stage::Done && transfer.receiving {
+            if transfer.stage == Stage::Done && transfer.link.is_some() {
+                parts.push(self.address_of(transfer));
+                buttons.push(
+                    look.primary("Copy link", does(Command::CopyLink(id()), After::Say("Copied")))
+                        .into(),
+                );
+            } else if transfer.stage == Stage::Done && transfer.receiving {
                 buttons.push(
                     look.primary("Open folder", does(Command::Reveal(id()), After::Nothing))
                         .into(),
@@ -989,7 +1023,7 @@ impl Window {
                         .into(),
                 );
                 let there = self.state.nearby.iter().any(|person| person.id == transfer.other.id);
-                if !there && matches!(transfer.stage, Stage::Failed(_)) {
+                if !there && transfer.link.is_none() && matches!(transfer.stage, Stage::Failed(_)) {
                     let label = format!("Send when {} is there", transfer.other.name);
                     let wait = does(Command::Wait(id()), After::Nothing);
                     buttons.push(look.secondary(&label, wait).into());
@@ -1020,14 +1054,22 @@ impl Window {
                     Some(left) => format!("{} per second, {}", size(transfer.speed), time_left(left)),
                     None => "Just started".into(),
                 },
-                _ => stage_words(&transfer.stage),
+                _ => state_words(transfer),
             };
+            if transfer.link.as_ref().is_some_and(|link| !link.url.is_empty()) {
+                parts.push(self.address_of(transfer));
+                let copy = does(
+                    Command::CopyLink(id()),
+                    After::Say("Copied. It works already, and shows the progress"),
+                );
+                buttons.push(look.primary("Copy link now", copy).into());
+            }
             let done = share(transfer);
             let numbers = Grid::new().columns([GridLength::STAR, GridLength::Auto]).children((
                 look.note(format!("{} of {}", size(transfer.bytes), size(transfer.total))),
                 text(format!("{:.0}%", (done * 100.0).floor()), 13.0, MEDIUM, look.text).grid_column(1),
             ));
-            let current = transfer.current.as_deref().unwrap_or(" ");
+            let current = transfer.current.as_deref().map_or(" ", tree::name);
             parts.push(look.bar(done, INNER).into());
             parts.push(numbers.into());
             parts.push(
@@ -1042,41 +1084,37 @@ impl Window {
         }
         if !transfer.failed.is_empty() {
             let rows = transfer.failed.iter().take(100).map(|(path, reason)| -> View {
-                let words = lines(look.strong(path), look.small(reason));
+                let words = lines(look.strong(tree::name(path)), look.small(reason));
                 look.row(look.alarm(false), words, Border::new()).into()
             });
             parts.push(look.label(format!("{} missing", files(transfer.failed.len()))).into());
             parts.push(look.group(rows.collect()).max_height(180.0).into());
         }
         if transfer.count > 0 {
-            let words = if self.expanded { "Hide files" } else { "Show files" };
-            let show = look.link(words, words, context.message(Message::Expand));
+            let show = context.message(Message::Go(Screen::Files(transfer.id.clone())));
+            let show = look.link("Show files", "Show files", show);
             parts.push(show.horizontal_alignment(HorizontalAlignment::Center).into());
         }
-        let mut list: View = Border::new().into();
-        if self.expanded {
-            let mut rows: Vec<View> = transfer.files.iter().map(|file| self.file_row(file)).collect();
-            if transfer.count > transfer.files.len() {
-                let more = format!("and {} more", files(transfer.count - transfer.files.len()));
-                rows.push(look.note(more).margin(Thickness::xy(16.0, 12.0)).into());
-            }
-            list = look.group(rows).into();
-        }
-        let content = Grid::new()
-            .rows([GridLength::Auto, GridLength::STAR])
-            .row_spacing(12.0)
-            .children((
-                StackPanel::new().spacing(12.0).children(parts),
-                Border::new().grid_row(1).content(list),
-            ));
+        let content = scroll(StackPanel::new().spacing(12.0).children(parts));
         self.page(context, &note, content, buttons)
     }
 
-    fn file_row(&self, file: &File) -> View {
+    /// The link itself, to see where it leads
+    fn address_of(&self, transfer: &Transfer) -> View {
         let look = &self.look;
-        let words = lines(look.strong(&file.path), look.small(file_detail(file)));
-        look.row(icon(glyph(kind(file)), 18.0, look.secondary), words, Border::new())
-            .into()
+        let url = transfer.link.as_ref().map(|link| link.url.as_str()).unwrap_or_default();
+        let short = url.split_once("://").map_or(url, |(_, rest)| rest);
+        let words = text(short, 14.0, MEDIUM, look.accent)
+            .horizontal_alignment(HorizontalAlignment::Center)
+            .text_trimming(TextTrimming::CharacterEllipsis)
+            .margin(Thickness::xy(14.0, 12.0));
+        look.group(vec![words.into()]).into()
+    }
+
+    fn listed(&self, context: &Context, transfer: &Transfer) -> View {
+        let note = format!("{}, {}", files(transfer.count), size(transfer.total));
+        let list = self.tree(context, &transfer.files, transfer.count, false);
+        self.page(context, &note, list, vec![])
     }
 
     fn text(&self, context: &Context, id: &str) -> View {
@@ -1104,6 +1142,7 @@ impl Window {
 fn past_title(entry: &Entry) -> String {
     let name = &entry.device_name;
     match (entry.direction, &entry.problem) {
+        (Direction::Sent, None) if entry.link.is_some() => format!("Link on {name}"),
         (Direction::Sent, None) => format!("Sent to {name}"),
         (Direction::Received, None) => format!("Received from {name}"),
         // Some of it may have arrived. The reason stands below.
@@ -1120,17 +1159,6 @@ fn past_names(entry: &Entry) -> String {
         format!("{first} and more")
     } else {
         first.to_owned()
-    }
-}
-
-fn kind(file: &File) -> Kind {
-    if file.dir { Kind::Folder } else { Kind::of(&file.path) }
-}
-
-fn file_detail(file: &File) -> String {
-    match file.size {
-        Some(bytes) => format!("{}, {}", kind(file).word(), size(bytes)),
-        None => kind(file).word().into(),
     }
 }
 
@@ -1152,6 +1180,15 @@ fn share(transfer: &Transfer) -> f64 {
 
 fn transfer_title(transfer: &Transfer) -> String {
     let name = &transfer.other.name;
+    if transfer.link.is_some() {
+        return match &transfer.stage {
+            Stage::Done if !transfer.failed.is_empty() => "Not everything is in the link".into(),
+            Stage::Done => "Your link is ready".into(),
+            Stage::Failed(_) => "There is no link".into(),
+            Stage::Cancelled => "Cancelled".into(),
+            _ => format!("Uploading to {name}"),
+        };
+    }
     match (&transfer.stage, transfer.receiving) {
         (Stage::Waiting, _) => format!("Waiting for {name}"),
         (Stage::Done, _) if !transfer.failed.is_empty() => "Not everything arrived".into(),
@@ -1162,6 +1199,15 @@ fn transfer_title(transfer: &Transfer) -> String {
         (Stage::Cancelled, _) => "Cancelled".into(),
         (_, true) => format!("Receiving from {name}"),
         (_, false) => format!("Sending to {name}"),
+    }
+}
+
+fn state_words(transfer: &Transfer) -> String {
+    match &transfer.stage {
+        Stage::Paused if transfer.link.is_some() => "The server does not answer. It goes on by itself".into(),
+        Stage::Connecting if transfer.link.is_some() => "Making the link".into(),
+        Stage::Connecting if transfer.other.server.is_some() => "The files are on their way to the server".into(),
+        stage => stage_words(stage),
     }
 }
 

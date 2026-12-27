@@ -330,6 +330,7 @@ impl Job {
             sources: self.selected.clone(),
             zip: self.files.zip,
             folder: None,
+            link: None,
             problem,
         });
     }

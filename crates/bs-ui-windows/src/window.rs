@@ -2,12 +2,13 @@
 
 use crate::look::{HEIGHT, Look, WIDTH};
 use crate::motion::Arrive;
+use crate::online::{self, LinkForm};
 use crate::settings::LIMITS;
 use crate::system::{self, Pick};
 use bs_core::history::{Entry, History};
 use bs_core::kind::Kind;
 use bs_core::settings::{Happening, Settings, Shortcut, Theme, parse_limit, show_limit};
-use bs_ipc::{Command, Offer, Place, Push, Show, State, Transfer, Watch};
+use bs_ipc::{Command, Offer, Place, Push, Show, Stage, State, Transfer, Watch};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -21,6 +22,10 @@ pub enum Screen {
     Send,
     Nearby,
     Address,
+    /// Options for a new link
+    Link,
+    /// The connection to a server
+    Server,
     /// A text to send.
     Write,
     /// The QR code for a phone.
@@ -30,6 +35,8 @@ pub enum Screen {
     Past(usize),
     Offer(String),
     Transfer(String),
+    /// The files of a transfer
+    Files(String),
     Text(String),
     Settings,
     Profile,
@@ -50,7 +57,10 @@ impl Screen {
             Self::Welcome => 0,
             Self::Home => 1,
             Self::Nearby
+            | Self::Link
+            | Self::Server
             | Self::Past(_)
+            | Self::Files(_)
             | Self::Profile
             | Self::Receiving
             | Self::Sending
@@ -82,6 +92,8 @@ pub enum After {
     Say(&'static str),
     /// The text has arrived.
     Told,
+    /// The server works. Files that wait for a link go on.
+    Connected,
 }
 
 /// What gets a folder of its own.
@@ -140,7 +152,8 @@ pub enum Message {
     Field(String),
     /// The main action of a screen with a text field.
     Enter,
-    Untick(u32),
+    /// Whether these files of an offer are wanted
+    Want(Vec<u32>, bool),
     Replace(bool),
     Accept,
     Expand,
@@ -148,6 +161,15 @@ pub enum Message {
     SaveVolume,
     Copy(String),
     Link(&'static str),
+    Website(String),
+    /// The options of a new link
+    Lock(bool),
+    Suggest,
+    Lifetime(usize),
+    Days(String),
+    /// The code for a server, and the wish to enter one although there is a connection
+    Code(String),
+    ConnectAgain,
     Set(fn(&mut Settings)),
     Do(Command, After),
 }
@@ -200,6 +222,9 @@ pub struct Window {
     pub limit_field: ElementRef,
     pub hover: bool,
     pub field: String,
+    pub link_form: LinkForm,
+    pub code: String,
+    pub connecting: bool,
     /// What went wrong or worked last, in words.
     pub notice: Option<String>,
     /// The agent is working on the last request.
@@ -301,6 +326,9 @@ impl Component for Window {
             limit_field: ElementRef::new(),
             hover: false,
             field: String::new(),
+            link_form: LinkForm::default(),
+            code: String::new(),
+            connecting: false,
             notice: None,
             busy: false,
             without: Vec::new(),
@@ -377,6 +405,11 @@ impl Component for Window {
                     (Ok(_), After::Say(words)) => self.notice = Some(words.into()),
                     (Ok(_), After::Go(screen)) => self.go(screen, context),
                     (Ok(_), After::Declined) => self.next(context),
+                    (Ok(_), After::Connected) if self.items.is_empty() => {
+                        self.go(Screen::Settings, context);
+                        self.notice = Some("Connected. You can make links now".into());
+                    }
+                    (Ok(_), After::Connected) => self.go(Screen::Link, context),
                     (Ok(_), After::Told) => {
                         self.clear();
                         self.go(Screen::Home, context);
@@ -524,12 +557,37 @@ impl Component for Window {
                 }
             }
             Message::Zip(zip) => self.zip = zip,
-            Message::Field(text) => self.field = text,
-            Message::Enter => self.enter(context),
-            Message::Untick(file) => match self.without.iter().position(|id| *id == file) {
-                Some(at) => _ = self.without.remove(at),
-                None => self.without.push(file),
+            Message::Field(text) => match online::split(&text).filter(|_| self.screen == Screen::Server) {
+                Some((address, code)) => (self.field, self.code) = (address, code),
+                None => self.field = text,
             },
+            Message::Code(code) => self.code = code,
+            Message::ConnectAgain => {
+                self.connecting = true;
+                self.field = self
+                    .state
+                    .server
+                    .as_ref()
+                    .map(|server| server.address.clone())
+                    .unwrap_or_default();
+            }
+            Message::Lock(on) => {
+                self.link_form.locked = on;
+                if on && self.field.is_empty() {
+                    self.field = system::password();
+                }
+            }
+            Message::Suggest => self.field = system::password(),
+            Message::Lifetime(index) => self.link_form.choose(index, self.state.server.as_ref()),
+            Message::Days(days) => self.link_form.write_days(days),
+            Message::Website(address) => system::open_link(&address),
+            Message::Enter => self.enter(context),
+            Message::Want(files, wanted) => {
+                self.without.retain(|id| !files.contains(id));
+                if !wanted {
+                    self.without.extend(files);
+                }
+            }
             Message::Replace(replace) => self.replace = replace,
             Message::Accept => self.accept(context),
             Message::Expand => self.expanded = !self.expanded,
@@ -566,7 +624,7 @@ impl Component for Window {
                 self.theme();
             }
             // A second click while the first one is still at work.
-            Message::Do(Command::Send { .. } | Command::Text { .. }, _) if self.busy => {}
+            Message::Do(Command::Send { .. } | Command::Text { .. } | Command::Share { .. }, _) if self.busy => {}
             Message::Do(command, after) => {
                 self.busy = after != After::Nothing;
                 self.notice = None;
@@ -660,7 +718,7 @@ impl Window {
     }
 
     pub fn transfer(&self) -> Option<&Transfer> {
-        let Screen::Transfer(id) = &self.screen else {
+        let (Screen::Transfer(id) | Screen::Files(id)) = &self.screen else {
             return None;
         };
         self.state.transfers.iter().find(|transfer| transfer.id == *id)
@@ -679,8 +737,10 @@ impl Window {
             Screen::Send | Screen::Transfer(_) | Screen::Text(_) | Screen::Settings => Screen::Home,
             Screen::Write | Screen::Guest | Screen::History => Screen::Home,
             Screen::Past(_) => Screen::History,
+            Screen::Files(ref id) => Screen::Transfer(id.clone()),
             Screen::Nearby if self.words.is_some() => Screen::Write,
-            Screen::Nearby => Screen::Send,
+            Screen::Nearby | Screen::Link => Screen::Send,
+            Screen::Server if !self.items.is_empty() => Screen::Send,
             Screen::Kinds => Screen::Receiving,
             Screen::Address => Screen::Nearby,
             Screen::Device(_) => Screen::Devices,
@@ -724,6 +784,10 @@ impl Window {
             });
         }
         self.recording = false;
+        (self.connecting, self.code) = (false, String::new());
+        if screen == Screen::Link {
+            self.link_form = LinkForm::new(self.state.server.as_ref());
+        }
         if let Screen::Offer(_) = screen {
             (self.replace, self.answered) = (false, None);
             self.without.clear();
@@ -731,7 +795,7 @@ impl Window {
         (self.notice, self.expanded) = (None, false);
         // The agent does not have to announce what is on screen.
         let viewing = match &screen {
-            Screen::Offer(id) | Screen::Transfer(id) | Screen::Text(id) => Some(id.clone()),
+            Screen::Offer(id) | Screen::Transfer(id) | Screen::Files(id) | Screen::Text(id) => Some(id.clone()),
             _ => None,
         };
         self.ask(context, Command::Viewing(viewing), After::Nothing);
@@ -766,7 +830,10 @@ impl Window {
             // Whatever is open stays, it only comes to the front.
             Show::Home => {}
             Show::Send(paths) => {
-                if !matches!(self.screen, Screen::Send | Screen::Nearby | Screen::Address) {
+                if !matches!(
+                    self.screen,
+                    Screen::Send | Screen::Nearby | Screen::Address | Screen::Link | Screen::Server
+                ) {
                     self.clear();
                 }
                 self.add(paths, context);
@@ -788,8 +855,16 @@ impl Window {
     }
 
     fn news(&mut self, state: State, context: &ComponentContext<Self>) {
+        let running = |window: &Self| window.transfer().is_some_and(|transfer| !transfer.stage.is_over());
+        let before = running(self);
         self.state = state;
         self.theme();
+        if before && !running(self) {
+            let link = self
+                .transfer()
+                .is_some_and(|transfer| transfer.link.is_some() && transfer.stage == Stage::Done);
+            self.notice = link.then(|| "The link is copied. Paste it wherever you want".into());
+        }
         let gone = match &self.screen {
             Screen::Offer(id) => self.offer().is_none().then(|| id.clone()),
             _ => None,
@@ -971,6 +1046,23 @@ impl Window {
                 settings(&|settings| settings.name.clone_from(&text)),
                 After::Say("Saved"),
             ),
+            Screen::Link => {
+                let Ok(lifetime) = self.link_form.time(self.state.server.as_ref()) else {
+                    return;
+                };
+                let command = Command::Share {
+                    paths: self.items.iter().map(|item| item.path.clone()).collect(),
+                    zip: self.zip && self.can_zip(),
+                    password: self.link_form.locked.then_some(text),
+                    lifetime,
+                };
+                (command, After::Sent)
+            }
+            Screen::Server if text.is_empty() || self.code.trim().is_empty() || self.busy => return,
+            Screen::Server => {
+                let code = self.code.trim().to_owned();
+                (Command::Connect { address: text, code }, After::Connected)
+            }
             Screen::Address if text.is_empty() => return,
             Screen::Address => (Command::Find(text), After::Go(Screen::Nearby)),
             Screen::Device(id) => {

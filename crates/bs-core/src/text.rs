@@ -50,6 +50,26 @@ pub fn when(ms: i64) -> String {
     ago(&time.to_zoned(zone), &jiff::Zoned::now())
 }
 
+/// A moment that is still to come, as short as possible.
+pub fn until(ms: i64) -> String {
+    let zone = jiff::tz::TimeZone::system();
+    let Ok(time) = jiff::Timestamp::from_millisecond(ms) else {
+        return String::new();
+    };
+    ahead(&time.to_zoned(zone), &jiff::Zoned::now())
+}
+
+fn ahead(time: &jiff::Zoned, now: &jiff::Zoned) -> String {
+    let day = time.date();
+    if day == now.date() {
+        time.strftime("today, %H:%M").to_string()
+    } else if now.date().tomorrow().is_ok_and(|tomorrow| tomorrow == day) {
+        time.strftime("tomorrow, %H:%M").to_string()
+    } else {
+        time.strftime("%-d %B %Y").to_string()
+    }
+}
+
 fn ago(time: &jiff::Zoned, now: &jiff::Zoned) -> String {
     let day = time.date();
     if day == now.date() {
@@ -85,6 +105,13 @@ mod tests {
     #[test]
     fn dates_are_short() {
         let time = |text: &str| -> jiff::Zoned { text.parse().unwrap() };
+        let coming = [
+            "2026-12-31T20:15[UTC]",
+            "2027-01-01T08:05[UTC]",
+            "2027-01-07T10:00[UTC]",
+        ]
+        .map(|text| ahead(&time(text), &time("2026-12-31T09:00[UTC]")));
+        assert_eq!(coming, ["today, 20:15", "tomorrow, 08:05", "7 January 2027"]);
         let now = time("2026-03-01T09:00[UTC]");
         let shown = [
             "2026-03-01T08:05[UTC]",

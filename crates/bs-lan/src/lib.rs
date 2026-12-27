@@ -15,6 +15,7 @@ mod limiter;
 pub mod message;
 mod node;
 mod outgoing;
+mod parcel;
 mod platform;
 mod tls;
 
@@ -23,8 +24,11 @@ pub use blocks::BLOCK;
 pub use check::Check;
 pub use error::Error;
 pub use guest::{GuestNews, Invitation};
+pub use message::Reason;
+pub use node::BoxFuture;
 pub use node::{Answer, Config, Event, Listen, Node, Offered, OfferedFile, Peer, Received, Target};
 pub use outgoing::{Outgoing, Phase, Progress, Report, What};
+pub use parcel::{Outside, Parcel};
 
 /// mDNS service that BulkShare devices announce.
 pub const SERVICE_TYPE: &str = "_bulkshare._tcp.local.";

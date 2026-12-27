@@ -1,5 +1,8 @@
 //! One task owns everything and handles one thing after the other.
 
+mod online;
+
+use self::online::{Kept, Online};
 use crate::server::{self, Window};
 use crate::transfers::{Job, Running, Source, file};
 use crate::waiting::{self, Waiting};
@@ -77,6 +80,13 @@ pub(crate) enum Input {
     /// Percent of the new version that are here.
     Loading(u8),
     Loaded(Result<(), String>),
+    /// The answer to [`Command::Connect`].
+    Paired(Result<(bs_client::Access, String), String>, oneshot::Sender<Reply>),
+    News(bs_client::News),
+    ServerAway(bs_client::Fail),
+    /// The link of an upload is there, with a fingerprint of its files.
+    Uploading(String, bs_client::Reserved, String, Arc<bs_client::Monitor>),
+    Shared(String, Result<bs_client::Done, bs_client::Fail>),
 }
 
 /// Talks to the running agent from inside the same program.
@@ -134,6 +144,11 @@ struct Agent<H> {
     shortcut_problem: Option<String>,
     update: Update,
     look_at: tokio::time::Instant,
+    online: Option<Online>,
+    /// The name of a server whose key is gone.
+    lost_server: Option<String>,
+    /// The list on the disk, so uploads survive a restart.
+    kept: Vec<Kept>,
     /// The last version that the person was told about.
     announced: Option<String>,
     /// Counts sent transfers and texts, for their IDs.
@@ -189,6 +204,9 @@ pub async fn start(options: Options, host: impl Host) -> Result<Handle, Problem>
         shortcut_problem: None,
         update: Update::None,
         look_at: tokio::time::Instant::now() + FIRST_LOOK,
+        online: None,
+        lost_server: None,
+        kept: Vec::new(),
         announced: None,
         count: 0,
         last: State::default(),
@@ -209,6 +227,7 @@ impl<H: Host> Agent<H> {
         // Not in `start`: on Windows this needs the message loop, which begins after it.
         self.shortcut_problem = self.host.set_shortcut(self.settings.shortcut).err();
         self.restore_waiting();
+        self.restore_server();
         loop {
             self.tidy();
             self.publish();
@@ -233,7 +252,12 @@ impl<H: Host> Agent<H> {
             }
         }
         self.server.abort();
-        for transfer in &self.transfers {
+        if let Some(online) = self.online.take() {
+            online.rest();
+        }
+        // What has to do with the server goes on after the next start.
+        let ends = |transfer: &&Running| transfer.share.is_none() && transfer.shown.other.server.is_none();
+        for transfer in self.transfers.iter().filter(ends) {
             transfer.cancel.iter().for_each(|cancel| cancel.cancel());
         }
         // The other sides should hear about it.
@@ -288,6 +312,12 @@ impl<H: Host> Agent<H> {
                 let result = Some(result.map(|check| speed(&check)).map_err(text));
                 self.check = Some(Check { device, result });
             }
+            Input::Do(Command::Connect { address, code }, reply) => self.connect(address, code, reply),
+            Input::Paired(result, reply) => self.paired(result, reply),
+            Input::News(news) => self.news(news),
+            Input::ServerAway(fail) => self.away(&fail),
+            Input::Uploading(id, reserved, made, monitor) => self.uploading(&id, reserved, made, monitor),
+            Input::Shared(id, result) => self.shared(&id, result),
             Input::Do(command, reply) => {
                 let result = self.act(command).await;
                 _ = reply.send(answer(result));
@@ -304,6 +334,7 @@ impl<H: Host> Agent<H> {
                 self.windows.insert(id, window);
                 self.started = None;
                 self.look_around();
+                self.greet_server();
             }
             Input::Gone(id) => {
                 self.windows.remove(&id);
@@ -356,6 +387,22 @@ impl<H: Host> Agent<H> {
                 self.viewing = id;
             }
             Command::Send { to, paths, zip } => return self.send(&to, &paths, zip),
+            Command::Share {
+                paths,
+                zip,
+                password,
+                lifetime,
+            } => {
+                let wish = bs_client::Wish {
+                    zip,
+                    password: password.filter(|password| !password.is_empty()),
+                    lifetime,
+                    sender: None,
+                };
+                return self.share(paths, wish);
+            }
+            Command::CopyLink(id) => self.copy_link(&id)?,
+            Command::Disconnect => self.disconnect()?,
             Command::Wait(id) => {
                 self.host.withdraw(&id);
                 let transfer = self.transfer(&id)?;
@@ -410,6 +457,9 @@ impl<H: Host> Agent<H> {
             }
             Command::Retry(id) => {
                 let transfer = self.transfer(&id)?;
+                if transfer.share.is_some() {
+                    return self.share_again(&id);
+                }
                 let job = transfer.job.as_mut().ok_or("Ask the sender to send again")?;
                 // Whatever the files look like now, somebody wants them sent.
                 job.made = None;
@@ -474,7 +524,7 @@ impl<H: Host> Agent<H> {
             Command::LookForUpdate => self.look_for_update(true),
             Command::InstallUpdate => self.load_update()?,
             // Handled before.
-            Command::Quit | Command::Find(_) | Command::Text { .. } => {}
+            Command::Quit | Command::Find(_) | Command::Text { .. } | Command::Connect { .. } => {}
         }
         Ok(None)
     }
@@ -633,6 +683,7 @@ impl<H: Host> Agent<H> {
             name_taken: peer.standing.name_taken,
             picture: peer.picture.as_deref().and_then(|picture| self.keep_picture(picture)),
             guest: peer.guest,
+            server: peer.server,
         }
     }
 
@@ -683,6 +734,7 @@ impl<H: Host> Agent<H> {
             self.go().await;
             self.look_around();
         }
+        self.greet_server();
         Ok(())
     }
 
@@ -964,9 +1016,11 @@ impl<H: Host> Agent<H> {
             }
             self.look_around();
         }
-        let from_guest = |transfer: &Running| transfer.shown.other.guest && !transfer.shown.stage.is_over();
+        self.keep_uploads();
+        let guest = |person: &Person| person.guest && person.server.is_none();
+        let from_guest = |transfer: &Running| guest(&transfer.shown.other) && !transfer.shown.stage.is_over();
         let busy = self.guest.as_ref().is_some_and(|(_, guest)| guest.busy)
-            || self.offers.iter().any(|(offer, _)| offer.from.guest)
+            || self.offers.iter().any(|(offer, _)| guest(&offer.from))
             || self.transfers.iter().any(from_guest);
         // Without a window, nobody can see that the page is open.
         if self.windows.is_empty() && !busy {
@@ -1054,6 +1108,12 @@ impl<H: Host> Agent<H> {
         let Ok(transfer) = self.transfer(id) else { return };
         // Cancelled and started again while a large folder was listed. Only the last list counts.
         if transfer.round != round {
+            return;
+        }
+        if transfer.share.is_some() {
+            if !transfer.shown.stage.is_over() {
+                self.upload(id, selection);
+            }
             return;
         }
         let Some(job) = transfer.job.clone().filter(|_| !transfer.shown.stage.is_over()) else {
@@ -1213,7 +1273,11 @@ impl<H: Host> Agent<H> {
                 let mut running = Running::new(id.clone(), true, self.person(&peer));
                 running.set_files(files);
                 running.shown.total = total;
-                running.shown.stage = Stage::Running;
+                // From the website, the files first go to the server.
+                running.shown.stage = match peer.server {
+                    Some(_) => Stage::Connecting,
+                    None => Stage::Running,
+                };
                 running.source = Source::Receiving(received, current);
                 running.cancel = Some(cancel);
                 self.transfers.retain(|transfer| transfer.shown.id != id);
@@ -1397,6 +1461,15 @@ impl<H: Host> Agent<H> {
             guest: self.guest.as_ref().map(|(_, guest)| guest.clone()),
             check: self.check.clone(),
             update: self.update.clone(),
+            server: self.online.as_ref().map(|online| online.shown.clone()).or_else(|| {
+                let name = self.lost_server.clone()?;
+                let problem = "The key for this server is missing on this computer. Connect again";
+                Some(bs_ipc::Server {
+                    name,
+                    way: bs_ipc::Way::Lost(problem.into()),
+                    ..bs_ipc::Server::default()
+                })
+            }),
         }
     }
 

@@ -17,7 +17,7 @@ pub const HEIGHT: f64 = 600.0;
 pub const EDGE: f64 = 24.0;
 pub const INNER: f64 = WIDTH - 2.0 * EDGE;
 const CONTROL: f64 = 14.0;
-const PANEL: f64 = 20.0;
+pub const PANEL: f64 = 20.0;
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct Look {

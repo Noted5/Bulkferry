@@ -31,6 +31,22 @@ pub enum Command {
         to: Vec<String>,
         body: String,
     },
+    /// Upload files and make a link. The reply has the ID of the transfer.
+    Share {
+        paths: Vec<PathBuf>,
+        zip: bool,
+        password: Option<String>,
+        /// Milliseconds. `None` for a link without an end
+        lifetime: Option<i64>,
+    },
+    /// Put the link of an upload into the clipboard.
+    CopyLink(String),
+    /// Use this server, with a code from its website. The reply comes when it works.
+    Connect {
+        address: String,
+        code: String,
+    },
+    Disconnect,
     /// Send a failed transfer when the device is there again.
     Wait(String),
     /// Open the page for a browser, with files for it. `None` closes it.
@@ -148,6 +164,44 @@ pub struct State {
     pub guest: Option<Guest>,
     pub check: Option<Check>,
     pub update: Update,
+    pub server: Option<Server>,
+}
+
+/// The server that this computer is connected to
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Server {
+    pub name: String,
+    /// The address in use, or the last one
+    pub address: String,
+    pub way: Way,
+    /// Everything below is only known after it has answered once.
+    pub version: String,
+    /// The account that this computer belongs to
+    pub user: String,
+    /// Bytes that can still be uploaded
+    pub room: u64,
+    /// Whether this account may upload
+    pub uploads: bool,
+    /// Whether links may hide who made them
+    pub anonymous: bool,
+    /// Milliseconds
+    pub default_lifetime: Option<i64>,
+    pub max_lifetime: Option<i64>,
+    /// Bytes in one link
+    pub max_size: Option<u64>,
+}
+
+/// How the server is reached
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Way {
+    #[default]
+    Looking,
+    /// Through the home network
+    Home,
+    /// Through its public address
+    Internet,
+    /// Not at all, and why
+    Lost(String),
 }
 
 /// The way to a new version.
@@ -224,6 +278,8 @@ pub struct Person {
     pub picture: Option<PathBuf>,
     /// Somebody with a browser instead of BulkShare.
     pub guest: bool,
+    /// On the website of the server, and whether they are in the same network as the server
+    pub server: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -294,6 +350,17 @@ pub struct Transfer {
     pub stage: Stage,
     /// Path and reason of every file that did not arrive.
     pub failed: Vec<(String, String)>,
+    /// Set if the files go to the server
+    pub link: Option<ShareLink>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShareLink {
+    /// Empty for the first moment. It works before the upload is finished.
+    pub url: String,
+    pub password: bool,
+    /// Known at the end. `None` for a link without an end
+    pub expires: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -55,6 +55,18 @@ pub trait Host: Send + 'static {
     fn set_shortcut(&mut self, _keys: Option<Shortcut>) -> Result<(), String> {
         Ok(())
     }
+    /// Puts text into the clipboard.
+    fn copy(&mut self, _text: &str) -> Result<(), String> {
+        Err("This does not work on this system yet".into())
+    }
+    /// A key from the safe of the system.
+    fn secret(&self, _name: &str) -> Option<String> {
+        None
+    }
+    /// Keeps a key there, or removes it.
+    fn set_secret(&mut self, _name: &str, _secret: Option<&str>) -> Result<(), String> {
+        Err("This does not work on this system yet".into())
+    }
     /// Everything has stopped.
     fn quit(&mut self) {}
 }
@@ -85,5 +97,6 @@ pub enum Buttons {
     Offer,
     OpenFolder,
     Retry,
+    CopyLink,
     Update,
 }

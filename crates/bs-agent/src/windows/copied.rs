@@ -1,31 +1,54 @@
-//! What was copied: files or a text.
+//! The clipboard: files or a text that somebody copied, and links that BulkShare puts there.
 
 use bs_ipc::Show;
 use std::path::PathBuf;
-use windows::Win32::Foundation::HWND;
-use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
-use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+use windows::Win32::Foundation::{HANDLE, HWND};
+use windows::Win32::System::DataExchange::{
+    CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
+};
+use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::System::Ole::{CF_HDROP, CF_UNICODETEXT};
 use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
-use windows::core::HSTRING;
+use windows::core::{HSTRING, Result};
 
 /// Longer texts are cut off. They could not be sent anyway.
 const MAX_TEXT: usize = 128 << 10;
 
 /// Something to open the window with. Without anything useful, it is the first screen.
 pub fn show(window: HWND) -> Show {
-    // Another program can have the clipboard open for a moment.
-    for _ in 0..10 {
-        // SAFETY: every successful call is followed by `CloseClipboard`.
-        if unsafe { OpenClipboard(Some(window)) }.is_ok() {
-            let found = files().map(Show::Send).or_else(|| text().map(Show::Text));
-            // SAFETY: as above.
-            _ = unsafe { CloseClipboard() };
-            return found.unwrap_or(Show::Home);
+    let found = open(window, || files().map(Show::Send).or_else(|| text().map(Show::Text)));
+    found.ok().flatten().unwrap_or(Show::Home)
+}
+
+/// Does something while the clipboard is open.
+fn open<T>(window: HWND, work: impl FnOnce() -> T) -> Result<T> {
+    let mut tries = 0;
+    // SAFETY: every successful call is followed by `CloseClipboard`.
+    while let Err(error) = unsafe { OpenClipboard(Some(window)) } {
+        // Another program can have the clipboard open for a moment.
+        tries += 1;
+        if tries == 10 {
+            return Err(error);
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    Show::Home
+    let result = work();
+    // SAFETY: as above.
+    _ = unsafe { CloseClipboard() };
+    Ok(result)
+}
+
+pub fn put(window: HWND, text: &str) -> Result<()> {
+    let wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
+    // SAFETY: the memory is large enough, and it belongs to Windows after `SetClipboardData`.
+    open(window, || unsafe {
+        EmptyClipboard()?;
+        let memory = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2)?;
+        std::ptr::copy_nonoverlapping(wide.as_ptr(), GlobalLock(memory).cast(), wide.len());
+        _ = GlobalUnlock(memory);
+        SetClipboardData(CF_UNICODETEXT.0.into(), Some(HANDLE(memory.0)))?;
+        Ok(())
+    })?
 }
 
 fn files() -> Option<Vec<PathBuf>> {

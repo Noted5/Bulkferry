@@ -141,6 +141,8 @@ export type OwnShare = Share & {
   /** When the files of a withdrawn link are deleted */
   purge: number | null;
   received_files: boolean;
+  /** Set if the files go to one computer. Then there is no link. */
+  offer?: "waiting" | "accepted" | "declined" | "expired" | "taken" | "failed";
   /** Files that are still being added to a link that works already */
   adding?: SharedFile[];
   old: { id: string; path: string; size: number; until: number }[];

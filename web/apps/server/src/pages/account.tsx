@@ -20,6 +20,7 @@ import { go } from "~/router";
 import { useServer } from "~/state";
 import { leave } from "~/upload/store";
 import styles from "./account.module.css";
+import { ComputersSection } from "./computers";
 import { longEnough, NewPassword } from "./enter";
 
 type Overview = {
@@ -137,6 +138,8 @@ export function AccountPage() {
             </div>
             {!!newCodes.error && <Alert tone="danger" title={explain(newCodes.error)} />}
           </section>
+
+          <ComputersSection />
 
           <section className="section" aria-labelledby="keys">
             <div className="head">

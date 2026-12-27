@@ -8,11 +8,15 @@ mod motion;
 #[cfg(windows)]
 mod older;
 #[cfg(windows)]
+mod online;
+#[cfg(windows)]
 mod screens;
 #[cfg(windows)]
 mod settings;
 #[cfg(windows)]
 mod system;
+#[cfg(windows)]
+mod tree;
 #[cfg(windows)]
 mod window;
 

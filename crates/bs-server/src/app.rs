@@ -1,6 +1,7 @@
 use crate::config::Config;
 use crate::crypt::{self, Key};
 use crate::db::{self, Db};
+use crate::devices::Presence;
 use crate::error::Result;
 use crate::hub::Hub;
 use crate::limit::Limits;
@@ -26,6 +27,7 @@ pub struct App {
     blocked: RwLock<Vec<IpNet>>,
     pub limits: Limits,
     pub hub: Hub,
+    pub devices: Presence,
     pub live_log: broadcast::Sender<Entry>,
     /// Printed in the container log until an admin exists
     pub setup_code: Mutex<Option<String>>,
@@ -76,6 +78,7 @@ impl App {
             blocked: RwLock::new(nets.iter().filter_map(|net| net.parse().ok()).collect()),
             limits: Limits::default(),
             hub: Hub::default(),
+            devices: Presence::default(),
             live_log: broadcast::channel(256).0,
             setup_code: Mutex::new(None),
             pending: Pending::default(),
@@ -120,6 +123,7 @@ impl App {
         .execute(&self.db)
         .await?;
         *self.settings.write().unwrap() = Arc::new(with_config(settings, &self.config));
+        self.devices.tell_all();
         Ok(())
     }
 

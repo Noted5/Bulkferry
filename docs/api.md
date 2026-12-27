@@ -8,6 +8,7 @@ Every call starts with `/api/v1` and speaks JSON. [`openapi.yaml`](openapi.yaml)
 | --- | --- | --- |
 | Session | Cookie from `POST /session`. Changing calls also need the `Origin` header, which browsers send by themselves | The website |
 | API key | `Authorization: Bearer bsk_…` with the rights `upload`, `read` or `manage` | Scripts. A key never has admin rights |
+| Computer | `Authorization: Bearer bsd_…` from `POST /device/pair` | The app. Like its account for links, but never an admin |
 | Upload token | `Authorization: Bearer bsu_…` from `POST /shares` | This one upload, also after a restart of the app |
 
 ## How an upload works
@@ -53,6 +54,21 @@ A link that is over answers 410 with the code `expired`, `revoked`, `failed` or 
 
 `POST /requests` makes a link where others send files. They use `POST /requests/{last part of the link}/shares` instead of `POST /shares`, and get an upload token but no link. What they send appears in `GET /shares` of the owner with `received_files`.
 
+## Computers
+
+**Connecting:** a signed-in person gets a code from `POST /devices/codes`. The app sends it to `POST /device/pair` with a name and `os`, and gets its key.
+
+**News:** `POST /device/wait` with `name`, `receiving` and the `version` of the last answer as `seen`. The server answers when something is new, or after 50 seconds without `server` and `offers`. `receiving: false` means that nobody can send files to it.
+
+**Before sending a key to an `http://` address,** ask `GET /device/hello?id=…&nonce=…`. `proof` must be the BLAKE3 hash of `BulkShare hello 1`, the host with port and the nonce, one per line, keyed with the BLAKE3 hash of the key. Only the right server can answer that.
+
+**Files from the website to a computer:**
+
+1. `POST /shares` with `device`. There is no link. `offer` in `GET /shares/{id}/details` says how it goes on: `waiting`, `accepted`, `declined`, `expired`, `taken` or `failed`.
+2. The computer sees the offer in its news and answers with `POST /device/offers/{id}`: `accept`, `decline`, `expire` or `fail`. With `files` it takes only some of them. Before `accept`, parts are refused with `not_accepted`.
+3. The sender uploads as usual. With `ready` in the news, the computer loads `GET /device/offers/{id}/files/{file}/pieces/{n}`, 8 MiB each, with the hash in `Part-Hash`.
+4. `POST /device/offers/{id}/taken` deletes the files on the server.
+
 ## Previews
 
 - `PUT /uploads/{file}/thumb` takes a small picture that the sender made. The server never opens pictures itself.
@@ -71,8 +87,10 @@ A link that is over answers 410 with the code `expired`, `revoked`, `failed` or 
 | 401 | `sign_in` | Sign in |
 | 401 | `second_step` | Send the code of the authenticator app or a recovery code as well, or use a passkey |
 | 401 | `locked` | The link needs its password |
+| 401 | `bad_device` | The computer was removed. Connect it again |
 | 403 | `confirm` | Ask for the password again with `POST /session/confirm`, then repeat |
 | 403 | `https_needed` | Passwords from the internet need the `https://` address |
+| 409 | `device_away`, `device_busy` | The computer is not there, takes no files, or has too many offers |
 | 409 | `incomplete` | `files` names the files that miss parts |
 | 409 | `overlaps` | Ask which parts are stored |
 | 413 | `too_large`, `storage_full` | `limit` holds the limit |

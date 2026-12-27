@@ -9,13 +9,16 @@ export type Upload = {
   /** Empty when somebody else gets the files */
   url: string;
   /** What is being sent: a new link, more files for one, or files for somebody who asked */
-  kind: "link" | "add" | "request";
+  kind: "link" | "add" | "request" | "computer";
+  /** The name of the computer */
+  to?: string;
   title: string;
   files: number;
   size: number;
   sent: number;
   speed: number;
-  phase: "sending" | "offline" | "finishing" | "done" | "failed";
+  /** `asking` and `delivering` only with a computer: before the upload, and after it */
+  phase: "asking" | "sending" | "offline" | "finishing" | "delivering" | "done" | "failed";
   expires?: number | null;
   problem?: { code: string; message: string; file?: string };
 };
@@ -81,6 +84,11 @@ function run(start: Start) {
     } else if (data.kind === "done") {
       end();
       forget(start.share);
+      if (current.kind === "computer") {
+        change({ ...current, phase: "delivering" });
+        await until({ id: start.share, token: "" }, "taken");
+        return;
+      }
       const share = await details({ id: start.share, token: start.token }).catch(() => undefined);
       change({ ...current, phase: "done", expires: share?.expires });
     } else {
@@ -126,7 +134,48 @@ export const sendTo = (slug: string, title: string, files: Picked[], options: { 
   start("request", `/requests/${slug}/shares`, title, files, options);
 
 const details = ({ id, token }: Kept) =>
-  send("GET", `/shares/${id}/details`, { headers: { authorization: `Bearer ${token}` } }).then((r) => r.json() as Promise<OwnShare>);
+  send("GET", `/shares/${id}/details`, { headers: token ? { authorization: `Bearer ${token}` } : {} }).then((r) => r.json() as Promise<OwnShare>);
+
+/** Watches what happens at the computer, until it is there or impossible. */
+async function until(one: Kept, wanted: "accepted" | "taken"): Promise<OwnShare | undefined> {
+  while (current?.id === one.id) {
+    const share = await details(one).catch((error) => {
+      if (error instanceof ApiError && error.status >= 400 && error.status < 500) throw error;
+    });
+    if (current?.id !== one.id) return;
+    if (share?.offer === wanted) {
+      if (wanted === "taken") change({ ...current, phase: "done" });
+      return share;
+    }
+    if (share && share.offer !== "waiting" && share.offer !== "accepted") {
+      change({ ...current, phase: "failed", problem: { code: `offer_${share.offer}`, message: "" } });
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+}
+
+/** Asks somebody at a computer first. They can also take only some of the files. */
+export async function sendToComputer(files: Picked[], device: { id: string; name: string }) {
+  type Reserved = { id: string; upload_token: string; files: { id: string }[] };
+  const list = files.map(({ path, size, file }) => ({ path, size, modified: file.lastModified }));
+  const share = await api<Reserved>("POST", "/shares", { files: list, device: device.id });
+  const one = { id: share.id, token: share.upload_token };
+  token = share.upload_token;
+  change({ id: share.id, url: "", kind: "computer", to: device.name, title: "", files: files.length, size: total(files), sent: 0, speed: 0, phase: "asking" });
+  const byId = new Map(files.map(({ file }, i) => [share.files[i].id, file]));
+  until(one, "accepted")
+    .then((accepted) => {
+      if (!accepted || !current) return;
+      keep([...kept().filter((other) => other.id !== one.id), one]);
+      change({ ...current, files: accepted.files.length, size: total(accepted.files), phase: "sending" });
+      run({ share: one.id, token: one.token, resume: false, files: accepted.files.map(({ id }) => ({ id, file: byId.get(id)! })) });
+    })
+    .catch((error) => {
+      const { code, message } = error instanceof ApiError ? error : { code: "unknown", message: "" };
+      if (current) change({ ...current, phase: "failed", problem: { code, message } });
+    });
+}
 
 /** What still has to arrive, with what is there already */
 export const openFiles = (share: OwnShare) =>
@@ -166,7 +215,7 @@ export function missing({ share }: Unfinished, chosen: Picked[]): { found: Start
 export function goOn(one: Unfinished, files: Start["files"]) {
   const { share } = one;
   const open = openFiles(share);
-  const kind = share.status === "ready" ? "add" : share.url ? "link" : "request";
+  const kind = share.offer ? "computer" : share.status === "ready" ? "add" : share.url ? "link" : "request";
   const sent = open.reduce((sum, file) => sum + (file.received ?? 0), 0);
   change({ id: one.id, url: share.url ?? "", kind, title: share.title, files: open.length, size: total(open), sent, speed: 0, phase: "sending" });
   run({ share: one.id, token: one.token, resume: true, files });

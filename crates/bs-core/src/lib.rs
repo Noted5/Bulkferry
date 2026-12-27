@@ -5,6 +5,7 @@ pub mod dirs;
 pub mod filename;
 pub mod history;
 pub mod kind;
+pub mod net;
 pub mod settings;
 pub mod sources;
 pub mod store;

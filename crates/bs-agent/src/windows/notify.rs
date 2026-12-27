@@ -65,6 +65,7 @@ fn command(argument: &str, id: String) -> Command {
         "decline" => Command::Decline(id),
         "folder" => Command::Reveal(id),
         "retry" => Command::Retry(id),
+        "copy" => Command::CopyLink(id),
         "offer" => Command::Open(Show::Offer(id), Place::Centre),
         "window" => Command::Open(Show::Home, Place::Centre),
         "update" => Command::Open(Show::Update, Place::Centre),
@@ -100,6 +101,7 @@ fn xml(note: &Note) -> String {
         Buttons::Offer => &[("Accept", "accept"), ("Decline", "decline"), ("Show", "offer")],
         Buttons::OpenFolder => &[("Open folder", "folder")],
         Buttons::Retry => &[("Try again", "retry")],
+        Buttons::CopyLink => &[("Copy link", "copy")],
         Buttons::Update => &[("Update now", "install"), ("Later", "later")],
     };
     let press = match note.buttons {

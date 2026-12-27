@@ -47,6 +47,7 @@ docker compose logs
 - [Results of milestone 1: the transfer engine](docs/m1-results.md)
 - [Results of milestone 3: the server core](docs/m3-results.md)
 - [Results of milestone 4: the website](docs/m4-results.md)
+- [Results of milestone 5: the app and the server together](docs/m5-results.md)
 - [API of the server](docs/api.md)
 - [Local network protocol](docs/protocol-lan.md)
 - [Results of the first experiments](docs/experiments/README.md)

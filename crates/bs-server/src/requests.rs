@@ -276,6 +276,8 @@ pub async fn send(
     request.check_unlocked(&app, &headers)?;
     app.limits.count(limit::NEW_SHARE_ANYONE, &limit::who(visitor.ip))?;
     let owner = User::owner(&app, &request.owner).await?;
+    // Strangers cannot choose a computer.
+    let new = new.without_target();
     let answer = shares::reserve(&app, &visitor, Some(&owner), new, Some(&request)).await?;
     Ok((StatusCode::CREATED, Json(answer)))
 }

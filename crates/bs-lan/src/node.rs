@@ -95,6 +95,8 @@ pub struct Peer {
     pub picture: Option<Arc<[u8]>>,
     /// A browser. Its ID only lasts as long as the page, so nobody can trust or remember it.
     pub guest: bool,
+    /// Through a server, and whether they are in the same network as the server
+    pub server: Option<bool>,
     pub(crate) addresses: Vec<SocketAddr>,
     /// Hardware addresses, if this device may wake it.
     pub(crate) wake: Vec<String>,
@@ -465,6 +467,24 @@ impl Node {
         guest::invite(self.inner.clone(), at, files, selected)
     }
 
+    /// Waits until so many bytes may leave, so everything together stays below the speed limit.
+    pub fn pace(&self) -> impl Fn(usize) -> BoxFuture<()> + Send + Sync + 'static {
+        let inner = self.inner.clone();
+        move |bytes| {
+            let inner = inner.clone();
+            Box::pin(async move { inner.limiter.take(bytes).await })
+        }
+    }
+
+    /// Writes down something that did not go through this node.
+    pub fn note(&self, entry: Entry) {
+        self.inner.write_history(entry);
+    }
+
+    pub(crate) fn shared(&self) -> Arc<Inner> {
+        self.inner.clone()
+    }
+
     pub fn set_speed_limit(&self, limit: Option<u64>) {
         self.inner.limiter.set(limit);
     }
@@ -576,6 +596,14 @@ impl Inner {
         if !peer.addresses.is_empty() {
             _ = self.devices().met(peer.id, &peer.addresses, &peer.wake);
         }
+    }
+
+    pub(crate) fn notes(&self) -> &std::path::Path {
+        &self.notes
+    }
+
+    pub(crate) fn keep(&self, incoming: Arc<Incoming>) {
+        self.receiving.lock().unwrap().insert(incoming.transfer(), incoming);
     }
 
     pub(crate) fn write_history(&self, entry: Entry) {
@@ -703,6 +731,7 @@ impl Inner {
         let peer = Peer {
             id,
             guest: false,
+            server: None,
             standing: self.devices().standing(id, &name),
             picture: hello.shown_picture().map(Arc::from),
             name,
@@ -1183,6 +1212,7 @@ impl Inner {
             sources: Vec::new(),
             zip: false,
             folder: Some(incoming.saved()),
+            link: None,
             problem,
         });
     }

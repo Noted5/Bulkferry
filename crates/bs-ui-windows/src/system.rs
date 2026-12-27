@@ -10,6 +10,7 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Graphics::Imaging::*;
+use windows::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom};
 use windows::Win32::System::Com::*;
 use windows::Win32::System::DataExchange::*;
 use windows::Win32::System::Memory::*;
@@ -363,6 +364,24 @@ pub fn copy_text(owner: isize, text: &str) -> bool {
         }
     };
     copy().is_ok()
+}
+
+/// A password for a link. Without letters that look alike, because people read it out to others.
+pub fn password() -> String {
+    const LETTERS: &[u8; 32] = b"abcdefghijkmnpqrstuvwxyz23456789";
+    let mut bytes = [0; 15];
+    // SAFETY: Windows fills exactly this buffer.
+    let done = unsafe { BCryptGenRandom(None, &mut bytes, BCRYPT_USE_SYSTEM_PREFERRED_RNG) };
+    if done.is_err() {
+        // Better none than one that can be guessed.
+        return String::new();
+    }
+    let letters: Vec<char> = bytes
+        .iter()
+        .map(|byte| LETTERS[usize::from(byte % 32)] as char)
+        .collect();
+    let groups: Vec<String> = letters.chunks(5).map(|group| group.iter().collect()).collect();
+    groups.join("-")
 }
 
 /// The text that was copied last, if it was a text.

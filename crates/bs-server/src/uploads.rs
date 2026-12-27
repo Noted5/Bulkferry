@@ -131,6 +131,7 @@ async fn check(app: &App, user: Option<&User>, file: String, n: &str, headers: &
     if target.done || !matches!(share.status, Status::Uploading | Status::Ready) {
         return Err(over());
     }
+    share.check_accepted()?;
     let n: i64 = n
         .parse::<u32>()
         .map_err(|_| Fail::invalid("The number of the part is wrong"))?

@@ -20,6 +20,8 @@ test("a new server is set up in the browser", async ({ page, server }) => {
   await page.getByRole("radio", { name: "People in my network" }).click();
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("button", { name: "Finish setup" }).click();
+  await expect(page.getByText("Code, works for 10 minutes")).toBeVisible();
+  await page.getByRole("button", { name: "Not now" }).click();
   await expect(page.getByRole("heading", { name: "Share files" })).toBeVisible();
 });
 

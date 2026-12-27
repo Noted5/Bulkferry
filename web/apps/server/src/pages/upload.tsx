@@ -1,7 +1,7 @@
 import { Cancel01Icon, CloudOffIcon, QrCodeIcon } from "@hugeicons/core-free-icons";
 import { useIsPresent } from "motion/react";
 import { type ChangeEvent, type ReactNode, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
-import { explain } from "@/api";
+import { ApiError, explain } from "@/api";
 import { Alert } from "@/components/arc/alert/alert";
 import { Button } from "@/components/arc/button/button";
 import { ConfirmMorph } from "@/components/arc/confirm-morph/confirm-morph";
@@ -11,6 +11,7 @@ import { Input } from "@/components/arc/input/input";
 import { Icon } from "@/components/arc/lib/icons";
 import { PasswordField } from "@/components/arc/password-field/password-field";
 import { Progress } from "@/components/arc/progress/progress";
+import { RadioCards } from "@/components/arc/radio-cards/radio-cards";
 import SegmentedControl from "@/components/arc/segmented-control/segmented-control";
 import { Switch } from "@/components/arc/switch/switch";
 import { Textarea } from "@/components/arc/textarea/textarea";
@@ -23,7 +24,8 @@ import { useAction, useMedia } from "@/use";
 import { Lifetime, Row, smallest } from "~/parts";
 import { useServer } from "~/state";
 import { add, fromDrop, fromInput, type Picked } from "~/upload/files";
-import { begin, cancel, clear, discard, goOn, missing, openFiles, type Unfinished, unfinished, type Upload, useUpload } from "~/upload/store";
+import { begin, cancel, clear, discard, goOn, missing, openFiles, sendToComputer, type Unfinished, unfinished, type Upload, useUpload } from "~/upload/store";
+import { option, takers, useComputers } from "./computers";
 import styles from "./upload.module.css";
 
 const MOST_FILES = 20_000;
@@ -292,13 +294,18 @@ function Chosen({ files }: { files: Picked[] }) {
   const [details, setDetails] = useState({ title: "", message: "", sender: user?.name ?? "", anonymous: false, card: true });
   const passwordId = useId();
   const cardId = useId();
+  const computers = takers(useComputers(10_000, !!user).data);
+  const [toComputer, setToComputer] = useState(false);
+  const [chosen, setChosen] = useState<string>();
+  const target = toComputer ? (computers.find((one) => one.id === chosen) ?? computers[0]) : undefined;
   const more = (found: { path: string; file: File }[]) => setPicked(add(picked, found));
   const over = useDrop(more);
   const size = files.reduce((sum, file) => sum + file.size, 0);
   const largest = smallest(state.max_share_size, user?.limits.share_limit);
   const problem = problemWith(files, largest);
   const create = useAction(async () => {
-    await begin(files, { ...details, as_zip: asZip && files.length > 1, password: locked ? password : null, lifetime });
+    if (target) await sendToComputer(files, target);
+    else await begin(files, { ...details, as_zip: asZip && files.length > 1, password: locked ? password : null, lifetime });
     setPicked([]);
   });
   return (
@@ -313,50 +320,69 @@ function Chosen({ files }: { files: Picked[] }) {
         </div>
       </header>
       <PickedList files={files} onChange={setPicked} />
-      <div className="fields">
-        {files.length > 1 && (
+      {computers.length > 0 && (
+        <div className="fields">
           <div className={styles.option}>
-            <span>{t("upload.format")}</span>
+            <span>{t("upload.to")}</span>
             <SegmentedControl
-              label={t("upload.format")}
-              value={asZip ? "zip" : "files"}
-              onValueChange={(value) => setAsZip(value === "zip")}
+              label={t("upload.to")}
+              value={target ? "computer" : "link"}
+              onValueChange={(value) => setToComputer(value === "computer")}
               options={[
-                { value: "files", label: t("upload.asIs") },
-                { value: "zip", label: t("upload.zip") },
+                { value: "link", label: t("upload.toLink") },
+                { value: "computer", label: t("upload.toComputer") },
               ]}
             />
           </div>
-        )}
-        <Lifetime label={t("upload.lifetime")} value={lifetime} onChange={setLifetime} max={most} usual={state.default_lifetime} />
-        <div className="group">
-          <Row title={t("upload.password")} hint={t("upload.passwordHint")} id={passwordId}>
-            <Switch
-              aria-labelledby={passwordId}
-              checked={locked}
-              onCheckedChange={(on) => {
-                setLocked(on);
-                if (on && !password) setPassword(makePassword());
-              }}
-            />
-          </Row>
-          <Row title={t("upload.details")} hint={<span className={styles.clip}>{details.title || details.message || t("upload.detailsHint")}</span>}>
-            <Button variant="ghost" size="sm" onClick={() => setWriting(true)}>
-              {t(details.title || details.message ? "upload.detailsChange" : "upload.detailsAdd")}
-            </Button>
-          </Row>
+          {target && <RadioCards aria-label={t("upload.toWhich")} layout="list" value={target.id} onValueChange={setChosen} options={computers.map(option)} />}
         </div>
-        {locked && (
-          <div className={styles.password}>
-            <PasswordField label={t("upload.password")} autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} />
-            <CopyButton value={password} label={t("common.copy")} disabled={!password} />
+      )}
+      {!target && (
+        <div className="fields">
+          {files.length > 1 && (
+            <div className={styles.option}>
+              <span>{t("upload.format")}</span>
+              <SegmentedControl
+                label={t("upload.format")}
+                value={asZip ? "zip" : "files"}
+                onValueChange={(value) => setAsZip(value === "zip")}
+                options={[
+                  { value: "files", label: t("upload.asIs") },
+                  { value: "zip", label: t("upload.zip") },
+                ]}
+              />
+            </div>
+          )}
+          <Lifetime label={t("upload.lifetime")} value={lifetime} onChange={setLifetime} max={most} usual={state.default_lifetime} />
+          <div className="group">
+            <Row title={t("upload.password")} hint={t("upload.passwordHint")} id={passwordId}>
+              <Switch
+                aria-labelledby={passwordId}
+                checked={locked}
+                onCheckedChange={(on) => {
+                  setLocked(on);
+                  if (on && !password) setPassword(makePassword());
+                }}
+              />
+            </Row>
+            <Row title={t("upload.details")} hint={<span className={styles.clip}>{details.title || details.message || t("upload.detailsHint")}</span>}>
+              <Button variant="ghost" size="sm" onClick={() => setWriting(true)}>
+                {t(details.title || details.message ? "upload.detailsChange" : "upload.detailsAdd")}
+              </Button>
+            </Row>
           </div>
-        )}
-      </div>
+          {locked && (
+            <div className={styles.password}>
+              <PasswordField label={t("upload.password")} autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} />
+              <CopyButton value={password} label={t("common.copy")} disabled={!password} />
+            </div>
+          )}
+        </div>
+      )}
       {problem && <Alert tone="warning" title={problem} />}
       {!!create.error && <Alert tone="danger" title={explain(create.error)} />}
-      <Button size="lg" loading={create.busy} disabled={!!problem || (locked && !password)} onClick={create.run}>
-        {t("upload.create")}
+      <Button size="lg" loading={create.busy} disabled={!!problem || (!target && locked && !password)} onClick={create.run}>
+        {target ? t("upload.send", { name: target.name }) : t("upload.create")}
       </Button>
 
       <Sheet open={writing} onClose={() => setWriting(false)} title={t("upload.details")} description={t("upload.detailsHint")}>
@@ -408,6 +434,7 @@ export function LinkBox({ url }: { url: string }) {
 }
 
 function Running({ upload }: { upload: Upload }) {
+  if (upload.kind === "computer") return <ToComputer upload={upload} />;
   return (
     <>
       <header className="lines">
@@ -416,6 +443,32 @@ function Running({ upload }: { upload: Upload }) {
       </header>
       <LinkBox url={upload.url} />
       <Sending upload={upload} />
+    </>
+  );
+}
+
+function ToComputer({ upload }: { upload: Upload }) {
+  const name = upload.to || t("computers.computer");
+  const asking = upload.phase === "asking";
+  return (
+    <>
+      <header className="lines">
+        <h1>{asking ? t("upload.asking", { name }) : t("upload.sendingTo", { files: count("files", upload.files), name })}</h1>
+        <p className="quiet" role="status">
+          {asking ? t("upload.askingHint") : upload.phase === "delivering" ? t("upload.delivering", { name }) : t("upload.sendingToHint")}
+        </p>
+      </header>
+      {asking ? (
+        <Button variant="secondary" onClick={cancel}>
+          {t("upload.cancelSend")}
+        </Button>
+      ) : upload.phase === "delivering" ? (
+        <Button variant="secondary" onClick={clear}>
+          {t("upload.another")}
+        </Button>
+      ) : (
+        <Sending upload={upload} />
+      )}
     </>
   );
 }
@@ -460,6 +513,19 @@ export function Sending({ upload }: { upload: Upload }) {
 }
 
 function Done({ upload }: { upload: Upload }) {
+  if (upload.kind === "computer") {
+    return (
+      <>
+        <header className="lines">
+          <h1>{t("upload.delivered", { name: upload.to || t("computers.computer") })}</h1>
+          <p className="quiet">{t("upload.total", { files: count("files", upload.files), size: bytes(upload.size) })}</p>
+        </header>
+        <Button variant="secondary" onClick={clear}>
+          {t("upload.another")}
+        </Button>
+      </>
+    );
+  }
   return (
     <>
       <header className="lines">
@@ -482,7 +548,7 @@ export function Failed({ upload }: { upload: Upload }) {
   return (
     <>
       <h1>{t("upload.failed")}</h1>
-      <Alert tone="danger" title={code === "file_changed" ? t("upload.fileChanged", { name: file ?? "" }) : message || t("error.unknown")} />
+      <Alert tone="danger" title={code === "file_changed" ? t("upload.fileChanged", { name: file ?? "" }) : explain(new ApiError(0, code, message || t("error.unknown")))} />
       <Button variant="secondary" onClick={clear}>
         {t("common.back")}
       </Button>

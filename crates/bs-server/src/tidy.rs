@@ -105,6 +105,7 @@ pub async fn round(app: &App) -> Result<()> {
         app.log(Category::Share, "The files were deleted").share(&id).await;
     }
 
+    crate::devices::tidy(app).await?;
     let settings = app.settings();
     old_files(app, now, now - i64::from(settings.version_days) * DAY).await?;
     crate::stats::stored(app).await?;

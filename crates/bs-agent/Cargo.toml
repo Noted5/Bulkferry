@@ -14,6 +14,7 @@ path = "src/main.rs"
 
 [dependencies]
 blake3.workspace = true
+bs-client.workspace = true
 bs-core.workspace = true
 bs-ipc.workspace = true
 bs-lan.workspace = true
@@ -40,6 +41,7 @@ windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_Media_Audio",
+    "Win32_Security_Credentials",
     "Win32_Security_Cryptography",
     "Win32_Security_Cryptography_Catalog",
     "Win32_Security_Cryptography_Sip",
@@ -58,6 +60,7 @@ windows = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+bs-server = { path = "../bs-server" }
 tempfile.workspace = true
 
 [build-dependencies]

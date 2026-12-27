@@ -11,6 +11,7 @@ authors = ["Noted5"]
 publish = false
 
 [workspace.dependencies]
+bs-client = { path = "crates/bs-client" }
 bs-core = { path = "crates/bs-core" }
 bs-ipc = { path = "crates/bs-ipc" }
 bs-lan = { path = "crates/bs-lan" }

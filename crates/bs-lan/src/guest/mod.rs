@@ -123,6 +123,7 @@ pub(crate) fn invite(
         },
         picture: None,
         guest: true,
+        server: None,
         addresses: Vec::new(),
         wake: Vec::new(),
     };
@@ -461,6 +462,7 @@ impl Room {
             sources: self.selected.clone(),
             zip: false,
             folder: None,
+            link: None,
             problem: None,
         });
     }

@@ -15,7 +15,7 @@ type Context = ViewContext<Window>;
 /// Name, detail, and how to reach the switch.
 type Event = (Happening, &'static str, &'static str, fn(&mut Events) -> &mut bool);
 
-const EVENTS: [Event; 4] = [
+const EVENTS: [Event; 5] = [
     (Happening::Incoming, "Somebody sends you files", "", |events| {
         &mut events.incoming
     }),
@@ -23,6 +23,9 @@ const EVENTS: [Event; 4] = [
         &mut events.received
     }),
     (Happening::Sent, "Your files were sent", "", |events| &mut events.sent),
+    (Happening::LinkReady, "Your link is ready", "", |events| {
+        &mut events.link_ready
+    }),
     (Happening::Failed, "Something went wrong", "", |events| {
         &mut events.failed
     }),
@@ -80,13 +83,18 @@ impl Window {
             Some(limit) => format!("At most {} per second", size(limit)),
             None => "Full speed".into(),
         };
+        let server = match &self.state.server {
+            Some(server) if matches!(server.way, bs_ipc::Way::Lost(_)) => format!("{}, not reachable", server.name),
+            Some(server) => server.name.clone(),
+            None => "None, local network only".into(),
+        };
         let off = EVENTS
             .iter()
             .filter(|(what, ..)| !settings.notifications.get(*what))
             .count();
         let notes = match off {
             0 => "All on".to_owned(),
-            4 => "All off".to_owned(),
+            5 => "All off".to_owned(),
             off => format!("{off} off"),
         };
         vec![
@@ -96,6 +104,7 @@ impl Window {
                 next("\u{E77B}", "Profile", settings.shown_name(), Screen::Profile),
                 next("\u{E896}", "Receiving", &format!("Into {folder}"), Screen::Receiving),
                 next("\u{E898}", "Sending", &sending, Screen::Sending),
+                next("\u{E753}", "Server", &server, Screen::Server),
                 next("\u{E767}", "Sounds", &sounds, Screen::Sounds),
                 next("\u{EA8F}", "Notifications", &notes, Screen::Notifications),
                 next(
@@ -368,10 +377,11 @@ impl Window {
                 .children((look.label("Volume"), slider))
                 .into(),
         );
-        let change: [fn(&mut Settings); 4] = [
+        let change: [fn(&mut Settings); 5] = [
             |settings| settings.sounds.incoming ^= true,
             |settings| settings.sounds.received ^= true,
             |settings| settings.sounds.sent ^= true,
+            |settings| settings.sounds.link_ready ^= true,
             |settings| settings.sounds.failed ^= true,
         ];
         let rows = EVENTS.iter().zip(change).map(|((what, name, ..), change)| -> View {
@@ -393,10 +403,11 @@ impl Window {
 
     fn notifications(&self, context: &Context) -> Vec<View> {
         let look = &self.look;
-        let change: [fn(&mut Settings); 4] = [
+        let change: [fn(&mut Settings); 5] = [
             |settings| settings.notifications.incoming ^= true,
             |settings| settings.notifications.received ^= true,
             |settings| settings.notifications.sent ^= true,
+            |settings| settings.notifications.link_ready ^= true,
             |settings| settings.notifications.failed ^= true,
         ];
         let rows = EVENTS

@@ -3,6 +3,7 @@
 use crate::app::{App, S};
 use crate::crypt;
 use crate::db;
+use crate::devices;
 use crate::error::{Fail, Result};
 use crate::limit;
 use crate::log::Category;
@@ -19,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+const COLUMNS: &str = "u.id, u.name, u.role, u.storage_limit, u.share_limit, u.lifetime_limit";
 const CONFIRMED_FOR: i64 = 10 * 60 * 1000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
@@ -42,8 +44,13 @@ pub enum Scope {
 
 #[derive(Clone, Debug)]
 pub enum Via {
-    Session { hash: Vec<u8>, confirmed: i64 },
+    Session {
+        hash: Vec<u8>,
+        confirmed: i64,
+    },
     Key(Vec<Scope>),
+    /// One of the computers of this account
+    Device(String),
 }
 
 #[derive(Clone, Debug)]
@@ -88,7 +95,7 @@ impl User {
     pub fn session(&self) -> Result<&[u8]> {
         match &self.via {
             Via::Session { hash, .. } => Ok(hash),
-            Via::Key(_) => Err(Fail::forbidden(
+            Via::Key(_) | Via::Device(_) => Err(Fail::forbidden(
                 "Sign in on the website for that. An API key is not enough",
             )),
         }
@@ -119,9 +126,29 @@ impl User {
         Ok(row.ok_or_else(Fail::not_found)?.with(Via::Key(Vec::new())))
     }
 
+    /// The account that a connected computer belongs to
+    pub async fn of_device(app: &App, device: &str) -> Result<Option<Self>> {
+        let sql = format!(
+            "SELECT {COLUMNS}, 0 AS confirmed, '' AS scopes FROM devices d JOIN users u ON u.id = d.user_id
+             WHERE d.id = ? AND u.active"
+        );
+        let row: Option<Row> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .bind(device)
+            .fetch_optional(&app.db)
+            .await?;
+        Ok(row.map(|row| row.with(Via::Device(device.to_owned()))))
+    }
+
     async fn find(app: &App, parts: &Parts) -> Result<Option<Self>> {
-        const COLUMNS: &str = "u.id, u.name, u.role, u.storage_limit, u.share_limit, u.lifetime_limit";
         let now = now_ms();
+        if let Some(key) = web::bearer(&parts.headers).filter(|token| token.starts_with(devices::KEY)) {
+            let id: Option<String> = sqlx::query_scalar("SELECT id FROM devices WHERE hash = ?")
+                .bind(crypt::fingerprint(key))
+                .fetch_optional(&app.db)
+                .await?;
+            let id = id.ok_or_else(devices::unknown)?;
+            return Self::of_device(app, &id).await?.ok_or_else(devices::unknown).map(Some);
+        }
         if let Some(key) = web::bearer(&parts.headers).filter(|token| token.starts_with(crate::account::KEY)) {
             let hash = crypt::fingerprint(key);
             let sql = format!(
@@ -403,6 +430,7 @@ pub async fn change(
             .await?;
     }
     tx.commit().await?;
+    app.devices.tell_all();
     let mut changes = Vec::new();
     if role != new_role {
         changes.push(format!("role: {new_role:?}"));
@@ -452,6 +480,7 @@ pub async fn remove(app: S, Admin(admin): Admin, visitor: Visitor, Path(id): Pat
     tx.commit().await?;
     shares.iter().for_each(|share| app.hub.end(share));
     app.tidy.notify_one();
+    app.devices.tell_all();
     app.audit(
         &admin,
         &visitor,

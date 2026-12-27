@@ -60,7 +60,10 @@ pub fn listener(data_dir: &Path) -> io::Result<ListenerOptions<'static>> {
         use std::os::unix::fs::PermissionsExt as _;
         std::fs::create_dir_all(data_dir)?;
         std::fs::set_permissions(data_dir, std::fs::Permissions::from_mode(0o700))?;
-        // A crash leaves the socket file behind.
+        // A crash leaves the socket file behind. The library would also take it from an agent that is still running.
+        if std::os::unix::net::UnixStream::connect(data_dir.join("agent.sock")).is_ok() {
+            return Err(io::ErrorKind::AddrInUse.into());
+        }
         Ok(options.try_overwrite(true))
     }
 }
