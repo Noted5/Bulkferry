@@ -40,6 +40,7 @@ export function App() {
       get<State>("/session").then(
         (next) => {
           const look = document.documentElement.dataset;
+          look.color = next.accent_color;
           look.accent = next.accent;
           look.side = next.side;
           if (look.look !== next.theme) {
@@ -60,10 +61,11 @@ export function App() {
   }, [reload]);
   const who = state?.user?.id;
   useEffect(() => forgetAll, [who]);
+  const page = usePath();
   const value = useMemo(() => state && { state, reload }, [state, reload]);
   return (
-    <Backdrop look={state}>
-      {state ? <Brand look={state} href="/" /> : <span />}
+    <Backdrop look={state} page={page}>
+      <Brand look={state} href="/" />
       {value ? (
         <StateContext value={value}>
           <Pages />

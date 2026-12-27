@@ -151,8 +151,9 @@ pub async fn hash_password(password: &str) -> String {
 const NOBODY: &str =
     "$argon2id$v=19$m=19456,t=2,p=1$YnVsa3NoYXJlLW5vYm9keQ$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
-/// Without a hash it takes as long and says no, so nobody can tell which names exist.
+/// Without a hash it takes as long and says no, so nobody can tell which names exist, or which have no password.
 pub async fn check_password(password: &str, hash: Option<&str>) -> bool {
+    let hash = hash.filter(|hash| !hash.is_empty());
     let known = hash.is_some();
     let (password, hash) = (password.to_owned(), hash.unwrap_or(NOBODY).to_owned());
     let fits = hashing(move || {

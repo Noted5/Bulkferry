@@ -5,7 +5,7 @@ use crate::devices::Presence;
 use crate::error::Result;
 use crate::health::{Health, Meter};
 use crate::hub::Hub;
-use crate::limit::Limits;
+use crate::limit::{Crowd, Limits};
 use crate::log::{Category, Entry};
 use crate::passkeys::Pending;
 use crate::settings::Settings;
@@ -14,7 +14,6 @@ use crate::web::Visitor;
 use bs_client::Http;
 use ipnet::IpNet;
 use std::net::IpAddr;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Instant;
@@ -30,6 +29,7 @@ pub struct App {
     settings: RwLock<Arc<Settings>>,
     blocked: RwLock<Vec<IpNet>>,
     pub limits: Limits,
+    pub crowd: Arc<Crowd>,
     pub hub: Hub,
     pub devices: Presence,
     pub live_log: broadcast::Sender<Entry>,
@@ -63,11 +63,7 @@ impl App {
             )
         };
         for folder in [&config.data, &config.files] {
-            let probe = folder.join(".bulkshare-probe");
-            std::fs::create_dir_all(folder)
-                .and_then(|()| std::fs::write(&probe, b""))
-                .and_then(|()| std::fs::remove_file(&probe))
-                .map_err(|e| unusable(folder, e))?;
+            crate::storage::probe(folder).map_err(|e| unusable(folder, e))?;
         }
         let restored =
             crate::backup::finish_restore(&config.data).map_err(|e| format!("The backup cannot be restored: {e}"))?;
@@ -89,9 +85,10 @@ impl App {
             .await
             .map_err(failed)?;
         let app = Arc::new(Self {
-            settings: RwLock::new(Arc::new(with_config(settings, &config))),
+            settings: RwLock::new(Arc::new(with_config(settings.complete(), &config))),
             blocked: RwLock::new(nets.iter().filter_map(|net| net.parse().ok()).collect()),
             limits: Limits::default(),
+            crowd: Arc::default(),
             hub: Hub::default(),
             devices: Presence::default(),
             live_log: broadcast::channel(256).0,
@@ -164,10 +161,6 @@ impl App {
     /// The start of every link: the public address, or the one this visitor used.
     pub fn base(&self, visitor: &Visitor) -> String {
         self.settings().public_url.clone().unwrap_or_else(|| visitor.origin())
-    }
-
-    pub fn folder(&self, share: &str) -> PathBuf {
-        self.config.files.join(share)
     }
 
     /// Entries for the log start here: `app.log(Category::Share, "...").share(&id).await`.

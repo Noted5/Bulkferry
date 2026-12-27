@@ -209,6 +209,9 @@ impl<H: Host> Agent<H> {
             _ = self.host.set_secret(&access.device, None);
             _ = std::fs::remove_file(file(&self.data_dir));
         }
+        // Uploads that wait for the old server mean nothing to another one.
+        _ = std::fs::remove_file(uploads(&self.data_dir));
+        self.kept.clear();
         self.lost_server = None;
         if let Some(online) = self.online.take() {
             let server = online.server.clone();

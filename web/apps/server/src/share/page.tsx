@@ -22,6 +22,7 @@ export function SharePage({ slug }: { slug: string }) {
   useEffect(() => {
     get<State>("/session").then(
       (state) => {
+        document.documentElement.dataset.color = state.accent_color;
         document.documentElement.dataset.accent = state.accent;
         setLook(state);
       },

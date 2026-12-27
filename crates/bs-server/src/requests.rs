@@ -9,7 +9,7 @@ use crate::shares::{self, New, hash_share_password};
 use crate::users::{Scope, User};
 use crate::web::{self, In, Visitor, given};
 use axum::Json;
-use axum::extract::Path;
+use axum::extract::{FromRequest as _, Path};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse as _, Response};
 use bs_core::now_ms;
@@ -270,12 +270,21 @@ pub async fn send(
     visitor: Visitor,
     Path(slug): Path<String>,
     headers: HeaderMap,
-    In(new): In<New>,
+    asked: axum::extract::Request,
 ) -> Result<(StatusCode, Json<Value>)> {
-    let request = Request::by_slug(&app, &slug).await?;
-    request.check_unlocked(&app, &headers)?;
-    app.limits.count(limit::NEW_SHARE_ANYONE, &limit::who(visitor.ip))?;
-    let owner = User::owner(&app, &request.owner).await?;
+    let ready = async {
+        let request = Request::by_slug(&app, &slug).await?;
+        request.check_unlocked(&app, &headers)?;
+        app.limits.count(limit::NEW_SHARE_ANYONE, &limit::who(visitor.ip))?;
+        let owner = User::owner(&app, &request.owner).await?;
+        Ok((request, owner))
+    };
+    // Decided before the list of files is read, which can be long.
+    let (request, owner) = match ready.await {
+        Ok(ready) => ready,
+        Err(fail) => return crate::uploads::refuse(fail, asked.into_body()).await,
+    };
+    let In(new) = In::<New>::from_request(asked, &app).await?;
     // Strangers cannot choose a computer.
     let new = new.without_target();
     let answer = shares::reserve(&app, &visitor, Some(&owner), new, Some(&request)).await?;

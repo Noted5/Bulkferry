@@ -484,6 +484,43 @@ async fn visitors_follow_an_upload_live() {
 }
 
 #[tokio::test]
+async fn many_files_are_listed_only_at_the_start_and_at_the_end() {
+    let root = tempfile::tempdir().unwrap();
+    let (server, stranger, admin) = ready(config(root.path())).await;
+    let names: Vec<String> = (0..101).map(|n| format!("{n}.txt")).collect();
+    let mut files: Vec<(&str, usize)> = names.iter().map(|name| (name.as_str(), 0)).collect();
+    files[0].1 = 5;
+    let share = reserve(&admin, &files, json!({ "sender": "Alex" })).await;
+    let path = format!("/api/v1/shares/{}/events", text(&share, "slug"));
+    let watching = tokio::spawn({
+        let stranger = stranger.clone();
+        async move { stranger.get(&path).await }
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    admin.part(&file(&share, 0), 0, b"hello").await.ok();
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    finish(&admin, &share).await;
+    let events = tokio::time::timeout(Duration::from_secs(20), watching)
+        .await
+        .unwrap()
+        .unwrap();
+    let states: Vec<Value> = String::from_utf8(events.body)
+        .unwrap()
+        .lines()
+        .filter_map(|line| line.strip_prefix("data: "))
+        .map(|data| serde_json::from_str(data).unwrap())
+        .collect();
+    let listed: Vec<Option<usize>> = states
+        .iter()
+        .map(|state| state["files"].as_array().map(Vec::len))
+        .collect();
+    assert_eq!(listed, [Some(101), None, Some(101)]);
+    assert_eq!((&states[1]["received"], &states[1]["size"]), (&json!(5), &json!(5)));
+    assert_eq!(text(&states[2], "status"), "ready");
+    stop(server).await;
+}
+
+#[tokio::test]
 async fn limits_and_hostile_names_are_refused_before_the_upload() {
     let root = tempfile::tempdir().unwrap();
     let (server, stranger, admin) = ready(config(root.path())).await;

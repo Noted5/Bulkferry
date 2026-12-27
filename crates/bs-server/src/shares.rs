@@ -9,6 +9,7 @@ use crate::error::{Fail, Result};
 use crate::limit;
 use crate::log::Category;
 use crate::settings::{DAY, Uploaders};
+use crate::storage::{self, At};
 use crate::uploads::PART_UNIT;
 use crate::users::{Anybody, Role, Scope, User};
 use crate::web::{self, In, Visitor, given};
@@ -87,6 +88,8 @@ pub struct File {
     pub replaced: Option<i64>,
     /// In finished parts
     pub stored: i64,
+    #[sqlx(flatten)]
+    pub at: At,
 }
 
 #[derive(Clone, Copy)]
@@ -164,7 +167,7 @@ impl Share {
             Which::Old => "replaced IS NOT NULL",
         };
         let sql = format!(
-            "SELECT id, path, size, modified, crc, downloads, quarantine, thumb, replaced,
+            "SELECT id, path, size, modified, crc, downloads, quarantine, thumb, replaced, place, folder,
                     CASE WHEN crc IS NOT NULL THEN size
                          ELSE coalesce((SELECT sum(size) FROM parts WHERE file_id = files.id), 0) END AS stored
              FROM files WHERE share_id = ?1 AND (?2 IS NULL OR id = ?2) AND {which} ORDER BY position"
@@ -344,6 +347,7 @@ pub struct Wanted {
     pub path: String,
     pub size: i64,
     pub modified: Option<i64>,
+    pub at: At,
 }
 
 pub fn check_files(app: &App, files: &[NewFile]) -> Result<(Vec<Wanted>, i64)> {
@@ -375,6 +379,7 @@ pub fn check_files(app: &App, files: &[NewFile]) -> Result<(Vec<Wanted>, i64)> {
             return Err(Fail::invalid(format!("{shown} is there twice")));
         }
         wanted.push(Wanted {
+            at: app.home_for(&path),
             id: crypt::id(),
             path,
             size: file.size,
@@ -402,7 +407,12 @@ pub fn check_size(app: &App, owner: Option<&User>, more: Option<i64>, size: i64)
 }
 
 /// Only while `app.reserving` is locked, so that the free space is given away only once.
-pub async fn check_space(app: &App, owner: Option<&User>, size: i64) -> Result<()> {
+pub async fn check_space(app: &App, owner: Option<&User>, files: impl Iterator<Item = (&str, i64)>) -> Result<()> {
+    let mut wanted: HashMap<&str, i64> = HashMap::new();
+    for (place, size) in files {
+        *wanted.entry(place).or_default() += size;
+    }
+    let size: i64 = wanted.values().sum();
     let id = owner.map(|u| u.id.as_str());
     let (all, own): (i64, i64) = sqlx::query_as(
         "SELECT coalesce(sum(size), 0), coalesce(sum(size) FILTER (WHERE owner = ?), 0) FROM shares WHERE deleted IS NULL",
@@ -422,13 +432,22 @@ pub async fn check_space(app: &App, owner: Option<&User>, size: i64) -> Result<(
         let message = "The storage of this server is full. Older links have to end first";
         return Err(too_large("storage_full", message.into(), limit));
     }
-    let disk = crate::admin::disk(app).await?;
-    if size > disk.usable {
-        let message = "An upload was refused, because the disk is almost full";
-        app.log(Category::Upload, message).warning().user(id).await;
-        let room = disk.usable.max(0);
-        let message = format!("The server has room for {} more", bytes(room));
-        return Err(Fail::new(StatusCode::INSUFFICIENT_STORAGE, "disk_full", message).with("limit", room));
+    let disks = storage::disks(app).await?;
+    for disk in &disks {
+        // Several folders on one disk share its room.
+        let same = |place: &str| disks.iter().any(|one| one.place == place && one.is_with(disk));
+        let size: i64 = wanted
+            .iter()
+            .filter(|(place, _)| same(place))
+            .map(|(_, size)| size)
+            .sum();
+        if size > disk.usable && size > 0 {
+            let message = format!("An upload was refused, because {} is almost full", disk.name);
+            app.log(Category::Upload, message).warning().user(id).await;
+            let room = disk.usable.max(0);
+            let message = format!("The server has room for {} more", bytes(room));
+            return Err(Fail::new(StatusCode::INSUFFICIENT_STORAGE, "disk_full", message).with("limit", room));
+        }
     }
     Ok(())
 }
@@ -437,13 +456,15 @@ pub async fn check_space(app: &App, owner: Option<&User>, size: i64) -> Result<(
 pub async fn insert_files(tx: &mut db::Tx, share: &str, first: i64, files: &[Wanted]) -> Result<Vec<Value>> {
     let mut answer = Vec::with_capacity(files.len());
     for (file, position) in files.iter().zip(first..) {
-        sqlx::query("INSERT INTO files (id, share_id, position, path, size, modified) VALUES (?, ?, ?, ?, ?, ?)")
+        sqlx::query("INSERT INTO files (id, share_id, position, path, size, modified, place, folder) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
             .bind(&file.id)
             .bind(share)
             .bind(position)
             .bind(&file.path)
             .bind(file.size)
             .bind(file.modified)
+            .bind(&file.at.place)
+            .bind(&file.at.folder)
             .execute(&mut **tx)
             .await?;
         answer.push(json!({ "id": file.id, "path": file.path, "size": file.size }));
@@ -506,7 +527,7 @@ pub async fn reserve(
     };
 
     let _turn = app.reserving.lock().await;
-    check_space(app, owner, size).await?;
+    check_space(app, owner, files.iter().map(|file| (file.at.place.as_str(), file.size))).await?;
     if let Some(request) = request {
         request.check_open(app).await?;
     }
@@ -596,13 +617,8 @@ pub fn count(n: usize, what: &str) -> String {
     format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
 
-/// What visitors see.
-pub async fn public(app: &App, share: &Share) -> Result<Value> {
-    let files = share.files(app).await?;
-    let (writing, speed) = app.hub.progress(&share.id);
-    let stored = |file: &File| (file.stored + writing.get(&file.id).copied().unwrap_or(0) as i64).min(file.size);
-    let received: i64 = files.iter().map(stored).sum();
-    let size: i64 = files.iter().map(|file| file.size).sum();
+/// What visitors see, without the files. `received` and `speed` matter only during the upload.
+fn outline(app: &App, share: &Share, size: i64, received: i64, speed: u64) -> Value {
     let mut view = json!({
         "status": share.status,
         "title": share.title,
@@ -627,6 +643,30 @@ pub async fn public(app: &App, share: &Share) -> Result<Value> {
             Value::Null
         };
     }
+    view
+}
+
+/// How far an upload is. With thousands of files, listing all of them every second would keep the server busy.
+async fn progress(app: &App, share: &Share) -> Result<Value> {
+    let stored: i64 = sqlx::query_scalar(
+        "SELECT coalesce(sum(p.size), 0) FROM files f JOIN parts p ON p.file_id = f.id WHERE f.share_id = ?",
+    )
+    .bind(&share.id)
+    .fetch_one(&app.db)
+    .await?;
+    let (writing, speed) = app.hub.progress(&share.id);
+    let received = stored + writing.values().sum::<u64>() as i64;
+    Ok(outline(app, share, share.size, received.min(share.size), speed))
+}
+
+/// What visitors see.
+pub async fn public(app: &App, share: &Share) -> Result<Value> {
+    let files = share.files(app).await?;
+    let (writing, speed) = app.hub.progress(&share.id);
+    let stored = |file: &File| (file.stored + writing.get(&file.id).copied().unwrap_or(0) as i64).min(file.size);
+    let received: i64 = files.iter().map(stored).sum();
+    let size: i64 = files.iter().map(|file| file.size).sum();
+    let mut view = outline(app, share, size, received, speed);
     if share.status == Status::Ready {
         view["zip_size"] = crate::downloads::zip_size(app, share, &files).into();
     }
@@ -699,8 +739,8 @@ pub async fn events(
     let changed = app.hub.watch(&share.id);
     let stop = app.stop.clone();
     let app = app.0;
-    let start = (changed, Value::Null, false);
-    let stream = futures_util::stream::unfold(start, move |(mut changed, mut last, mut over)| {
+    let start = (changed, Value::Null, false, false);
+    let stream = futures_util::stream::unfold(start, move |(mut changed, mut last, mut over, mut many)| {
         let (app, slug, stop) = (app.clone(), slug.clone(), stop.clone());
         async move {
             loop {
@@ -719,12 +759,13 @@ pub async fn events(
                 let (name, view) = match Share::by_slug(&app, &slug).await {
                     Ok(share) => {
                         over = share.status == Status::Ready;
-                        let mut view = public(&app, &share).await.ok()?;
-                        let many = view["files"]
-                            .as_array()
-                            .is_some_and(|files| files.len() > FILES_IN_EVENTS);
-                        if many && !over && !last.is_null() {
-                            view.as_object_mut()?.remove("files");
+                        let view = if many && !over {
+                            progress(&app, &share).await.ok()?
+                        } else {
+                            public(&app, &share).await.ok()?
+                        };
+                        if let Some(files) = view["files"].as_array() {
+                            many = files.len() > FILES_IN_EVENTS;
                         }
                         ("share", view)
                     }
@@ -736,7 +777,7 @@ pub async fn events(
                 if view != last {
                     let event = SseEvent::default().event(name).data(view.to_string());
                     last = view;
-                    return Some((Ok(event), (changed, last, over)));
+                    return Some((Ok(event), (changed, last, over, many)));
                 }
             }
         }
@@ -820,6 +861,9 @@ pub struct Search {
     /// Only what came through this link for receiving
     #[serde(default)]
     request: Option<String>,
+    /// Together with `all`: only those of one person
+    #[serde(default)]
+    owner: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -846,7 +890,7 @@ pub async fn list(app: S, user: User, visitor: Visitor, Query(search): Query<Sea
          WHERE (?1 OR s.owner = ?2) AND s.deleted IS NULL AND s.offer IS NULL AND (s.status <> 'revoked' OR s.purge IS NOT NULL) AND s.created < ?3
            AND (?4 = '' OR instr(lower(s.title), ?4) OR instr(s.slug, ?4)
                 OR EXISTS (SELECT 1 FROM files WHERE share_id = s.id AND instr(lower(path), ?4)))
-           AND (?5 IS NULL OR s.request_id = ?5)
+           AND (?5 IS NULL OR s.request_id = ?5) AND (?6 IS NULL OR s.owner = ?6)
          ORDER BY s.created DESC LIMIT 100",
     )
     .bind(search.all)
@@ -854,6 +898,7 @@ pub async fn list(app: S, user: User, visitor: Visitor, Query(search): Query<Sea
     .bind(search.before.unwrap_or(i64::MAX))
     .bind(search.search.trim().to_lowercase())
     .bind(&search.request)
+    .bind(&search.owner)
     .fetch_all(&app.db)
     .await?;
     let base = app.base(&visitor);
@@ -1158,11 +1203,13 @@ async fn finish(app: &App, share: &Share, files: &[File]) -> Result<()> {
         missing.truncate(100);
         return Err(Fail::conflict("incomplete", message).with("files", missing));
     }
-    let folder = app.folder(&share.id);
-    let expected: Vec<(String, u64)> = files.iter().map(|f| (f.id.clone(), f.size as u64)).collect();
+    let expected = files
+        .iter()
+        .map(|f| Ok((app.folder(&f.at, &share.id)?, f.id.clone(), f.size as u64)));
+    let expected: Vec<(std::path::PathBuf, String, u64)> = expected.collect::<Result<_>>()?;
     tokio::task::spawn_blocking(move || -> Result<()> {
-        std::fs::create_dir_all(&folder)?;
-        for (id, size) in expected {
+        for (folder, id, size) in expected {
+            std::fs::create_dir_all(&folder)?;
             let path = folder.join(id);
             if size == 0 {
                 std::fs::File::create(&path)?;

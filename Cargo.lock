@@ -509,6 +509,7 @@ dependencies = [
  "serde",
  "serde_json",
  "widestring",
+ "windows 0.101.0",
 ]
 
 [[package]]

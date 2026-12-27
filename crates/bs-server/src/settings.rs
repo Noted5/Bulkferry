@@ -1,6 +1,7 @@
 //! What an admin can change while the server runs.
 
 use crate::config;
+use crate::storage::Folders;
 use serde::{Deserialize, Serialize};
 
 pub const HOUR: i64 = 3_600_000;
@@ -37,6 +38,22 @@ pub enum Accent {
     Orange,
     Coral,
     Rose,
+    /// `accent_color`
+    Custom,
+}
+
+/// When the next background picture comes
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Change {
+    /// Always the first one
+    Never,
+    /// Whenever the website is opened or loaded again
+    Visit,
+    /// Also with every page inside of the website
+    Page,
+    /// Every `slideshow` seconds
+    Time,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,13 +80,19 @@ pub struct Settings {
     /// Shown on every page
     pub name: String,
     pub accent: Accent,
+    /// Such as #7747ff. It stays while another accent is in use.
+    pub accent_color: String,
     pub theme: Theme,
     pub side: Side,
     /// A few words below the panel, on every page
     pub note: String,
     /// The words stay while the note is switched off.
     pub show_note: bool,
-    /// Seconds until the next background picture. 0: one picture per visit
+    /// Missing in settings from before there was a choice
+    pub background: Option<Change>,
+    /// In any order, but never the same one twice in a row
+    pub shuffle: bool,
+    /// Seconds until the next background picture
     pub slideshow: u16,
     /// Texts of the admin. Empty ones have no page.
     pub imprint: String,
@@ -87,6 +110,8 @@ pub struct Settings {
     pub max_share_size: Option<i64>,
     /// For all shares together
     pub storage_limit: Option<i64>,
+    /// Where new files go
+    pub folders: Folders,
     /// This part of the disk always stays free.
     pub free_percent: u8,
     pub type_rule: TypeRule,
@@ -105,10 +130,13 @@ impl Default for Settings {
         Self {
             name: bs_core::PRODUCT_NAME.into(),
             accent: Accent::Blue,
+            accent_color: "#7747ff".into(),
             theme: Theme::System,
             side: Side::Center,
             note: String::new(),
             show_note: true,
+            background: None,
+            shuffle: true,
             slideshow: 0,
             imprint: String::new(),
             privacy: String::new(),
@@ -120,6 +148,7 @@ impl Default for Settings {
             max_lifetime: None,
             max_share_size: None,
             storage_limit: None,
+            folders: Folders::default(),
             free_percent: 5,
             type_rule: TypeRule::All,
             types: Vec::new(),
@@ -159,7 +188,13 @@ impl Settings {
         if self.max_share_size.is_some_and(|s| s < 1) || self.storage_limit.is_some_and(|s| s < 1) {
             return Err("A size limit must be larger than zero".into());
         }
-        if self.slideshow != 0 && !(5..=3600).contains(&self.slideshow) {
+        self.accent_color = self.accent_color.trim().to_ascii_lowercase();
+        let digits = self.accent_color.strip_prefix('#').unwrap_or_default();
+        if digits.len() != 6 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err("Write the colour like #7747ff".into());
+        }
+        self = self.complete();
+        if !(5..=3600).contains(&self.slideshow) {
             return Err("A background picture stays for 5 seconds to one hour".into());
         }
         for text in [&mut self.imprint, &mut self.privacy] {
@@ -172,6 +207,7 @@ impl Settings {
         if self.note.chars().count() > 300 || self.note.lines().count() > 4 {
             return Err("The note can have at most 300 characters in 4 lines".into());
         }
+        self.folders.check()?;
         if self.version_days > 365 {
             return Err("Old versions can be kept for at most one year".into());
         }
@@ -193,6 +229,24 @@ impl Settings {
             return Err("Name at least one file type that is allowed".into());
         }
         Ok(self)
+    }
+
+    /// Fills in what settings of an older version do not say.
+    pub fn complete(mut self) -> Self {
+        // Before there was a choice, 0 seconds meant one picture per visit.
+        self.background = Some(self.change());
+        if self.slideshow == 0 {
+            self.slideshow = 30;
+        }
+        self
+    }
+
+    pub fn change(&self) -> Change {
+        self.background.unwrap_or(if self.slideshow == 0 {
+            Change::Visit
+        } else {
+            Change::Time
+        })
     }
 
     pub fn allows_type(&self, name: &str) -> bool {

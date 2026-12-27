@@ -16,6 +16,10 @@ serde_json.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 widestring = "1"
+windows = { workspace = true, features = [
+    "Win32_Security_Authorization",
+    "Win32_System_Threading",
+] }
 
 [lints]
 workspace = true

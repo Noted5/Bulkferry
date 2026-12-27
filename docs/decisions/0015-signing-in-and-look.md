@@ -14,7 +14,7 @@ The first version asked for the name before it offered a passkey, and a passkey 
 
 | Who | How |
 | --- | --- |
-| Member | An admin makes a link under Settings, People. It works once, for 24 hours. The admin never learns the password |
+| Member | An admin makes a link under Settings, Users. It works once, for 24 hours. The admin never learns the password |
 | Admin | "I cannot sign in" writes a code into the log of the container, next to the names of the admins. It works for 15 minutes. Whoever can read this log owns the server anyway, as with the first setup |
 | Admin, without the website | `reset-admin` in the container, as before |
 

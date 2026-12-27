@@ -3,12 +3,13 @@ use std::path::Path;
 use std::time::Duration;
 
 /// Every step brings the database to the next version. Never change one that was released.
-const STEPS: [&str; 5] = [
+const STEPS: [&str; 6] = [
     include_str!("schema.sql"),
     include_str!("step2.sql"),
     include_str!("step3.sql"),
     include_str!("step4.sql"),
     include_str!("step5.sql"),
+    include_str!("step6.sql"),
 ];
 
 pub type Db = SqlitePool;
@@ -82,12 +83,13 @@ mod tests {
         db.close().await;
         for _ in 0..2 {
             let db = open(&file).await.unwrap();
-            let kept: (i64, bool, Option<i64>) =
-                sqlx::query_as("SELECT s.size, s.card, f.replaced FROM shares s JOIN files f ON f.share_id = s.id")
-                    .fetch_one(&db)
-                    .await
-                    .unwrap();
-            assert_eq!(kept, (5, true, None));
+            let kept: (i64, bool, Option<i64>, String, String) = sqlx::query_as(
+                "SELECT s.size, s.card, f.replaced, f.place, f.folder FROM shares s JOIN files f ON f.share_id = s.id",
+            )
+            .fetch_one(&db)
+            .await
+            .unwrap();
+            assert_eq!(kept, (5, true, None, String::new(), String::new()));
             db.close().await;
         }
     }

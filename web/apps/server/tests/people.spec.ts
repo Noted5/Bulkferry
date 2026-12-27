@@ -22,10 +22,10 @@ test("somebody is invited, and an admin changes their limits", async ({ page, br
   await expect(guest.getByRole("link", { name: "Settings" })).toHaveCount(0);
 
   await page.reload();
-  await page.getByRole("button", { name: "Change Sam" }).click();
+  await page.getByRole("link", { name: "Sam, open" }).click();
   await page.getByLabel("Largest link in GB").fill("0.001");
   await page.getByRole("button", { name: "Save changes" }).click();
-  await expect(page.getByRole("button", { name: "Save changes" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Saved" })).toBeVisible();
   await guest.reload();
   await choose(guest, file("big.bin", 2_000_000));
   await expect(guest.getByText("This is too large. One link can hold 1.0 MB.")).toBeVisible();

@@ -29,12 +29,13 @@ import { Icon } from "@/components/arc/lib/icons";
 import { NumberField } from "@/components/arc/number-field/number-field";
 import { RadioCards } from "@/components/arc/radio-cards/radio-cards";
 import SegmentedControl from "@/components/arc/segmented-control/segmented-control";
-import { Skeleton } from "@/components/arc/skeleton/skeleton";
 import { Select } from "@/components/arc/select/select";
+import { Skeleton } from "@/components/arc/skeleton/skeleton";
 import { Switch } from "@/components/arc/switch/switch";
 import { Textarea } from "@/components/arc/textarea/textarea";
 import { UsageMeter } from "@/components/arc/usage-meter/usage-meter";
-import { bytes, count, duration, t } from "@/lang";
+import { bytes, count, t } from "@/lang";
+import { ColorPicker } from "@/parts/color-picker";
 import { Swap } from "@/parts/panel";
 import { useAction, useLoad } from "@/use";
 import { GB, Lifetime, Row, SizeField } from "~/parts";
@@ -49,13 +50,19 @@ import { LogSection } from "./logs";
 import styles from "./settings.module.css";
 import { UsersSection } from "./users";
 
+/** A folder on one of the disks. The first disk has no name. */
+type At = { place: string; folder: string };
+
 export type Settings = {
   name: string;
   accent: string;
+  accent_color: string;
   theme: "system" | "light" | "dark";
   side: "left" | "center" | "right";
   note: string;
   show_note: boolean;
+  background: "never" | "visit" | "page" | "time";
+  shuffle: boolean;
   slideshow: number;
   imprint: string;
   privacy: string;
@@ -68,6 +75,7 @@ export type Settings = {
   max_lifetime: number | null;
   max_share_size: number | null;
   storage_limit: number | null;
+  folders: { usual: At; types: Record<string, At> };
   free_percent: number;
   type_rule: "all" | "except" | "only";
   types: string[];
@@ -93,25 +101,27 @@ const SECTIONS = [
   { id: "backup", icon: Archive03Icon, page: BackupSection },
   { id: "legal", icon: LegalIcon, page: Legal },
   { id: "about", icon: InformationCircleIcon, page: About },
-] as const satisfies { id: string; icon: unknown; page: ComponentType }[];
+] as const satisfies { id: string; icon: unknown; page: ComponentType<{ path: string }> }[];
 
 /** A list first, then one section. Deeper goes to the left, back to the right. */
 export function SettingsPage({ path }: { path: string }) {
   const { state } = useServer();
   const id = path.split("/")[2];
   const section = SECTIONS.find((one) => one.id === id);
+  /** One of several things in a section, for example one user */
+  const inner = !!path.split("/")[3];
   return (
     <div className={styles.flush}>
       <Swap id={section?.id ?? "all"} way={section ? 1 : -1}>
         {section ? (
           <>
             <header className={styles.title}>
-              <a className={styles.back} aria-label={t("settings.title")} {...link("/settings")}>
+              <a className={styles.back} aria-label={t(inner ? `settings.${section.id}` : "settings.title")} {...link(inner ? `/settings/${section.id}` : "/settings")}>
                 <Icon icon={ArrowLeft01Icon} size={20} />
               </a>
               <h1>{t(`settings.${section.id}`)}</h1>
             </header>
-            <section.page />
+            <section.page path={path} />
           </>
         ) : (
           <>
@@ -143,13 +153,14 @@ export function SettingsPage({ path }: { path: string }) {
 type Edit = { value: Settings; set: (some: Partial<Settings>) => void; locked: string[] };
 
 /** Loads the settings, lets a section change some of them, and saves on request. */
-function Editor({ children }: { children: (edit: Edit) => ReactNode }) {
+function Editor({ children, onSaved }: { children: (edit: Edit) => ReactNode; onSaved?: () => void }) {
   const { reload } = useServer();
   const loaded = useLoad<Loaded>("/admin/settings", true);
   const [changes, setChanges] = useState<Partial<Settings>>({});
   const save = useAction(async () => {
     loaded.set(await api<Loaded>("PUT", "/admin/settings", { ...loaded.data?.settings, ...changes }));
     setChanges({});
+    onSaved?.();
     await reload();
   });
   if (loaded.error) return <Alert tone="danger" title={explain(loaded.error)} />;
@@ -182,11 +193,12 @@ function Editor({ children }: { children: (edit: Edit) => ReactNode }) {
   );
 }
 
-const ACCENTS = ["neutral", "violet", "blue", "green", "amber", "orange", "coral", "rose"] as const;
+const ACCENTS = ["neutral", "violet", "blue", "green", "amber", "orange", "coral", "rose", "custom"] as const;
 
 function Appearance() {
   const { state } = useServer();
   const noted = useId();
+  const shuffled = useId();
   // Shows a colour and a place at once, and takes them back if they are not saved.
   const saved = useRef(state);
   useEffect(() => {
@@ -194,6 +206,7 @@ function Appearance() {
   }, [state]);
   useEffect(
     () => () => {
+      document.documentElement.dataset.color = saved.current.accent_color;
       document.documentElement.dataset.accent = saved.current.accent;
       document.documentElement.dataset.side = saved.current.side;
     },
@@ -208,7 +221,7 @@ function Appearance() {
             <fieldset className={styles.accents}>
               <legend>{t("settings.accent")}</legend>
               {ACCENTS.map((accent) => (
-                <label key={accent} className={styles.accent} data-accent={accent}>
+                <label key={accent} className={styles.accent} data-accent={accent} data-color={value.accent_color}>
                   <input
                     type="radio"
                     name="accent"
@@ -218,11 +231,21 @@ function Appearance() {
                       set({ accent });
                     }}
                   />
-                  <span className={styles.colour} aria-hidden="true" />
+                  <span className={styles.colour} style={accent === "custom" ? { background: value.accent_color } : undefined} aria-hidden="true" />
                   {t(`settings.accent.${accent}`)}
                 </label>
               ))}
             </fieldset>
+            {value.accent === "custom" && (
+              <ColorPicker
+                label={t("settings.accentOwn")}
+                value={value.accent_color}
+                onChange={(accent_color) => {
+                  document.documentElement.dataset.color = accent_color;
+                  set({ accent_color });
+                }}
+              />
+            )}
             <div className="lines">
               <span className={styles.name}>{t("settings.theme")}</span>
               <SegmentedControl
@@ -256,18 +279,30 @@ function Appearance() {
             {value.show_note && (
               <Textarea label={t("settings.noteText")} description={t("settings.noteEmpty")} rows={2} maxLength={300} value={value.note} onChange={(event) => set({ note: event.target.value })} />
             )}
-            {state.backgrounds.length > 1 && (
-              <Select
-                label={t("settings.slideshow")}
-                value={String(value.slideshow)}
-                onValueChange={(seconds) => set({ slideshow: Number(seconds) })}
-                options={[...new Set([0, 10, 30, 60, 300, value.slideshow])]
-                  .sort((a, b) => a - b)
-                  .map((seconds) => ({
-                    value: String(seconds),
-                    label: seconds ? t("settings.slideshow.seconds", { time: duration(seconds * 1000) }) : t("settings.slideshow.visit"),
-                  }))}
-              />
+            <div className="lines">
+              <span className={styles.name}>{t("settings.background")}</span>
+            <RadioCards
+              aria-label={t("settings.background")}
+              layout="list"
+              value={value.background}
+              onValueChange={(background) => set({ background: background as Settings["background"] })}
+              options={(["never", "visit", "page", "time"] as const).map((when) => ({
+                value: when,
+                label: t(`settings.background.${when}`),
+                description: t(`settings.background.${when}Hint`),
+              }))}
+            />
+            </div>
+            {state.backgrounds.length < 2 && value.background !== "never" && <p className="quiet small">{t("settings.backgroundMore")}</p>}
+            {value.background === "time" && (
+              <NumberField label={t("settings.slideshow")} suffix={seconds} min={5} max={3600} value={value.slideshow} onValueChange={(slideshow) => set({ slideshow })} />
+            )}
+            {value.background !== "never" && (
+              <div className="group">
+                <Row title={t("settings.shuffle")} hint={t("settings.shuffleHint")} id={shuffled}>
+                  <Switch aria-labelledby={shuffled} checked={value.shuffle} onCheckedChange={(shuffle) => set({ shuffle })} />
+                </Row>
+              </div>
             )}
           </>
         )}
@@ -437,10 +472,14 @@ function Types({ value, onChange }: { value: string[]; onChange: (types: string[
   );
 }
 
+const seconds = (n: number) => t(n === 1 ? "time.seconds.one" : "time.seconds.other", { n: "" });
 const days = (n: number) => t(n === 1 ? "time.days.one" : "time.days.other", { n: "" });
 
 type Storage = {
-  disk: { total: number; free: number; promised: number; usable: number };
+  disks: { place: string; name: string; total: number; free: number; promised: number; usable: number }[];
+  places: { id: string; name: string; there: boolean }[];
+  /** By place */
+  stored: Record<string, number>;
   used: number;
   links: number;
   limit: number | null;
@@ -449,24 +488,33 @@ type Storage = {
 
 function StorageSection() {
   const storage = useLoad<Storage>("/admin/storage");
-  const { disk, used, owners } = storage.data ?? {};
+  const { disks, places, stored, owners } = storage.data ?? {};
   const gb = (size: number) => Math.max(0, size) / GB;
   return (
     <div className="sections">
       {!!storage.error && <Alert tone="danger" title={explain(storage.error)} />}
-      {disk && used !== undefined && owners && (
+      {disks && places && stored && owners && (
         <section className="section">
-          <UsageMeter
-            label={t("settings.disk")}
-            unit=" GB"
-            limit={gb(disk.total)}
-            segments={[
-              { id: "links", label: t("settings.diskLinks"), value: gb(used - disk.promised) },
-              { id: "promised", label: t("settings.diskPromised"), value: gb(disk.promised) },
-              { id: "other", label: t("settings.diskOther"), value: gb(disk.total - disk.free - (used - disk.promised)) },
-            ]}
-          />
-          <p className="quiet">{disk.usable > 0 ? t("settings.diskRoom", { size: bytes(disk.usable) }) : t("settings.diskFull")}</p>
+          {places.map((place) => {
+            const disk = disks.find((one) => one.place === place.id);
+            if (!disk) return <Alert key={place.id} tone="warning" title={t("settings.diskGone", { name: place.name })} />;
+            const links = (stored[place.id] ?? 0) - disk.promised;
+            return (
+              <div key={place.id} className="section">
+                <UsageMeter
+                  label={places.length > 1 ? place.name : t("settings.disk")}
+                  unit=" GB"
+                  limit={gb(disk.total)}
+                  segments={[
+                    { id: "links", label: t("settings.diskLinks"), value: gb(links) },
+                    { id: "promised", label: t("settings.diskPromised"), value: gb(disk.promised) },
+                    { id: "other", label: t("settings.diskOther"), value: gb(disk.total - disk.free - links) },
+                  ]}
+                />
+                <p className="quiet">{disk.usable > 0 ? t("settings.diskRoom", { size: bytes(disk.usable) }) : t("settings.diskFull")}</p>
+              </div>
+            );
+          })}
           {owners.length > 0 && (
             <ul className="group" aria-label={t("settings.owners")}>
               {owners.map((owner) => (
@@ -479,15 +527,87 @@ function StorageSection() {
           )}
         </section>
       )}
-      <Editor>
+      <Editor onSaved={storage.reload}>
         {({ value, set }) => (
           <>
+            {places && <Folders value={value.folders} places={places} onChange={(folders) => set({ folders })} />}
             <SizeField label={t("settings.storageLimit")} description={t("settings.maxShareHint")} value={value.storage_limit} onChange={(storage_limit) => set({ storage_limit })} />
             <NumberField label={t("settings.freePercent")} suffix="%" min={0} max={90} value={value.free_percent} onValueChange={(free_percent) => set({ free_percent })} />
             <NumberField label={t("settings.versionDays")} suffix={days} min={0} max={365} value={value.version_days} onValueChange={(version_days) => set({ version_days })} />
           </>
         )}
       </Editor>
+    </div>
+  );
+}
+
+const TYPES = ["picture", "video", "audio", "document", "archive", "program"] as const;
+
+/** Where new uploads go: a disk and a folder for everything, and others for some types */
+function Folders({ value, places, onChange }: { value: Settings["folders"]; places: Storage["places"]; onChange: (folders: Settings["folders"]) => void }) {
+  const own = TYPES.filter((type) => value.types[type]);
+  const free = TYPES.filter((type) => !value.types[type]);
+  const [added, setAdded] = useState<string>();
+  const change = (type: string, at: At | undefined) => {
+    const { [type]: _, ...rest } = value.types;
+    onChange({ ...value, types: at ? { ...rest, [type]: at } : rest });
+  };
+  return (
+    <section className="section" aria-labelledby="folders">
+      <div className="lines">
+        <h2 id="folders">{t("folders.title")}</h2>
+        <p className="quiet">{t("folders.hint")}</p>
+      </div>
+      <Folder name={t("folders.usual")} at={value.usual} places={places} onChange={(usual) => onChange({ ...value, usual })} />
+      {own.map((type) => (
+        <Folder key={type} name={t(`folders.type.${type}`)} at={value.types[type]} places={places} focus={added === type} onChange={(at) => change(type, at)} onRemove={() => change(type, undefined)} />
+      ))}
+      {free.length > 0 && (
+        <div className="lines">
+          <span className="quiet small">{t("folders.add")}</span>
+          <div className="actions">
+            {free.map((type) => (
+              <Button
+                key={type}
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  setAdded(type);
+                  change(type, { place: value.usual.place, folder: t(`folders.type.${type}`) });
+                }}
+              >
+                {t(`folders.type.${type}`)}
+              </Button>
+            ))}
+          </div>
+        </div>
+      )}
+      {places.length < 2 && <p className="quiet small">{t("folders.more")}</p>}
+    </section>
+  );
+}
+
+function Folder({ name, at, places, focus, onChange, onRemove }: { name: string; at: At; places: Storage["places"]; focus?: boolean; onChange: (at: At) => void; onRemove?: () => void }) {
+  const id = useId();
+  return (
+    <div className={styles.folder} role="group" aria-labelledby={id}>
+      <div className="head">
+        <span id={id} className={styles.name}>
+          {name}
+        </span>
+        {onRemove && (
+          <Button variant="ghost" size="sm" onClick={onRemove}>
+            {t("folders.remove")}
+            <span className="hidden"> {name}</span>
+          </Button>
+        )}
+      </div>
+      <div className={places.length > 1 ? styles.pair : undefined}>
+        {places.length > 1 && (
+          <Select label={t("folders.disk")} value={at.place || "first"} onValueChange={(place) => onChange({ ...at, place: place === "first" ? "" : place })} options={places.map((place) => ({ value: place.id || "first", label: place.name, disabled: !place.there }))} />
+        )}
+        <Input label={t("folders.folder")} placeholder={t("folders.none")} autoComplete="off" spellCheck={false} autoFocus={focus} value={at.folder} onChange={(event) => onChange({ ...at, folder: event.target.value })} />
+      </div>
     </div>
   );
 }

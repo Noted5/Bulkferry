@@ -4,7 +4,9 @@ use crate::app::{App, S};
 use crate::db;
 use crate::error::{Fail, Result};
 use crate::shares::{Share, Status};
+use crate::storage::At;
 use crate::users::{Anybody, Scope, User};
+use crate::web::SILENCE;
 use axum::Json;
 use axum::body::{Body, Bytes};
 use axum::extract::Path;
@@ -23,8 +25,6 @@ use tokio::sync::mpsc;
 pub const PART_UNIT: i64 = 1 << 20;
 /// Cloudflare refuses more than 100 MB in one request.
 pub const MOST_PER_PART: i64 = 90 * PART_UNIT;
-/// A connection that sends nothing for this long is dead.
-const SILENCE: Duration = Duration::from_secs(60);
 
 #[derive(sqlx::FromRow)]
 struct Target {
@@ -32,11 +32,13 @@ struct Target {
     size: i64,
     /// Finished files cannot change any more.
     done: bool,
+    #[sqlx(flatten)]
+    at: At,
 }
 
 async fn target(app: &App, file: &str) -> Result<(Target, Share)> {
     let target: Option<Target> =
-        sqlx::query_as("SELECT share_id, size, crc IS NOT NULL AS done FROM files WHERE id = ?")
+        sqlx::query_as("SELECT share_id, size, crc IS NOT NULL AS done, place, folder FROM files WHERE id = ?")
             .bind(file)
             .fetch_optional(&app.db)
             .await?;
@@ -165,7 +167,7 @@ async fn check(app: &App, user: Option<&User>, file: String, n: &str, headers: &
         .and_then(|h| h.to_str().ok())
         .and_then(|h| blake3::Hash::from_hex(h).ok())
         .ok_or_else(|| Fail::invalid("The header Part-Hash with the BLAKE3 hash of the part is missing"))?;
-    let path = app.folder(&share.id);
+    let path = app.folder(&target.at, &share.id)?;
     Ok((
         share.id,
         Place {
@@ -182,13 +184,14 @@ async fn check(app: &App, user: Option<&User>, file: String, n: &str, headers: &
 
 /// A file that comes in one request
 pub async fn whole_file(app: Arc<App>, share: &str, file: String, size: i64, body: Body) -> Result<()> {
+    let (target, _) = target(&app, &file).await?;
     let place = Place {
         file,
         n: 0,
         size,
         start: 0,
         hash: None,
-        path: app.folder(share),
+        path: app.folder(&target.at, share)?,
         length: size as u64,
     };
     receive(app, share.into(), place, body).await
@@ -214,7 +217,7 @@ pub async fn thumb(
             "A preview is a PNG, JPEG or WebP picture of at most 300 KB",
         ));
     }
-    let folder = app.folder(&share.id);
+    let folder = app.folder(&target.at, &share.id)?;
     tokio::fs::create_dir_all(&folder).await?;
     tokio::fs::write(folder.join(format!("{file}.thumb")), &body).await?;
     sqlx::query("UPDATE files SET thumb = 1 WHERE id = ?")
@@ -310,10 +313,11 @@ async fn receive(app: Arc<App>, share: String, place: Place, body: Body) -> Resu
         let chunk = tokio::select! {
             () = turn.part.stop.cancelled() => Err(Fail::conflict("replaced", "This part is being sent again, or the upload was cancelled")),
             () = app.stop.cancelled() => Err(Fail::new(StatusCode::SERVICE_UNAVAILABLE, "restarting", "The server is restarting. Try again in a moment")),
-            chunk = tokio::time::timeout(SILENCE, stream.next()) => match chunk {
-                Ok(Some(Ok(chunk))) => Ok(Some(chunk)),
-                Ok(None) => Ok(None),
-                Ok(Some(Err(_))) | Err(_) => Err(Fail::new(StatusCode::REQUEST_TIMEOUT, "cut_off", "The connection was lost. Send this part again")),
+            // It also ends when nothing arrives for a while, see `web::guard`.
+            chunk = stream.next() => match chunk {
+                Some(Ok(chunk)) => Ok(Some(chunk)),
+                None => Ok(None),
+                Some(Err(_)) => Err(Fail::new(StatusCode::REQUEST_TIMEOUT, "cut_off", "The connection was lost. Send this part again")),
             },
         };
         match chunk {

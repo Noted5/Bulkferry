@@ -923,7 +923,7 @@ async fn the_description_of_the_api_is_true() {
         }
     }
     assert_eq!(
-        calls, 101,
+        calls, 103,
         "a new call belongs into the description and into this number"
     );
     stop(server).await;

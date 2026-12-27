@@ -120,9 +120,49 @@ Asked for directly, on 27 December 2026.
 | [*] | Open received files, and see how far an upload is |
 | [*] | App: a click on a link copies it, smooth corners |
 | [*] | App folder and file folder chosen in the compose setup |
+| [*] | An accent colour of your own, with a picker that is not the one of the system |
+| [*] | The logo stays in place while the page scrolls, and fades where the page runs into it |
+| [*] | Disks and folders for each type of file |
+| [*] | See and manage users, for admins only |
+| [*] | Choose how the background picture changes |
+
+---
+
+## Round 3: new ideas
+
+Added after the second round of wishes. Nothing here is ticked yet. Still open from before and small: F2 (readable links), F3 (own link names), F5 (download limit), F10 (download alerts), F47 (opening time).
+
+### Server and website
+
+| Add | Feature | What it does for you | Effort | Pick |
+| --- | --- | --- | --- | --- |
+| [ ] | F54. Clean-up helper | Lists the largest, oldest and never downloaded links, and removes the ones you mark in one go | S | Yes |
+| [ ] | F55. Where am I signed in | Everybody sees their own browsers with the last visit, and signs out a lost one | S | Yes |
+| [ ] | F56. Automatic backup | Saves settings and accounts every night to a disk you choose, and keeps the last ones | S | Yes |
+| [ ] | F57. Take the place out of photos | Phones write the place into every photo. This removes it before the upload, in the browser and in the app | S | Yes |
+| [ ] | F58. Usual limits for new users | Set storage, link size and longest time once. Every new account starts with them | S | |
+| [ ] | F59. Links only for users | A link that opens only for people with an account here, or for some of them | M | |
+| [ ] | F60. Move files to another disk | Moves existing links to the disk or folder that you choose now, while they go on working | M | |
+| [ ] | F61. Same file only once | If the server has a file already, the upload is done at once and needs no more room | M | |
+| [ ] | F62. Shorter way to one file | A link to a single picture or video that opens it directly, for forums and chats | S | |
+| [ ] | F63. Collections | One page with several links, for example all albums of a trip | M | |
+
+### PC app
+
+| Add | Feature | What it does for you | Effort | Pick |
+| --- | --- | --- | --- | --- |
+| [ ] | F64. My links in the app | See your links with downloads and end date. Copy, extend or withdraw them without the website | M | Yes |
+| [ ] | F65. Files from phones arrive in the app | A link for receiving files, made in the app. What comes in is downloaded to your PC by itself | M | Yes |
+| [ ] | F66. Pause and order | Pause a transfer, and choose which one goes first | S | Yes |
+| [ ] | F67. Drop on the tray icon | Drag files to the icon near the clock, and the window opens with them | S | |
+| [ ] | F68. Speed by time of day | Slow during the day, full speed at night | S | |
+| [ ] | F69. Clipboard between your PCs | Copy on one of your computers, paste on the other. Only between trusted ones, and only if you switch it on | M | |
+| [ ] | F70. Several servers | Connect to your own server and one of a friend, and choose for each link | M | |
+| [ ] | F71. Keep a folder the same | One folder on two of your PCs. Only changed files travel | L | |
 
 ## My short answer
 
 - **Look again at three from round 1:** F2 (readable links), F5 (download limit) and F10 (download alerts). All are small, and F10 is nearly free now that you ticked F11.
 - **From round 2:** F34, F35, F36, F39, F45, F46 and F51.
+- **From round 3:** F54, F55, F56 and F57 on the server, F64, F65 and F66 in the app.
 - **Leave F44 for much later.** It is the hardest one here.

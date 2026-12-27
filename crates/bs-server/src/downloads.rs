@@ -29,14 +29,20 @@ async fn open(app: &App, slug: &str, headers: &HeaderMap) -> Result<Share> {
         ));
     }
     // After restoring an older backup, a link can be back without its files.
-    if !tokio::fs::try_exists(app.folder(&share.id)).await? {
-        return Err(Fail::new(
-            StatusCode::GONE,
-            "files_gone",
-            "The files of this link are no longer on the server",
-        ));
+    let mut fail = Fail::new(
+        StatusCode::GONE,
+        "files_gone",
+        "The files of this link are no longer on the server",
+    );
+    for at in app.folders_of(&share.id).await? {
+        match app.folder(&at, &share.id) {
+            Ok(folder) if tokio::fs::try_exists(&folder).await? => return Ok(share),
+            Ok(_) => {}
+            // They may come back together with their disk.
+            Err(missing) => fail = missing,
+        }
     }
-    Ok(share)
+    Err(fail)
 }
 
 pub async fn file(
@@ -56,7 +62,7 @@ pub async fn file(
     }
     let name = file.path.rsplit('/').next().unwrap_or_default().to_owned();
     let pieces = vec![Piece::File {
-        path: app.folder(&share.id).join(&file.id),
+        path: app.folder(&file.at, &share.id)?.join(&file.id),
         start: 0,
         size: file.size as u64,
     }];
@@ -94,7 +100,7 @@ pub async fn all(
     // Changes when a file is held back, so that a half download does not go on with another zip.
     let mut version = blake3::Hasher::new();
     files.iter().for_each(|file| _ = version.update(file.id.as_bytes()));
-    let pieces = zip::layout(entries(&app, &share, &files));
+    let pieces = zip::layout(entries(&app, &share, &files)?);
     let title = bs_core::filename::local_name(if share.title.is_empty() {
         bs_core::PRODUCT_NAME
     } else {
@@ -115,24 +121,24 @@ pub async fn all(
     answer.send(&headers).await
 }
 
-fn entries(app: &App, share: &Share, files: &[File]) -> Vec<zip::Entry> {
-    let folder = app.folder(&share.id);
-    files
-        .iter()
-        .map(|file| zip::Entry {
-            path: folder.join(&file.id),
+fn entries(app: &App, share: &Share, files: &[File]) -> Result<Vec<zip::Entry>> {
+    let entry = |file: &File| -> Result<zip::Entry> {
+        Ok(zip::Entry {
+            path: app.folder(&file.at, &share.id)?.join(&file.id),
             name: file.path.clone(),
             size: file.size as u64,
             crc: file.crc.unwrap_or_default() as u32,
             modified: file.modified.unwrap_or(share.created),
         })
-        .collect()
+    };
+    files.iter().map(entry).collect()
 }
 
 /// Known before the download, because nothing is compressed.
-pub fn zip_size(app: &App, share: &Share, files: &[File]) -> u64 {
+pub fn zip_size(app: &App, share: &Share, files: &[File]) -> Option<u64> {
     let files: Vec<File> = files.iter().filter(|file| file.quarantine.is_none()).cloned().collect();
-    zip::layout(entries(app, share, &files)).iter().map(Piece::size).sum()
+    let entries = entries(app, share, &files).ok()?;
+    Some(zip::layout(entries).iter().map(Piece::size).sum())
 }
 
 /// What a browser can show without running anything, and the type that forces it to do just that
@@ -175,7 +181,7 @@ pub async fn view(
     let Some((_, kind)) = viewer(&file.path).filter(|_| !share.as_zip && file.quarantine.is_none()) else {
         return Err(Fail::not_found());
     };
-    let path = app.folder(&share.id).join(&file.id);
+    let path = app.folder(&file.at, &share.id)?.join(&file.id);
     let pieces = vec![Piece::File {
         path,
         start: 0,
@@ -204,7 +210,7 @@ pub async fn thumb(app: S, Path((slug, id)): Path<(String, String)>, headers: He
     if !file.thumb || share.as_zip || file.quarantine.is_some() {
         return Err(Fail::not_found());
     }
-    let path = app.folder(&share.id).join(format!("{id}.thumb"));
+    let path = app.folder(&file.at, &share.id)?.join(format!("{id}.thumb"));
     let bytes = tokio::fs::read(path).await.map_err(|_| Fail::not_found())?;
     Response::builder()
         .header(

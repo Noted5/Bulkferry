@@ -77,6 +77,8 @@ fn document(app: &App, page: &Page, status: StatusCode, card: &str) -> Response 
         .replace("__THEME__", &name(json!(settings.theme)))
         .replace("__SIDE__", &name(json!(settings.side)))
         .replace("__ACCENT__", &name(json!(settings.accent)))
+        // Only hex digits, see `Settings::checked`.
+        .replace("__COLOR__", &settings.accent_color)
         .replace("<!--card-->", card);
     Response::builder()
         .status(status)

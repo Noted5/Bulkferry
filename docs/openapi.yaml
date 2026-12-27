@@ -397,6 +397,7 @@ paths:
         - { name: search, in: query, schema: { type: string } }
         - { name: before, in: query, schema: { type: integer } }
         - { name: all, in: query, schema: { type: boolean } }
+        - { name: owner, in: query, description: 'With `all`: only those of one person', schema: { type: string } }
         - { name: request, in: query, description: Only what came through this link for receiving, schema: { type: string } }
       responses:
         "200": { description: Done }
@@ -1017,11 +1018,39 @@ paths:
       responses:
         "200": { description: Done }
         default: { $ref: "#/components/responses/Error" }
+    post:
+      summary: Add an account without an invitation
+      description: Admins only, after the password was entered in the last 10 minutes.
+      security: [{ session: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, password]
+              properties:
+                name: { type: string }
+                password: { type: string }
+                role: { type: string, enum: [admin, user] }
+                limits: { type: object }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /admin/users/{id}/sessions:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    delete:
+      summary: Sign somebody out everywhere on the website
+      description: Admins only, after the password was entered in the last 10 minutes.
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
   /admin/users/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
     patch:
-      summary: Change role, limits or whether the account is active
+      summary: Change name, role, limits or whether the account is active
       description: Admins only, after the password was entered in the last 10 minutes.
       security: [{ session: [] }]
       requestBody:
@@ -1030,6 +1059,7 @@ paths:
             schema:
               type: object
               properties:
+                name: { type: string }
                 role: { type: string }
                 active: { type: boolean }
                 storage_limit: { type: [integer, "null"], description: Milliseconds or bytes. Null means no limit }
@@ -1202,7 +1232,7 @@ components:
       type: object
       properties:
         name: { type: string }
-        accent: { type: string, enum: [neutral, violet, blue, green, amber, orange, coral, rose] }
+        accent: { type: string, enum: [neutral, violet, blue, green, amber, orange, coral, rose, custom] }
         public_url: { type: [string, "null"] }
         lan_url: { type: [string, "null"] }
         uploaders: { type: string, enum: [admin, users, anyone] }
@@ -1218,7 +1248,11 @@ components:
         side: { type: string, enum: [left, center, right] }
         note: { type: string, description: A few words below the panel }
         show_note: { type: boolean }
-        slideshow: { type: integer, description: Seconds per background picture. 0 for one per visit }
+        accent_color: { type: string, description: 'For the accent `custom`, such as #7747ff' }
+        background: { type: string, enum: [never, visit, page, time], description: When the next background picture comes }
+        shuffle: { type: boolean }
+        slideshow: { type: integer, description: Seconds per background picture }
+        folders: { type: object, description: 'Where new files go: `usual` and `types`, each with `place` and `folder`' }
         imprint: { type: string }
         privacy: { type: string }
         version_days: { type: integer }

@@ -2,17 +2,22 @@
 
 use crate::app::{App, S};
 use crate::error::{Fail, Result};
-use axum::body::Bytes;
+use axum::body::{Body, Bytes, HttpBody};
 use axum::extract::{ConnectInfo, FromRequest, FromRequestParts, Request};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse as _, Response};
 use bs_core::net::is_near;
+use futures_util::StreamExt as _;
+use hyper::body::{Frame, SizeHint};
 use ipnet::IpNet;
 use serde::de::DeserializeOwned;
 use std::net::{IpAddr, SocketAddr};
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
+use std::time::Duration;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Visitor {
@@ -127,10 +132,24 @@ pub async fn guard(app: S, ConnectInfo(peer): ConnectInfo<SocketAddr>, mut reque
     if changes_something(request.method()) && !own_page(request.headers(), &visitor) {
         return Fail::forbidden("Another website sent this request").into_response();
     }
+    let place = match app.crowd.enter(crate::limit::who(visitor.ip)) {
+        Ok(place) => place,
+        Err(fail) => return fail.into_response(),
+    };
     let api = request.uri().path().starts_with("/api/");
     let https = visitor.https;
     request.extensions_mut().insert(visitor);
-    let mut response = next.run(request).await;
+    let request = request.map(|body| {
+        if body.is_end_stream() {
+            body
+        } else {
+            patient(body, SILENCE)
+        }
+    });
+    let mut response = next
+        .run(request)
+        .await
+        .map(|body| Body::new(Held { body, _place: place }));
     let headers = response.headers_mut();
     let mut add = |name: HeaderName, value: &'static str| {
         headers.entry(name).or_insert(HeaderValue::from_static(value));
@@ -144,8 +163,55 @@ pub async fn guard(app: S, ConnectInfo(peer): ConnectInfo<SocketAddr>, mut reque
     }
     if https {
         add(header::STRICT_TRANSPORT_SECURITY, "max-age=31536000");
+        // A page that opened this one in a new window gets no hold of it.
+        add(
+            header::HeaderName::from_static("cross-origin-opener-policy"),
+            "same-origin",
+        );
     }
     response
+}
+
+/// A connection that sends nothing for this long is dead.
+pub const SILENCE: Duration = Duration::from_secs(60);
+
+/// A body that ends with an error when nothing more arrives. Otherwise, a phone that lost its connection, or somebody
+/// who does it on purpose, would keep a place of the server for ever.
+fn patient(body: Body, silence: Duration) -> Body {
+    let start = Some(body.into_data_stream());
+    Body::from_stream(futures_util::stream::unfold(start, move |stream| async move {
+        let mut stream = stream?;
+        match tokio::time::timeout(silence, stream.next()).await {
+            Ok(chunk) => Some((chunk?, Some(stream))),
+            Err(_) => Some((Err(axum::Error::new("nothing arrives any more")), None)),
+        }
+    }))
+}
+
+/// An answer that counts as running until its last byte is sent
+struct Held {
+    body: Body,
+    _place: crate::limit::Place,
+}
+
+impl HttpBody for Held {
+    type Data = Bytes;
+    type Error = axum::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<std::result::Result<Frame<Bytes>, axum::Error>>> {
+        Pin::new(&mut self.body).poll_frame(cx)
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.body.is_end_stream()
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        self.body.size_hint()
+    }
 }
 
 /// Browsers say which page a changing request comes from. Programs do not, and they carry no cookies either.
@@ -258,6 +324,23 @@ mod tests {
                 .ip
                 .to_string(),
             "172.30.50.3"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_body_that_stops_ends_with_an_error() {
+        let chunk = || Ok::<_, std::convert::Infallible>(Bytes::from_static(b"abc"));
+        let short = Duration::from_millis(50);
+        let whole = Body::from_stream(futures_util::stream::iter([chunk(), chunk()]));
+        assert_eq!(
+            axum::body::to_bytes(patient(whole, short), 100).await.unwrap(),
+            "abcabc"
+        );
+        let stuck = futures_util::stream::iter([chunk()]).chain(futures_util::stream::pending());
+        assert!(
+            axum::body::to_bytes(patient(Body::from_stream(stuck), short), 100)
+                .await
+                .is_err()
         );
     }
 

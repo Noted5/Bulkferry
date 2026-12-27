@@ -11,7 +11,11 @@
 .far { fill: color-mix(in oklab, var(--foreground) 3.5%, var(--background)); }
 .middle { fill: color-mix(in oklab, var(--accent) 9%, var(--background)); }
 
-.brand { display: flex; width: fit-content; align-items: center; gap: 10px; margin: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-left)) 0; border: 1px solid var(--border); border-radius: var(--radius-control); padding: 7px 14px 7px 9px; background: var(--surface); color: var(--foreground); font-size: var(--text-sm); font-weight: 500; text-decoration: none; }
+.head { height: calc(max(16px, env(safe-area-inset-top)) + 42px); }
+.brand { position: fixed; z-index: 3; top: max(16px, env(safe-area-inset-top)); left: max(16px, env(safe-area-inset-left)); max-width: calc(100vw - 32px); transition: opacity var(--duration-considered) var(--ease-standard), visibility 0s; }
+.brand[data-covered] { visibility: hidden; opacity: 0; transition: opacity var(--duration-standard) var(--ease-standard), visibility 0s var(--duration-standard); }
+.brand > * { display: flex; height: 42px; align-items: center; gap: 10px; border: 1px solid var(--border); border-radius: var(--radius-control); padding: 0 14px 0 9px; background: var(--surface); color: var(--foreground); font-size: var(--text-sm); font-weight: 500; text-decoration: none; }
+.brand span span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .brand img { border-radius: 6px; object-fit: cover; }
 
 /* Knows how much room there is, whatever the panel does at the moment. */

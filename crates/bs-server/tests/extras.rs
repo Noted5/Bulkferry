@@ -474,3 +474,159 @@ async fn statistics_legal_texts_and_backgrounds() {
     );
     stop(server).await;
 }
+
+#[tokio::test]
+async fn every_type_can_have_a_folder_and_a_disk_of_its_own() {
+    let root = tempfile::tempdir().unwrap();
+    let second = root.path().join("second disk");
+    let mut settings = config(root.path());
+    settings
+        .places
+        .push(serde_json::from_value(json!({ "id": "2", "path": second, "name": "/mnt/large" })).unwrap());
+    let (server, stranger, admin) = ready(settings.clone()).await;
+    let before = share(&admin, &[("old.mp4", b"old film")], json!({})).await;
+    let mut wish = admin.get("/api/v1/admin/settings").await.ok()["settings"].clone();
+    let save = async |wish: &Value| admin.json("PUT", "/api/v1/admin/settings", wish.clone()).await;
+    for bad in [
+        json!({ "place": "3", "folder": "" }),
+        json!({ "place": "2", "folder": "../../data" }),
+    ] {
+        wish["folders"]["usual"] = bad;
+        assert_eq!(save(&wish).await.code(), "invalid");
+    }
+    wish["folders"] = json!({ "usual": { "place": "", "folder": "All" }, "types": { "video": { "place": "2", "folder": "Films/New" } } });
+    save(&wish).await.ok();
+
+    let mixed = share(
+        &admin,
+        &[("film.MP4", b"a film"), ("note.txt", b"a note")],
+        json!({ "title": "Mixed" }),
+    )
+    .await;
+    let id = text(&mixed, "id");
+    let (film, note) = (text(&mixed["files"][0], "id"), text(&mixed["files"][1], "id"));
+    let film_at = second.join("Films/New").join(id).join(film);
+    let note_at = root.path().join("files/All").join(id).join(note);
+    assert_eq!(std::fs::read(&film_at).unwrap(), b"a film");
+    assert_eq!(std::fs::read(&note_at).unwrap(), b"a note");
+    let slug = text(&mixed, "slug");
+    assert_eq!(stranger.get(&format!("/s/{slug}/file/{film}")).await.body, b"a film");
+    let zip = stranger.get(&format!("/s/{slug}/zip")).await;
+    assert_eq!(zip::ZipArchive::new(std::io::Cursor::new(zip.body)).unwrap().len(), 2);
+    let storage = admin.get("/api/v1/admin/storage").await.ok();
+    assert_eq!(
+        (&storage["places"][1]["name"], &storage["stored"]["2"]),
+        (&json!("/mnt/large"), &json!(6))
+    );
+
+    // What was there before stays where it is.
+    let old = format!("/s/{}/file/{}", text(&before, "slug"), text(&before["files"][0], "id"));
+    assert_eq!(stranger.get(&old).await.body, b"old film");
+    // A copy lies on the same disk, and deleting takes away everything.
+    let copy = admin.post(&format!("/api/v1/shares/{id}/copy"), json!({})).await.ok();
+    let copied = second.join("Films/New").join(text(&copy, "id"));
+    assert!(copied.is_dir());
+    for link in [id, text(&copy, "id")] {
+        admin
+            .send("DELETE", &format!("/api/v1/shares/{link}?now=true"), b"")
+            .await
+            .ok();
+    }
+    for _ in 0..100 {
+        if !copied.exists() && !film_at.exists() && !note_at.parent().unwrap().exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(!copied.exists() && !film_at.exists() && !note_at.parent().unwrap().exists());
+
+    // Without the disk, the rest goes on, new films go to the first one, and nothing is forgotten.
+    let last = share(&admin, &[("last.mp4", b"last"), ("b.txt", b"b")], json!({})).await;
+    stop(server).await;
+    settings.places.pop();
+    let server = bs_server::Server::start(settings).await.unwrap();
+    let (stranger, admin) = (
+        Client {
+            address: server.address,
+            ..stranger
+        },
+        {
+            let new = Client::new(server.address);
+            new.signed_in(
+                &new.post(
+                    "/api/v1/session",
+                    json!({ "name": "Alex", "password": client::PASSWORD }),
+                )
+                .await,
+            )
+        },
+    );
+    let file = |n: usize| format!("/s/{}/file/{}", text(&last, "slug"), text(&last["files"][n], "id"));
+    assert_eq!(stranger.get(&file(0)).await.code(), "folder_missing");
+    assert_eq!(stranger.get(&file(1)).await.body, b"b", "the other disk still works");
+    let new = share(&admin, &[("new.mp4", b"new")], json!({})).await;
+    assert!(root.path().join("files").join(text(&new, "id")).is_dir());
+    bs_server::health::round(&server.app, bs_core::now_ms()).await.unwrap();
+    let health = admin.get("/api/v1/admin/health").await.ok();
+    assert!(
+        health["problems"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|problem| problem["kind"] == "folder")
+    );
+    stop(server).await;
+}
+
+#[tokio::test]
+async fn admins_manage_users() {
+    let root = tempfile::tempdir().unwrap();
+    let (server, stranger, admin) = ready(config(root.path())).await;
+    let users = "/api/v1/admin/users";
+    let wish = json!({ "name": "Sam", "password": "correct horse battery", "limits": { "storage_limit": 1000 } });
+    assert_eq!(stranger.post(users, wish.clone()).await.status, 401);
+    let id = text(&admin.post(users, wish.clone()).await.ok(), "id").to_owned();
+    assert_eq!(admin.post(users, wish).await.code(), "name_taken");
+    let login = json!({ "name": "Sam", "password": "correct horse battery" });
+    let sam = stranger.signed_in(&stranger.post("/api/v1/session", login).await);
+    // Letters outside of English, typed as they were chosen
+    let other = json!({ "name": "Ärin", "password": "correct horse battery" });
+    admin.post(users, other.clone()).await.ok();
+    stranger.post("/api/v1/session", other).await.ok();
+    assert_eq!(sam.get(users).await.status, 403);
+    share(&sam, &[("a.txt", b"abc")], json!({})).await;
+    let list = admin.get(users).await.ok();
+    let of = |list: &Value| {
+        list["users"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|user| user["id"] == *id)
+            .unwrap()
+            .clone()
+    };
+    let one = of(&list);
+    assert_eq!(
+        (&one["sessions"], &one["used"], &one["password"]),
+        (&json!(1), &json!(3), &json!(true))
+    );
+    assert!(one["seen"].is_i64());
+    share(&admin, &[("mine.txt", b"abc")], json!({})).await;
+    let links = admin.get(&format!("/api/v1/shares?all=true&owner={id}")).await.ok();
+    assert_eq!(links["shares"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        sam.get(&format!("/api/v1/shares?all=true&owner={id}")).await.status,
+        403
+    );
+
+    let path = format!("{users}/{id}");
+    assert_eq!(
+        admin.json("PATCH", &path, json!({ "name": "ALEX" })).await.code(),
+        "name_taken"
+    );
+    admin.json("PATCH", &path, json!({ "name": "Samuel" })).await.ok();
+    assert_eq!(sam.get("/api/v1/session").await.ok()["user"]["name"], "Samuel");
+    admin.send("DELETE", &format!("{path}/sessions"), b"").await.ok();
+    assert_eq!(sam.get("/api/v1/account").await.status, 401);
+    stop(server).await;
+}

@@ -47,6 +47,21 @@ chown 99:100 /mnt/user/appdata/bulkshare/data /mnt/user/uploads/bulkshare
 - **With Docker Desktop on Windows or macOS,** leave `APP_FOLDER` empty. A database works more safely in a Docker volume there.
 - **Changing it later:** stop the server, move the content to the new folder with its owner, change `.env` and start again. The links stay.
 
+### More disks
+
+`.env` has three more lines, `FILES_FOLDER_2` to `FILES_FOLDER_4`. Make each folder and give it to the same user as above. For example, with a large disk for videos:
+
+```
+FILES_FOLDER=/mnt/ssd/bulkshare
+FILES_FOLDER_2=/mnt/large/bulkshare
+```
+
+Start again with `docker compose up -d`. On the website, **Settings, Storage** then shows every disk and asks where new files go: a disk and a folder for everything, and others for pictures, videos, music, documents, archives or programs.
+
+- **Files that are there already stay where they are.** Links go on working.
+- **Do not take a disk away** while it holds files. Their downloads stop until it is back.
+- In these folders, files have names made of random letters. Their real names are in the database, so change nothing there by hand.
+
 ## Without HTTPS only at home
 
 The simple start above has no encryption. Everybody in the same network could read passwords. That is why the server
@@ -139,7 +154,7 @@ Run these in the `docker` folder.
 | The same, without the website | `docker compose exec bulkshare /bulkshare-server reset-admin` |
 | Save settings, accounts and records | `docker compose exec bulkshare /bulkshare-server backup /data/today.backup` |
 | Bring them back | `docker compose exec bulkshare /bulkshare-server restore /data/today.backup`, then `docker compose restart` |
-| Somebody else cannot sign in | On the website: **Settings, People, Change, Make link** |
+| Somebody else cannot sign in | On the website: **Settings, Users**, choose the person, **Make link** |
 | Is it working? | `docker compose ps` shows `healthy` |
 
 A backup is encrypted with a passphrase that you choose. **It does not contain the uploaded files.** Without the passphrase, nobody can open it. Copy it to another computer, because in the data folder it would be lost together with the data.

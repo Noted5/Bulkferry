@@ -454,7 +454,7 @@ async fn room(app: &App, user: &User) -> Result<i64> {
     .fetch_one(&app.db)
     .await?;
     let limits = [
-        Some(crate::admin::disk(app).await?.usable),
+        Some(crate::storage::usual_room(app).await?),
         app.settings().storage_limit.map(|limit| limit - all),
         user.storage_limit.map(|limit| limit - own),
     ];
@@ -606,7 +606,7 @@ pub async fn piece(app: S, device: Device, Path((id, file, n)): Path<(String, St
         return Err(Fail::not_found());
     }
     let length = PIECE.min(file.size - start) as usize;
-    let path = app.folder(&share.id).join(&file.id);
+    let path = app.folder(&file.at, &share.id)?.join(&file.id);
     let (data, hash) = tokio::task::spawn_blocking(move || {
         use std::io::{Read as _, Seek as _, SeekFrom};
         let mut file = std::fs::File::open(path)?;

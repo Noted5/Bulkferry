@@ -5,6 +5,7 @@ use crate::crypt;
 use crate::db;
 use crate::error::{Fail, Result};
 use crate::shares::{self, File, NewFile, Share, Status, bytes, count, details, noted};
+use crate::storage::At;
 use crate::users::{Scope, User};
 use crate::web::{In, Visitor};
 use axum::Json;
@@ -60,7 +61,8 @@ pub async fn add_files(
         .sum();
     shares::check_size(&app, owner.as_ref(), None, kept + size)?;
     let _turn = app.reserving.lock().await;
-    shares::check_space(&app, owner.as_ref(), size).await?;
+    let places = files.iter().map(|file| (file.at.place.as_str(), file.size));
+    shares::check_space(&app, owner.as_ref(), places).await?;
     let (token, now) = (crypt::token("bsu_"), now_ms());
     let mut tx = db::write(&app.db).await?;
     let first: i64 = sqlx::query_scalar("SELECT coalesce(max(position), 0) + 1 FROM files WHERE share_id = ?")
@@ -100,7 +102,12 @@ async fn find(app: &App, share: &Share, file: &str) -> Result<File> {
 
 /// First the file, then its record, so that a crash cannot leave a file that nobody knows.
 pub async fn delete_file(app: &App, share: &str, file: &str) -> Result<()> {
-    let folder = app.folder(share);
+    let at: At = sqlx::query_as("SELECT place, folder FROM files WHERE id = ?")
+        .bind(file)
+        .fetch_optional(&app.db)
+        .await?
+        .unwrap_or_default();
+    let folder = app.folder(&at, share)?;
     for name in [file.to_owned(), format!("{file}.thumb")] {
         match tokio::fs::remove_file(folder.join(name)).await {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
@@ -245,7 +252,8 @@ pub async fn copy(app: S, user: User, visitor: Visitor, Path(id): Path<String>) 
     let most = shares::smallest(app.settings().max_lifetime, user.lifetime_limit);
     let lifetime = shares::smallest(share.lifetime, most);
     let _turn = app.reserving.lock().await;
-    shares::check_space(&app, Some(&user), size).await?;
+    let places = files.iter().map(|file| (file.at.place.as_str(), file.size));
+    shares::check_space(&app, Some(&user), places).await?;
 
     // Starts as an upload. If the server stops in the middle, it is cleaned up like one.
     let (new, slug, now) = (crypt::id(), crypt::id(), now_ms());
@@ -266,8 +274,9 @@ pub async fn copy(app: S, user: User, visitor: Visitor, Path(id): Path<String>) 
     .await?;
     for (name, file) in &copies {
         sqlx::query(
-            "INSERT INTO files (id, share_id, position, path, size, modified, quarantine, thumb, origin)
-             SELECT ?1, ?2, position, path, size, modified, quarantine, thumb, coalesce(origin, id) FROM files WHERE id = ?3",
+            "INSERT INTO files (id, share_id, position, path, size, modified, quarantine, thumb, origin, place, folder)
+             SELECT ?1, ?2, position, path, size, modified, quarantine, thumb, coalesce(origin, id), place, folder
+             FROM files WHERE id = ?3",
         )
         .bind(name)
         .bind(&new)
@@ -277,14 +286,15 @@ pub async fn copy(app: S, user: User, visitor: Visitor, Path(id): Path<String>) 
     }
     tx.commit().await?;
 
-    let (from, to) = (app.folder(&id), app.folder(&new));
-    let names: Vec<(String, String, bool)> = copies
-        .iter()
-        .map(|(name, file)| (file.id.clone(), name.clone(), file.thumb))
-        .collect();
+    // On the same disk, or they could not share their room there.
+    let names = copies.iter().map(|(name, file)| {
+        let folders = (app.folder(&file.at, &id)?, app.folder(&file.at, &new)?);
+        Ok((folders, file.id.clone(), name.clone(), file.thumb))
+    });
+    let names = names.collect::<Result<Vec<_>>>()?;
     tokio::task::spawn_blocking(move || -> std::io::Result<()> {
-        std::fs::create_dir_all(&to)?;
-        for (old, new, thumb) in names {
+        for ((from, to), old, new, thumb) in names {
+            std::fs::create_dir_all(&to)?;
             same_data(&from.join(&old), &to.join(&new))?;
             if thumb {
                 same_data(&from.join(format!("{old}.thumb")), &to.join(format!("{new}.thumb")))?;

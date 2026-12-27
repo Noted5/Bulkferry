@@ -6,6 +6,8 @@
 
 mod client;
 mod messages;
+#[cfg(windows)]
+mod owner;
 
 pub use client::{Problem, Watch, send, watch};
 pub use messages::*;

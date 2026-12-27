@@ -7,6 +7,7 @@ use crate::error::{Fail, Result};
 use crate::log::{Category, Change, Entry, Level};
 use crate::settings::Settings;
 use crate::shares::Share;
+use crate::storage;
 use crate::users::Admin;
 use crate::web::{self, In, Visitor};
 use axum::Json;
@@ -18,6 +19,7 @@ use bs_core::now_ms;
 use futures_util::Stream;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::convert::Infallible;
 use std::time::Duration;
 use tokio::sync::broadcast::error::RecvError;
@@ -44,6 +46,22 @@ pub async fn save_settings(
     admin.confirmed()?;
     let new = new.checked().map_err(Fail::invalid)?;
     let old = app.settings();
+    // Tried now, and not with the first upload of somebody.
+    for at in new
+        .folders
+        .all()
+        .filter(|at| !old.folders.all().any(|known| known == *at))
+    {
+        let folder = app
+            .folder(at, "")
+            .map_err(|_| Fail::invalid("This disk is not connected to the server"))?;
+        let shown = app.place(&at.place).map(|place| place.name.clone()).unwrap_or_default();
+        storage::probe(&folder).map_err(|e| {
+            Fail::invalid(format!(
+                "The server cannot write to {shown}: {e}. On the computer, give this folder to the user in PUID and PGID"
+            ))
+        })?;
+    }
     for (name, fixed, wish) in [
         ("BULKSHARE_PUBLIC_URL", &app.config.public_url, &new.public_url),
         ("BULKSHARE_LAN_URL", &app.config.lan_url, &new.lan_url),
@@ -78,35 +96,6 @@ pub async fn save_settings(
     Ok(show_settings(&app))
 }
 
-#[derive(Serialize)]
-pub struct Disk {
-    pub total: i64,
-    pub free: i64,
-    /// Promised to uploads that are still running
-    pub promised: i64,
-    /// For new uploads. Below zero if the disk is too full.
-    pub usable: i64,
-}
-
-pub async fn disk(app: &App) -> Result<Disk> {
-    let promised: i64 = sqlx::query_scalar(
-        "SELECT coalesce(sum(f.size - coalesce((SELECT sum(size) FROM parts WHERE file_id = f.id), 0)), 0)
-         FROM files f JOIN shares s ON s.id = f.share_id WHERE f.crc IS NULL AND s.status IN ('uploading', 'ready')",
-    )
-    .fetch_one(&app.db)
-    .await?;
-    let number = |n: u64| i64::try_from(n).unwrap_or(i64::MAX);
-    let total = number(fs4::total_space(&app.config.files)?);
-    let free = number(fs4::available_space(&app.config.files)?);
-    let kept = total / 100 * i64::from(app.settings().free_percent);
-    Ok(Disk {
-        total,
-        free,
-        promised,
-        usable: free - promised - kept,
-    })
-}
-
 pub async fn storage(app: S, _: Admin) -> Result<Json<Value>> {
     let (used, links): (i64, i64) =
         sqlx::query_as("SELECT coalesce(sum(size), 0), count(*) FROM shares WHERE deleted IS NULL")
@@ -121,8 +110,21 @@ pub async fn storage(app: S, _: Admin) -> Result<Json<Value>> {
         .into_iter()
         .map(|(name, used, links)| json!({ "name": name, "used": used, "links": links }))
         .collect();
+    let disks = storage::disks(&app).await?;
+    let places: Vec<Value> = app
+        .config
+        .places
+        .iter()
+        .map(|place| json!({ "id": place.id, "name": place.name, "there": disks.iter().any(|disk| disk.place == place.id) }))
+        .collect();
+    let by_place: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT f.place, sum(f.size) FROM files f JOIN shares s ON s.id = f.share_id WHERE s.deleted IS NULL GROUP BY f.place",
+    )
+    .fetch_all(&app.db)
+    .await?;
+    let stored: HashMap<String, i64> = by_place.into_iter().collect();
     Ok(Json(
-        json!({ "disk": disk(&app).await?, "used": used, "links": links, "limit": app.settings().storage_limit, "owners": owners }),
+        json!({ "disks": disks, "places": places, "stored": stored, "used": used, "links": links, "limit": app.settings().storage_limit, "owners": owners }),
     ))
 }
 

@@ -30,6 +30,8 @@ export type Unfinished = Kept & { share: OwnShare };
 const KEY = "bulkshare.uploads";
 let current: Upload | undefined;
 let worker: Worker | undefined;
+/** Ends the worker, and lets the screen sleep again */
+let stop = () => {};
 let token = "";
 const listeners = new Set<() => void>();
 
@@ -66,14 +68,16 @@ const leaving = (event: BeforeUnloadEvent) => event.preventDefault();
 
 function run(start: Start) {
   token = start.token;
+  stop();
   worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
   addEventListener("beforeunload", leaving);
   const awake = navigator.wakeLock?.request("screen").catch(() => undefined);
-  const end = () => {
+  stop = () => {
     worker?.terminate();
     worker = undefined;
     removeEventListener("beforeunload", leaving);
     awake?.then((lock) => lock?.release());
+    stop = () => {};
   };
   worker.onmessage = async ({ data }: MessageEvent<News>) => {
     if (!current) return;
@@ -82,7 +86,7 @@ function run(start: Start) {
     } else if (data.kind === "finishing") {
       change({ ...current, phase: "finishing", sent: current.size });
     } else if (data.kind === "done") {
-      end();
+      stop();
       forget(start.share);
       if (current.kind === "computer") {
         change({ ...current, phase: "delivering" });
@@ -92,12 +96,12 @@ function run(start: Start) {
       const share = await details({ id: start.share, token: start.token }).catch(() => undefined);
       change({ ...current, phase: "done", expires: share?.expires });
     } else {
-      end();
+      stop();
       change({ ...current, phase: "failed", problem: data });
     }
   };
   worker.onerror = () => {
-    end();
+    stop();
     if (current) change({ ...current, phase: "failed", problem: { code: "unknown", message: "" } });
   };
   worker.postMessage(start);
@@ -236,9 +240,7 @@ export async function discard(one: Kept) {
 export async function cancel() {
   if (!current) return;
   const { id } = current;
-  worker?.terminate();
-  worker = undefined;
-  removeEventListener("beforeunload", leaving);
+  stop();
   await discard({ id, token });
   change(undefined);
 }
@@ -248,9 +250,7 @@ export const clear = () => change(undefined);
 
 /** After signing out, nothing of the last person may stay. */
 export function leave() {
-  worker?.terminate();
-  worker = undefined;
-  removeEventListener("beforeunload", leaving);
+  stop();
   change(undefined);
 }
 

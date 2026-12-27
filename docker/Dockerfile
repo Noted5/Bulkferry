@@ -31,7 +31,8 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     && cp "/target/$(xx-cargo --print-target-triple)/release/bulkshare-server" /bulkshare-server \
     && xx-verify --static /bulkshare-server
 # Writable for any user, because PUID and PGID can be changed. New Docker volumes take this over.
-RUN mkdir -p /volumes/data /volumes/files && chmod 777 /volumes/data /volumes/files
+RUN mkdir -p /volumes/data /volumes/files /volumes/storage/2 /volumes/storage/3 /volumes/storage/4 \
+    && chmod 777 /volumes/data /volumes/files /volumes/storage/*
 
 # So that the server can check who it talks to, for example when it sends messages to Discord.
 RUN apk add --no-cache ca-certificates-bundle

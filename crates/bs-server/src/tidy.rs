@@ -6,7 +6,9 @@ use crate::error::Result;
 use crate::log::Category;
 use crate::settings::DAY;
 use crate::shares::{Status, count};
+use crate::storage::At;
 use bs_core::now_ms;
+use std::path::PathBuf;
 use std::time::Duration;
 
 const EVERY: Duration = Duration::from_secs(20);
@@ -78,15 +80,8 @@ pub async fn round(app: &App) -> Result<()> {
             app.hub.end(&id);
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
-        match tokio::fs::remove_dir_all(app.folder(&id)).await {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                app.log(Category::System, format!("Files of an old link cannot be deleted: {e}"))
-                    .error()
-                    .share(&id)
-                    .await;
-                continue;
-            }
-            _ => {}
+        if !delete_folders(app, &id).await? {
+            continue;
         }
         // Files first, then the record. The other way round, a crash could leave files that nobody knows.
         let mut tx = crate::db::write(&app.db).await?;
@@ -127,6 +122,29 @@ pub async fn round(app: &App) -> Result<()> {
     Ok(())
 }
 
+/// `false` if something is left. Then the record stays too, and the next round tries again.
+async fn delete_folders(app: &App, share: &str) -> Result<bool> {
+    let mut done = true;
+    for at in app.folders_of(share).await? {
+        // The health page says that a disk is missing. Its files are deleted when it is back.
+        let Ok(folder) = app.folder(&at, share) else {
+            done = false;
+            continue;
+        };
+        match tokio::fs::remove_dir_all(folder).await {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                app.log(Category::System, format!("Files of an old link cannot be deleted: {e}"))
+                    .error()
+                    .share(share)
+                    .await;
+                done = false;
+            }
+            _ => {}
+        }
+    }
+    Ok(done)
+}
+
 /// Old versions, and additions to a link that were never finished
 async fn old_files(app: &App, now: i64, versions_before: i64) -> Result<()> {
     let files: Vec<(String, String)> = sqlx::query_as(
@@ -138,29 +156,44 @@ async fn old_files(app: &App, now: i64, versions_before: i64) -> Result<()> {
     .fetch_all(&app.db)
     .await?;
     for (file, share) in files.iter().filter(|(_, share)| !app.hub.is_writing(share)) {
-        crate::edit::delete_file(app, share, file).await?;
-        app.log(Category::Share, "An old version was deleted")
-            .share(share)
-            .await;
+        // One that cannot go now, for example because its disk is away, must not stop everything else.
+        let draft = match crate::edit::delete_file(app, share, file).await {
+            Ok(()) => app.log(Category::Share, "An old version was deleted"),
+            Err(e) if e.code == "folder_missing" => continue,
+            Err(_) => app
+                .log(Category::System, "An old version cannot be deleted. It is tried again")
+                .error(),
+        };
+        draft.share(share).await;
     }
     Ok(())
 }
 
 /// After restoring a backup, links may point to files that are gone.
 async fn lost_files(app: &App) -> Result<()> {
-    let files: Vec<(String, String, i64)> = sqlx::query_as(
-        "SELECT s.id, f.id, f.size FROM files f JOIN shares s ON s.id = f.share_id WHERE s.status = 'ready' AND f.crc IS NOT NULL ORDER BY s.id",
+    let files: Vec<(String, String, i64, String, String)> = sqlx::query_as(
+        "SELECT s.id, f.id, f.size, f.place, f.folder FROM files f JOIN shares s ON s.id = f.share_id WHERE s.status = 'ready' AND f.crc IS NOT NULL ORDER BY s.id",
     )
     .fetch_all(&app.db)
     .await?;
-    let root = app.config.files.clone();
+    let files: Vec<(String, Option<PathBuf>, i64)> = files
+        .into_iter()
+        .map(|(share, file, size, place, folder)| {
+            let path = app
+                .folder(&At { place, folder }, &share)
+                .ok()
+                .map(|path| path.join(file));
+            (share, path, size)
+        })
+        .collect();
     let mut lost: Vec<String> = tokio::task::spawn_blocking(move || {
-        let there = |(share, file, size): &(String, String, i64)| {
-            std::fs::metadata(root.join(share).join(file)).is_ok_and(|m| m.len() == *size as u64)
+        let there = |path: &Option<PathBuf>, size: i64| {
+            let found = path.as_ref().and_then(|path| std::fs::metadata(path).ok());
+            found.is_some_and(|file| file.len() == size as u64)
         };
         files
             .into_iter()
-            .filter(|file| !there(file))
+            .filter(|(_, path, size)| !there(path, *size))
             .map(|(share, ..)| share)
             .collect()
     })

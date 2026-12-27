@@ -26,6 +26,15 @@ impl std::error::Error for Problem {}
 
 fn open(data_dir: &Path, request: &Request) -> io::Result<BufReader<Stream>> {
     let mut stream = ConnectOptions::new().name(name(data_dir)?).connect_sync()?;
+    #[cfg(windows)]
+    {
+        // The name can be guessed, and whoever is first has it. Another account of this computer must not get
+        // paths and passwords. On other systems, the socket lies in a folder that only the owner can open.
+        let Stream::NamedPipe(pipe) = &stream;
+        if !crate::owner::is_own(std::os::windows::io::AsHandle::as_handle(pipe.inner()))? {
+            return Err(io::Error::other("another account answers instead of the agent"));
+        }
+    }
     stream.write_all(&crate::line(request)?)?;
     Ok(BufReader::new(stream))
 }

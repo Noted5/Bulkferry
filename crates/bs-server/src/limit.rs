@@ -4,7 +4,7 @@ use crate::error::{Fail, Result};
 use axum::http::StatusCode;
 use std::collections::HashMap;
 use std::net::IpAddr;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// How often something may happen in a while.
@@ -62,6 +62,47 @@ impl Limits {
     }
 }
 
+/// Requests that run right now, by visitor. Without a limit, one of them could take every connection of the server.
+#[derive(Default)]
+pub struct Crowd(Mutex<HashMap<String, usize>>);
+
+/// Far more than a household behind one address needs
+const MOST_AT_ONCE: usize = 200;
+
+/// Dropping it makes room for the next one.
+pub struct Place {
+    crowd: Arc<Crowd>,
+    who: String,
+}
+
+impl Crowd {
+    pub fn enter(self: &Arc<Self>, who: String) -> Result<Place> {
+        let mut here = self.0.lock().unwrap();
+        let count = here.entry(who.clone()).or_default();
+        if *count >= MOST_AT_ONCE {
+            let message = "Too many things are running from your address at once. Try again in a moment";
+            return Err(Fail::new(StatusCode::TOO_MANY_REQUESTS, "too_many", message).with("wait_seconds", 5));
+        }
+        *count += 1;
+        Ok(Place {
+            crowd: self.clone(),
+            who,
+        })
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let mut here = self.crowd.0.lock().unwrap();
+        if let Some(count) = here.get_mut(&self.who) {
+            *count -= 1;
+            if *count == 0 {
+                here.remove(&self.who);
+            }
+        }
+    }
+}
+
 /// One customer often has a whole /64 of IPv6 addresses, so they count as one.
 pub fn who(ip: IpAddr) -> String {
     match ip {
@@ -89,6 +130,20 @@ mod tests {
         limits.count(SHARE, "a").unwrap();
         limits.forget(LOGIN, "a");
         limits.count(LOGIN, "a").unwrap();
+    }
+
+    #[test]
+    fn nobody_takes_all_places() {
+        let crowd = Arc::new(Crowd::default());
+        let mut places: Vec<Place> = (0..MOST_AT_ONCE)
+            .map(|_| crowd.enter("a".into()).ok().unwrap())
+            .collect();
+        assert!(crowd.enter("a".into()).is_err());
+        assert!(crowd.enter("b".into()).is_ok(), "others are not affected");
+        places.pop();
+        assert!(crowd.enter("a".into()).is_ok());
+        drop(places);
+        assert!(crowd.0.lock().unwrap().is_empty());
     }
 
     #[test]

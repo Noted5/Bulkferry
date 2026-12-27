@@ -88,6 +88,25 @@ The owner used the server and asked for changes. Built on 27 December 2026, the 
 
 **Not tested:** signing in with a real Google or Discord account and a real Telegram bot, because that needs accounts. The server reads the public descriptions of Google, Discord and Microsoft and sends people to the right page. The way back was tested with a small service of our own.
 
+## Several disks, users, and a review
+
+Built on 27 December 2026, the reasons are in [decision 0016](decisions/0016-disks-users-and-review.md).
+
+- **New:** an accent colour of your own, rules for the background, up to four disks with folders for types of files, a page for every user, and a logo that stays in place.
+- **Review:** 5 weak spots in security and 6 other mistakes fixed. The list is in the [changelog](../CHANGELOG.md).
+
+| Checked | Result |
+| --- | --- |
+| Update from the version before, in Docker | Accounts, links, files and settings are kept |
+| Fresh start, in Docker | Works with one disk and with two. A video went to the second disk, a text to the first |
+| Disk taken away | Its files say so, the others can still be downloaded, and new videos go to the first disk |
+| Accent colour | White, black, yellow, grey and blue can be read in both themes |
+| The app | A separate copy started, connected to a server and opened its window with the new check of the account |
+
+181 Rust tests and 33 browser tests pass on Windows, and 106 tests of the server and its parts on Linux.
+
+**Not tested:** two real disks (the tests used two folders and two Docker volumes), a second Windows account that tries to take the place of the app (tested with a pipe that belongs to Windows itself), and Safari and Firefox.
+
 ## Not there yet
 
 - Tailscale Funnel, Cloudflare Tunnel and the direct way with a real public address.

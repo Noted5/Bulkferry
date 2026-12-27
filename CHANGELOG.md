@@ -64,11 +64,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - A way back in: admins get a code from the log of the server, and can make a link for others who lost their password or passkey.
 - Received files open with a click, with previews and downloads, and uploads of others show how far they are.
 - The page and the menu bar of the website can stand on the left, in the middle or on the right, and a note can stand at the bottom.
+- An accent colour of your own for the website, with a colour picker that belongs to BulkShare. Text on it stays readable whatever the choice.
+- The background can stay, change with every visit, change with every page, or run as a slideshow, in order or not.
+- Up to four disks for uploads, and a folder of its own for pictures, videos, music, documents, archives and programs. The server warns when a disk is gone, and the other files go on working.
+- A page for every user: what they use, when they were last here, how they sign in, and their links. Admins can add accounts themselves, rename them, and sign somebody out everywhere.
+- The logo of the website stays in place while a long page scrolls, and fades where the page runs into it.
 - In the app, a click on a link copies it. Panels and buttons have smooth corners like on the website.
 - Results of the seven M0 experiments, the decision notes and the plan.
 
+### Security
+
+- One visitor can have at most 200 requests running at once. Before, a single address could take every connection of the server.
+- An upload or request that sends nothing for a minute ends. Before, it could hold its connection for ever.
+- Long lists of files from strangers are read only after the link, its password and the limit were checked.
+- How long a failed sign-in takes no longer tells whether an account has a password.
+- The app talks only to a background program of the same Windows account. Before, another account on the same computer could have taken its place and seen paths and passwords of links.
+
 ### Fixed
 
+- Names with letters such as Ä or É could not sign in with their password.
+- While somebody uploaded thousands of files, every visitor who watched cost a large part of a processor. Five of them now cost almost nothing.
+- One file that could not be deleted stopped the whole clean-up of the server.
+- After cancelling an upload on the website, the screen did not go to sleep until the page was closed.
+- After connecting the app to another server, unfinished uploads of the old one could come back.
+- Chosen words and marks on the website stayed blue with every accent colour.
 - Passkeys work without entering a name first, and one that never worked no longer locks its owner out.
 - The website no longer jumps when the tab changes.
 - "System" as the own theme was ignored if the admin had chosen a light or dark one.

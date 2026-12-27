@@ -1,6 +1,6 @@
 import { PauseIcon, PlayIcon } from "@hugeicons/core-free-icons";
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react";
-import { createContext, type ReactNode, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { State } from "@/api";
 import { Icon } from "@/components/arc/lib/icons";
 import { motionTokensV2 as motionTokens } from "@/components/arc/lib/motion-tokens";
@@ -8,14 +8,14 @@ import { t } from "@/lang";
 import styles from "./panel.module.css";
 import { smoothRect } from "./smooth";
 
-type Look = Pick<State, "name" | "logo" | "backgrounds" | "slideshow" | "imprint" | "privacy" | "note">;
+type Look = Pick<State, "name" | "logo" | "backgrounds" | "background" | "shuffle" | "slideshow" | "imprint" | "privacy" | "note">;
 
 /** The pictures of the admin, or quiet sheets in the colours of the theme. */
-export function Backdrop({ look, children }: { look?: Look; children: ReactNode }) {
+export function Backdrop({ look, page = "", children }: { look?: Look; page?: string; children: ReactNode }) {
   return (
     <div className={styles.backdrop}>
       {look?.backgrounds.length ? (
-        <Pictures names={look.backgrounds} seconds={look.slideshow} />
+        <Pictures names={look.backgrounds} look={look} page={page} />
       ) : (
         <svg className={styles.picture} viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
           <g transform="rotate(-14 720 450)">
@@ -41,26 +41,75 @@ export function Backdrop({ look, children }: { look?: Look; children: ReactNode 
   );
 }
 
-/** One picture per visit, or one after the other. Whoever wants less movement gets one, and everybody can stop it. */
-function Pictures({ names, seconds }: { names: string[]; seconds: number }) {
+const LAST = "bulkshare.background";
+
+/** The picture for this visit. The browser remembers the last one, so that the next visit shows another. */
+function first(names: string[], look: Look): number {
+  if (look.background === "never") return 0;
+  let last = -1;
+  try {
+    last = names.indexOf(localStorage.getItem(LAST) ?? "");
+  } catch {
+    // Without storage, it starts anew every time.
+  }
+  return after(last, names.length, look.shuffle);
+}
+
+function after(last: number, count: number, shuffle: boolean): number {
+  if (count < 2) return 0;
+  if (!shuffle) return (last + 1) % count;
+  // Any other than the last one
+  const step = last < 0 ? Math.floor(Math.random() * count) : 1 + Math.floor(Math.random() * (count - 1));
+  return (Math.max(last, 0) + step) % count;
+}
+
+/** The pictures of the admin. Whoever wants less movement gets one per visit, and everybody can stop a slideshow. */
+function Pictures({ names, look, page }: { names: string[]; look: Look; page: string }) {
   const reduce = useReducedMotion();
-  const [at, setAt] = useState(() => Math.floor(Math.random() * names.length));
+  const [name, setName] = useState(() => names[first(names, look)]);
   const [stopped, setStopped] = useState(false);
-  const moves = seconds > 0 && names.length > 1 && !reduce;
+  const shown = names.includes(name) ? name : names[0];
+  const moves = look.background === "time" && names.length > 1 && !reduce;
+  const latest = useRef({ names, shown, shuffle: look.shuffle });
+  useEffect(() => {
+    latest.current = { names, shown, shuffle: look.shuffle };
+    try {
+      localStorage.setItem(LAST, shown);
+    } catch {
+      // As above
+    }
+  });
+  const next = useCallback(() => {
+    const { names, shown, shuffle } = latest.current;
+    const wanted = names[after(names.indexOf(shown), names.length, shuffle)];
+    // Loaded before it is shown. Otherwise the change would begin with an empty picture.
+    const picture = new Image();
+    picture.src = address(wanted);
+    picture.decode().then(
+      () => setName(wanted),
+      () => {},
+    );
+  }, []);
   useEffect(() => {
     if (!moves || stopped) return;
-    const timer = setInterval(() => setAt((n) => n + 1), seconds * 1000);
+    const timer = setInterval(() => document.visibilityState === "visible" && next(), look.slideshow * 1000);
     return () => clearInterval(timer);
-  }, [moves, stopped, seconds]);
-  const address = (n: number) => `/api/v1/look/backgrounds/${names[n % names.length]}`;
+  }, [moves, stopped, look.slideshow, next]);
+  const turns = look.background === "page" && !reduce;
+  const before = useRef(page);
+  useEffect(() => {
+    if (before.current === page) return;
+    before.current = page;
+    if (turns) next();
+  }, [page, turns, next]);
   return (
     <>
       {/* The next one lies on top of the last, so there is never a gap between them. */}
       <AnimatePresence>
         <motion.img
-          key={address(at)}
+          key={shown}
           className={styles.picture}
-          src={address(at)}
+          src={address(shown)}
           alt=""
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
@@ -77,20 +126,49 @@ function Pictures({ names, seconds }: { names: string[]; seconds: number }) {
   );
 }
 
+const address = (name: string) => `/api/v1/look/backgrounds/${name}`;
+
+/**
+ * Stays where it is while a long page scrolls. Where the page would run into it, it fades away and takes no clicks.
+ * The browser tells when they meet, so nothing has to be calculated while scrolling.
+ */
 export function Brand({ look, href }: { look?: Look; href?: string }) {
-  if (!look) return null;
+  const place = useRef<HTMLDivElement>(null);
+  const [covered, setCovered] = useState(false);
+  useEffect(() => {
+    const panel = document.querySelector("main .measure-panel");
+    if (!look || !place.current || !panel) return;
+    let observer: IntersectionObserver | undefined;
+    const watch = () => {
+      const own = place.current?.getBoundingClientRect();
+      if (!own) return;
+      const { clientWidth, clientHeight } = document.documentElement;
+      const edges = [own.top, clientWidth - own.right, clientHeight - own.bottom, own.left].map((room) => `${-Math.max(0, Math.floor(room - 6))}px`);
+      observer?.disconnect();
+      observer = new IntersectionObserver(([entry]) => entry && setCovered(entry.isIntersecting), { rootMargin: edges.join(" ") });
+      observer.observe(panel);
+    };
+    watch();
+    addEventListener("resize", watch);
+    return () => {
+      observer?.disconnect();
+      removeEventListener("resize", watch);
+    };
+  }, [look]);
+  // The place of the logo in the page, so that nothing begins below it.
+  if (!look) return <div className={styles.head} />;
   const content = (
     <>
       <img src={look.logo ? `/api/v1/look/logo?v=${look.logo}` : "/icon.svg"} alt="" width="24" height="24" />
       <span>{look.name}</span>
     </>
   );
-  return href ? (
-    <a className={styles.brand} href={href}>
-      {content}
-    </a>
-  ) : (
-    <div className={styles.brand}>{content}</div>
+  return (
+    <div className={styles.head}>
+      <div ref={place} className={styles.brand} data-covered={covered || undefined} inert={covered}>
+        {href ? <a href={href}>{content}</a> : <span>{content}</span>}
+      </div>
+    </div>
   );
 }
 
@@ -126,7 +204,7 @@ export function Panel({ children, sheets = 0, wide = false }: { children: ReactN
             transition={glide}
           />
         ))}
-        <div className={styles.panel}>
+        <div className={`${styles.panel} measure-panel`}>
           <Width value={width}>{children}</Width>
         </div>
       </motion.div>

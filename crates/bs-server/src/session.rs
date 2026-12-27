@@ -66,7 +66,10 @@ pub async fn state(app: S, Anybody(user): Anybody, visitor: Visitor, headers: He
         "accent": settings.accent,
         "logo": crate::pages::logo_version(&app),
         "backgrounds": crate::pages::backgrounds(&app),
-        "slideshow": settings.slideshow,
+        "accent_color": settings.accent_color,
+        "background": settings.change(),
+        "shuffle": settings.shuffle,
+        "slideshow": settings.slideshow.max(5),
         "theme": settings.theme,
         "side": settings.side,
         "note": if settings.show_note { settings.note.as_str() } else { "" },
@@ -152,13 +155,15 @@ pub struct Login {
 
 pub async fn login(app: S, visitor: Visitor, In(login): In<Login>) -> Result<Response> {
     visitor.needs_https()?;
-    let (who, name) = (limit::who(visitor.ip), login.name.trim().to_lowercase());
+    // The database compares names its own way, so it gets them as they were typed. For counting, "Sam" and "sam" are one.
+    let typed = web::line(&login.name, 41);
+    let (who, name) = (limit::who(visitor.ip), typed.to_lowercase());
     app.limits.count(limit::LOGIN, &who)?;
     app.limits.count(limit::LOGIN_NAME, &name)?;
     let found: Option<(String, String, Option<Vec<u8>>, i64)> = sqlx::query_as(
         "SELECT id, password, totp, (SELECT count(*) FROM passkeys WHERE user_id = users.id AND used IS NOT NULL) FROM users WHERE name = ? AND active",
     )
-    .bind(&name)
+    .bind(&typed)
     .fetch_optional(&app.db)
     .await?;
     if !crypt::check_password(&login.password, found.as_ref().map(|user| user.1.as_str())).await {

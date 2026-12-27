@@ -25,6 +25,7 @@ mod shares;
 mod signin;
 mod simple;
 mod stats;
+mod storage;
 mod tidy;
 mod updates;
 mod uploads;
@@ -169,7 +170,8 @@ fn router(app: Arc<App>) -> Router {
         .route("/admin/blocked", get(admin::blocked).post(admin::block))
         .route("/admin/blocked/{id}", delete(admin::unblock))
         .route("/admin/files/{id}/hold", put(admin::hold_back))
-        .route("/admin/users", get(users::list))
+        .route("/admin/users", get(users::list).post(users::add))
+        .route("/admin/users/{id}/sessions", delete(users::sign_out))
         .route("/admin/users/{id}", patch(users::change).delete(users::remove))
         .route("/admin/users/{id}/reset", post(users::reset))
         .route("/admin/providers", get(signin::list).post(signin::add))

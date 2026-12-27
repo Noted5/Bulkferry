@@ -17,10 +17,22 @@ services:
       BULKSHARE_LAN_URL: ${BULKSHARE_LAN_URL:-}
       BULKSHARE_PUBLIC_URL: ${BULKSHARE_PUBLIC_URL:-}
       BULKSHARE_TRUSTED_PROXIES: ${BULKSHARE_TRUSTED_PROXIES:-}
+      # The names of the folders, as the website shows them, and which of the extra ones are in use
+      BULKSHARE_FILES_NAME: ${FILES_FOLDER:-}
+      BULKSHARE_FILES_2: ${FILES_FOLDER_2:+/storage/2}
+      BULKSHARE_FILES_2_NAME: ${FILES_FOLDER_2:-}
+      BULKSHARE_FILES_3: ${FILES_FOLDER_3:+/storage/3}
+      BULKSHARE_FILES_3_NAME: ${FILES_FOLDER_3:-}
+      BULKSHARE_FILES_4: ${FILES_FOLDER_4:+/storage/4}
+      BULKSHARE_FILES_4_NAME: ${FILES_FOLDER_4:-}
     volumes:
       # Choose both places in .env. Without a choice, Docker volumes hold everything.
       - ${APP_FOLDER:+${APP_FOLDER}/}data:/data
       - ${FILES_FOLDER:-files}:/files
+      # More disks. Without a choice, the place of above lies here a second time, and nobody uses it.
+      - ${FILES_FOLDER_2:-${FILES_FOLDER:-files}}:/storage/2
+      - ${FILES_FOLDER_3:-${FILES_FOLDER:-files}}:/storage/3
+      - ${FILES_FOLDER_4:-${FILES_FOLDER:-files}}:/storage/4
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]

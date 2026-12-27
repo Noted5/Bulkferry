@@ -2,3 +2,4 @@
 .copy { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 12px; }
 .copy > :last-child { flex: none; }
 .codes { display: grid; gap: 8px 24px; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); font-size: var(--text-base); }
+.grow { flex: 1 1 0; }

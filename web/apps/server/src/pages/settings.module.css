@@ -38,3 +38,4 @@
 /* As written by whoever made the release */
 .notes { max-height: 420px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-control); padding: var(--space-4); overflow-wrap: anywhere; white-space: pre-wrap; }
 .notes p { min-height: .7em; }
+.folder { display: grid; gap: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-control); padding: var(--space-3) var(--space-4) var(--space-4); }

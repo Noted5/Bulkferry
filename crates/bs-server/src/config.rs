@@ -1,5 +1,6 @@
 //! What differs between machines. It comes from environment variables, everything else is set in the WebUI.
 
+use crate::storage::Place;
 use ipnet::IpNet;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -18,6 +19,8 @@ pub struct Config {
     pub listen: SocketAddr,
     pub data: PathBuf,
     pub files: PathBuf,
+    /// `files` and more disks
+    pub places: Vec<Place>,
     /// Proxies that may tell the address of a visitor and whether the visitor uses HTTPS
     pub proxies: Vec<IpNet>,
     /// These two are locked in the WebUI if they are set here.
@@ -39,6 +42,24 @@ impl Config {
     pub fn read(get: impl Fn(&str) -> Option<String>) -> Result<Self, String> {
         let get = |name: &str| get(name).map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
         let wrong = |name: &str, why: String| format!("{name} is wrong: {why}");
+        let files = get("BULKSHARE_FILES").unwrap_or_else(|| "/files".into());
+        // The names are for people. In a container, the folders outside of it have other ones.
+        let named = |variable: &str, path: &str| get(&format!("{variable}_NAME")).unwrap_or_else(|| path.to_owned());
+        let mut places = vec![Place {
+            id: String::new(),
+            path: files.clone().into(),
+            name: named("BULKSHARE_FILES", &files),
+        }];
+        for number in 2..=9 {
+            let variable = format!("BULKSHARE_FILES_{number}");
+            if let Some(path) = get(&variable) {
+                places.push(Place {
+                    id: number.to_string(),
+                    name: named(&variable, &path),
+                    path: path.into(),
+                });
+            }
+        }
         let listen = get("BULKSHARE_LISTEN").unwrap_or_else(|| "0.0.0.0:8080".into());
         let url = |name, check: fn(&str) -> Result<String, String>| {
             get(name).map(|v| check(&v).map_err(|e| wrong(name, e))).transpose()
@@ -51,7 +72,8 @@ impl Config {
                 )
             })?,
             data: get("BULKSHARE_DATA").unwrap_or_else(|| "/data".into()).into(),
-            files: get("BULKSHARE_FILES").unwrap_or_else(|| "/files".into()).into(),
+            files: files.clone().into(),
+            places,
             proxies: get("BULKSHARE_TRUSTED_PROXIES")
                 .unwrap_or_default()
                 .split(',')

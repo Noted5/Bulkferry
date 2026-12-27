@@ -85,8 +85,12 @@ export type State = {
   version: string;
   name: string;
   accent: string;
+  accent_color: string;
   logo: number | null;
   backgrounds: string[];
+  /** When the next background picture comes */
+  background: "never" | "visit" | "page" | "time";
+  shuffle: boolean;
   slideshow: number;
   theme: "system" | "light" | "dark";
   side: "left" | "center" | "right";

@@ -7,6 +7,7 @@ use crate::error::Result;
 use crate::log::Category;
 use crate::settings::DAY;
 use crate::shares::bytes;
+use crate::storage;
 use crate::users::Admin;
 use axum::Json;
 use bs_client::{Base, Call, Fail, Method, Reply};
@@ -35,6 +36,8 @@ const DUCKDNS_SILENCE: i64 = 30 * MINUTE;
 #[sqlx(rename_all = "snake_case")]
 pub enum Kind {
     Disk,
+    /// A disk with uploads is gone.
+    Folder,
     Reach,
     Certificate,
     Duckdns,
@@ -45,13 +48,14 @@ impl Kind {
     fn patience(self) -> i64 {
         match self {
             Self::Reach | Self::Certificate => 5 * MINUTE,
-            Self::Disk | Self::Duckdns => 0,
+            Self::Disk | Self::Folder | Self::Duckdns => 0,
         }
     }
 
     fn over(self) -> &'static str {
         match self {
             Self::Disk => "There is enough room on the disk again",
+            Self::Folder => "The disk with uploads is back",
             Self::Reach => "The server can be reached from the internet again",
             Self::Certificate => "The certificate is fine again",
             Self::Duckdns => "DuckDNS takes your address again",
@@ -147,7 +151,7 @@ pub async fn round(app: &App, now: i64) -> Result<()> {
         let better = match kind {
             Kind::Reach => health.reach == Reach::Works,
             Kind::Certificate => health.certificate.is_some(),
-            Kind::Disk | Kind::Duckdns => true,
+            Kind::Disk | Kind::Folder | Kind::Duckdns => true,
         };
         if told.is_some() && better {
             let text = format!("The problem lasted {}.", span(now - since));
@@ -333,35 +337,71 @@ fn valid(der: &[u8]) -> Option<(i64, i64)> {
     Some((ms(validity.not_before)?, ms(validity.not_after)?))
 }
 
-async fn disk(app: &App) -> Result<Option<Problem>> {
-    let disk = crate::admin::disk(app).await?;
+/// All disks that hold uploads or get new ones
+async fn disk(app: &App) -> Result<Vec<Problem>> {
+    let used: Vec<String> = sqlx::query_scalar("SELECT DISTINCT place FROM files")
+        .fetch_all(&app.db)
+        .await?;
+    let settings = app.settings();
+    let target = |id: &str| settings.folders.all().any(|at| at.place == id);
+    let disks = storage::disks(app).await?;
+    let mut found = Vec::new();
+    let missing: Vec<&String> = used
+        .iter()
+        .filter(|id| !disks.iter().any(|disk| disk.place == **id))
+        .collect();
+    if !missing.is_empty() {
+        let names = missing.iter().map(|id| {
+            app.place(id)
+                .map_or_else(|| format!("number {id}"), |place| place.name.clone())
+        });
+        let text = format!(
+            "Files on {} cannot be downloaded.",
+            names.collect::<Vec<_>>().join(", ")
+        );
+        let hints = &[
+            "The disk is not connected, or not mounted yet.",
+            "Its line in the file .env was removed or changed. Nothing is lost, it only has to come back.",
+        ];
+        found.push(Problem::new(
+            Kind::Folder,
+            "A disk with uploads is missing",
+            text,
+            hints,
+        ));
+    }
     let known: Option<i64> = sqlx::query_scalar("SELECT since FROM problems WHERE kind = 'disk'")
         .fetch_optional(&app.db)
         .await?;
     // It ends a little later than it starts. Otherwise a disk at the edge would send messages all day.
-    let edge = disk.total / 100 * if known.is_some() { 7 } else { 5 };
-    if disk.usable >= edge {
-        return Ok(None);
+    let part = if known.is_some() { 7 } else { 5 };
+    let full = disks
+        .iter()
+        .filter(|disk| target(&disk.place) && disk.usable < disk.total / 100 * part);
+    if let Some(disk) = full.min_by_key(|disk| disk.usable) {
+        let which = if disks.len() > 1 {
+            format!(" on {}", disk.name)
+        } else {
+            String::new()
+        };
+        let (title, text) = if disk.usable > 0 {
+            let room = bytes(disk.usable);
+            let text = format!("There is room for {room} more{which}. After that, new uploads are refused.");
+            ("The disk is almost full", text)
+        } else {
+            let (free, total) = (bytes(disk.free), bytes(disk.total));
+            (
+                "The disk is full",
+                format!("New uploads{which} are refused. {free} of {total} are free."),
+            )
+        };
+        let hints = &[
+            "Withdraw large links that nobody needs any more, or let links end sooner.",
+            "Something else on this disk may have grown. The section Storage shows how much belongs to links.",
+        ];
+        found.push(Problem::new(Kind::Disk, title, text, hints));
     }
-    let (title, text) = if disk.usable > 0 {
-        let text = format!(
-            "There is room for {} more. After that, new uploads are refused.",
-            bytes(disk.usable)
-        );
-        ("The disk is almost full", text)
-    } else {
-        let text = format!(
-            "New uploads are refused. {} of {} are free.",
-            bytes(disk.free),
-            bytes(disk.total)
-        );
-        ("The disk is full", text)
-    };
-    let hints = &[
-        "Withdraw large links that nobody needs any more, or let links end sooner.",
-        "Something else on this disk may have grown. The section Storage shows how much belongs to links.",
-    ];
-    Ok(Some(Problem::new(Kind::Disk, title, text, hints)))
+    Ok(found)
 }
 
 /// The container for DuckDNS writes down when it last succeeded, in seconds since 1970.

@@ -1,6 +1,7 @@
+import { readdirSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
-import { PASSWORD, signIn, test } from "./server";
+import { PASSWORD, Server, signIn, test } from "./server";
 
 const box = async (page: Page, selector: string) => (await page.locator(selector).first().boundingBox())!;
 const panel = "main [class*=_panel_]";
@@ -126,7 +127,7 @@ test("a lost password comes back, with a link or with the log", async ({ page, b
   const invite = await ready.call("POST", "/admin/invites", {}, cookie).then((answer) => answer.json());
   await ready.call("POST", "/invites/accept", { token: invite.token, name: "Sam", password: PASSWORD });
   await page.goto(`${ready.url}/settings/users`);
-  await page.getByRole("button", { name: "Change Sam" }).click();
+  await page.getByRole("link", { name: "Sam, open" }).click();
   await page.getByRole("button", { name: "Make link" }).click();
   const link = await page.getByText(/\/reset#bsr_/).innerText();
   const sam = await (await browser.newContext()).newPage();
@@ -147,4 +148,145 @@ test("a lost password comes back, with a link or with the log", async ({ page, b
   await alex.getByLabel("New password").fill("found it again");
   await alex.getByRole("button", { name: "Set password and sign in" }).click();
   await expect(alex.getByRole("link", { name: "Settings" })).toBeVisible();
+});
+
+const PICTURE = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+
+test("an accent of one's own, picked without the picker of the system, stays readable", async ({ page, ready }) => {
+  await page.goto(`${ready.url}/settings/appearance`);
+  await page.getByText("Your own", { exact: true }).click();
+  const color = page.getByLabel("Colour value");
+  const accent = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--accent"));
+  await color.fill("#0f9d58");
+  await expect.poll(accent).toBe("rgb(15 157 88)");
+  // With the mouse: the right edge is the purest colour, and half way down it is half as bright.
+  const field = page.getByRole("slider", { name: "Saturation and brightness" }).locator("..");
+  const { width, height } = (await field.boundingBox())!;
+  await field.click({ position: { x: width - 2, y: height / 2 } });
+  await expect(color).toHaveValue(/^#0[0-2][78].4.$/);
+  // Whoever drags beyond the edge stays at the edge.
+  await field.hover({ position: { x: width / 2, y: height / 2 } });
+  await page.mouse.down();
+  await page.mouse.move(5000, 0);
+  await page.mouse.up();
+  await expect(color).toHaveValue(/^#00ff8.$/);
+  // With the keyboard
+  await page.getByRole("slider", { name: "Hue" }).focus();
+  await page.keyboard.press("Home");
+  await expect(color).toHaveValue(/^#f[c-f]0[0-4]0[0-4]$/);
+  // Even the worst choices can be read, in both themes.
+  for (const hex of ["#ffffff", "#000000", "#ffff00", "#7f7f7f", "#1000ff"]) {
+    await color.fill(hex);
+    for (const theme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
+      await page.waitForTimeout(400);
+      const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag22aa"]).analyze();
+      expect.soft(violations.map((v) => `${hex} ${theme} ${v.id} ${v.nodes[0]?.html.slice(0, 120)}`)).toEqual([]);
+    }
+  }
+  await color.fill("#0f9d58");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByRole("button", { name: "Saved" })).toBeVisible();
+  await page.goto(`${ready.url}/s/nothing`);
+  await expect.poll(accent).toContain("157 88");
+});
+
+test("the logo stays in place, and fades where the page runs into it", async ({ page, ready }) => {
+  await page.setViewportSize({ width: 1000, height: 700 });
+  await page.goto(`${ready.url}/settings/appearance`);
+  const logo = page.getByRole("link", { name: "BulkShare", exact: true });
+  await expect(logo).toBeVisible();
+  const before = (await logo.boundingBox())!;
+  await page.evaluate(() => scrollTo(0, 500));
+  await expect(logo).toBeHidden();
+  await page.evaluate(() => scrollTo(0, 0));
+  await expect(logo).toBeVisible();
+  // With room beside the page, it stays while the page scrolls.
+  await page.setViewportSize({ width: 1400, height: 700 });
+  await page.evaluate(() => scrollTo(0, 500));
+  await page.waitForTimeout(400);
+  await expect(logo).toBeVisible();
+  expect((await logo.boundingBox())!.y).toBe(before.y);
+});
+
+test("the background changes as the admin wants", async ({ page, ready }) => {
+  const cookie = (await page.context().cookies()).map((c) => `${c.name}=${c.value}`).join(";");
+  for (let i = 0; i < 3; i++) {
+    const answer = await fetch(`${ready.url}/api/v1/look/backgrounds`, { method: "POST", headers: { cookie, origin: ready.url }, body: PICTURE });
+    expect(answer.status).toBe(200);
+  }
+  const { settings } = await ready.call("GET", "/admin/settings", undefined, cookie).then((answer) => answer.json());
+  const set = (some: object) => ready.call("PUT", "/admin/settings", { ...settings, ...some }, cookie);
+  const shown = () => page.locator("img[class*=_picture_]").last().getAttribute("src");
+  await set({ background: "never" });
+  await page.goto(ready.url);
+  const first = await shown();
+  await page.reload();
+  expect(await shown()).toBe(first);
+
+  await set({ background: "visit", shuffle: false });
+  const seen = [];
+  for (let i = 0; i < 4; i++) {
+    await page.reload();
+    await page.getByRole("heading", { name: "Share files" }).waitFor();
+    seen.push(await shown());
+  }
+  expect(new Set(seen.slice(0, 3)).size).toBe(3);
+  expect(seen[3]).toBe(seen[0]);
+
+  await set({ background: "page", shuffle: true });
+  await page.reload();
+  const before = await shown();
+  await page.getByRole("link", { name: "Links" }).click();
+  await expect.poll(shown).not.toBe(before);
+});
+
+test("users are added, found and managed by admins only", async ({ page, browser, ready }) => {
+  await page.goto(`${ready.url}/settings/users`);
+  await page.getByRole("button", { name: "Add user" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name").fill("Sam");
+  await dialog.getByRole("textbox", { name: "Password" }).fill(PASSWORD);
+  await dialog.getByRole("button", { name: "Add user" }).click();
+  await expect(dialog).toHaveCount(0);
+  const sam = await (await browser.newContext()).newPage();
+  await signIn(sam, ready.url, "Sam");
+  await sam.goto(`${ready.url}/settings/users`);
+  await expect(sam.getByRole("heading", { name: "There is no page here" })).toBeVisible();
+
+  await page.reload();
+  await page.getByRole("link", { name: "Sam, open" }).click();
+  await expect(page.getByText("1 browser is signed in")).toBeVisible();
+  await page.getByLabel("Name").fill("Samira");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByRole("heading", { name: "Samira" })).toBeVisible();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.waitForTimeout(600);
+  await page.getByRole("group", { name: "Sign out everywhere?" }).getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByText("0 browsers are signed in")).toBeVisible();
+  await sam.goto(ready.url);
+  await expect(sam.getByRole("heading", { name: "Sign in" })).toBeVisible();
+});
+
+test("videos go to a disk of their own", async ({ browser }) => {
+  const server = new Server();
+  await server.start({ BULKSHARE_FILES_2: `${server.folder}/two`, BULKSHARE_FILES_2_NAME: "/mnt/large" });
+  await server.call("POST", "/setup", { code: server.code, name: "Alex", password: PASSWORD });
+  const page = await (await browser.newContext()).newPage();
+  await signIn(page, server.url);
+  await page.goto(`${server.url}/settings/storage`);
+  await expect(page.getByText("/mnt/large").first()).toBeVisible();
+  await page.getByRole("button", { name: "Videos" }).click();
+  const videos = page.getByRole("group", { name: "Videos" });
+  await videos.getByRole("combobox", { name: "Disk" }).click();
+  await page.getByRole("option", { name: "/mnt/large" }).click();
+  await expect(videos.getByLabel("Folder on it")).toHaveValue("Videos");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByRole("button", { name: "Saved" })).toBeVisible();
+  await page.goto(server.url);
+  await page.locator("input[type=file]").first().setInputFiles([{ name: "film.mp4", mimeType: "video/mp4", buffer: Buffer.from("film") }]);
+  await page.getByRole("button", { name: "Create link" }).click();
+  await expect(page.getByRole("heading", { name: "Your link is ready" })).toBeVisible();
+  expect(readdirSync(`${server.folder}/two/Videos`)).toHaveLength(1);
+  await server.kill();
 });

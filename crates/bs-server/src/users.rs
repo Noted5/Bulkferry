@@ -76,6 +76,14 @@ struct Row {
     scopes: String,
 }
 
+/// A session, and when it was used last
+#[derive(sqlx::FromRow)]
+struct Seen {
+    #[sqlx(flatten)]
+    row: Row,
+    used: i64,
+}
+
 impl User {
     /// Admin rights only count in the WebUI, never for an API key.
     pub fn is_admin(&self) -> bool {
@@ -181,15 +189,30 @@ impl User {
         };
         let hash = crypt::fingerprint(token);
         let sql = format!(
-            "SELECT {COLUMNS}, s.confirmed, '' AS scopes FROM sessions s JOIN users u ON u.id = s.user_id
+            "SELECT {COLUMNS}, s.confirmed, '' AS scopes, s.used FROM sessions s JOIN users u ON u.id = s.user_id
              WHERE s.hash = ? AND u.active AND s.expires > ?"
         );
-        let row: Option<Row> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        let row: Option<Seen> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(&hash)
             .bind(now)
             .fetch_optional(&app.db)
             .await?;
-        let Some(row) = row else { return Ok(None) };
+        let Some(Seen { row, used }) = row else {
+            return Ok(None);
+        };
+        // Every quarter of an hour is enough to know when somebody was here.
+        if used < now - 15 * 60_000 {
+            sqlx::query("UPDATE sessions SET used = ? WHERE hash = ?")
+                .bind(now)
+                .bind(&hash)
+                .execute(&app.db)
+                .await?;
+            sqlx::query("UPDATE users SET seen = ? WHERE id = ?")
+                .bind(now)
+                .bind(&row.id)
+                .execute(&app.db)
+                .await?;
+        }
         // A cookie comes along by itself, also when another page sends the request. The guard compared the origin,
         // so here it only has to be there.
         if web::changes_something(&parts.method) && !parts.headers.contains_key(header::ORIGIN) {
@@ -332,6 +355,12 @@ struct Listed {
     shares: i64,
     authenticator: bool,
     passkeys: i64,
+    password: bool,
+    services: i64,
+    computers: i64,
+    /// Where this person is signed in on the website
+    sessions: i64,
+    seen: Option<i64>,
 }
 
 pub async fn list(app: S, _: Admin) -> Result<Json<Value>> {
@@ -340,9 +369,13 @@ pub async fn list(app: S, _: Admin) -> Result<Json<Value>> {
                 coalesce((SELECT sum(size) FROM shares WHERE owner = u.id AND deleted IS NULL), 0) AS used,
                 (SELECT count(*) FROM shares WHERE owner = u.id AND deleted IS NULL) AS shares,
                 u.totp IS NOT NULL AS authenticator,
-                (SELECT count(*) FROM passkeys WHERE user_id = u.id) AS passkeys
+                (SELECT count(*) FROM passkeys WHERE user_id = u.id) AS passkeys, u.password <> '' AS password,
+                (SELECT count(*) FROM identities WHERE user_id = u.id) AS services,
+                (SELECT count(*) FROM devices WHERE user_id = u.id) AS computers,
+                (SELECT count(*) FROM sessions WHERE user_id = u.id AND expires > ?) AS sessions, u.seen
          FROM users u ORDER BY u.name",
     )
+    .bind(now_ms())
     .fetch_all(&app.db)
     .await?;
     Ok(Json(json!({ "users": users })))
@@ -360,6 +393,7 @@ struct Before {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Change {
+    name: Option<String>,
     role: Option<Role>,
     active: Option<bool>,
     #[serde(default, deserialize_with = "given")]
@@ -410,10 +444,21 @@ pub async fn change(
         lifetime_limit: change.lifetime_limit.unwrap_or(limits.lifetime_limit),
     };
     own.check()?;
+    let new_name = change.name.as_deref().map(check_name).transpose()?;
+    let new_name = new_name.unwrap_or_else(|| name.clone());
+    let taken: i64 = sqlx::query_scalar("SELECT count(*) FROM users WHERE name = ? AND id <> ?")
+        .bind(&new_name)
+        .bind(&id)
+        .fetch_one(&mut *tx)
+        .await?;
+    if taken > 0 {
+        return Err(Fail::conflict("name_taken", "This name is taken. Choose another one"));
+    }
     let (new_role, new_active) = (change.role.unwrap_or(role), change.active.unwrap_or(active));
     sqlx::query(
-        "UPDATE users SET role = ?, active = ?, storage_limit = ?, share_limit = ?, lifetime_limit = ? WHERE id = ?",
+        "UPDATE users SET name = ?, role = ?, active = ?, storage_limit = ?, share_limit = ?, lifetime_limit = ? WHERE id = ?",
     )
+    .bind(&new_name)
     .bind(new_role)
     .bind(new_active)
     .bind(own.storage_limit)
@@ -432,6 +477,9 @@ pub async fn change(
     tx.commit().await?;
     app.devices.tell_all();
     let mut changes = Vec::new();
+    if name != new_name {
+        changes.push(format!("name: {new_name}"));
+    }
     if role != new_role {
         changes.push(format!("role: {new_role:?}"));
     }
@@ -489,6 +537,53 @@ pub async fn remove(app: S, Admin(admin): Admin, visitor: Visitor, Path(id): Pat
         &format!("{} shares withdrawn", shares.len()),
     )
     .await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct New {
+    name: String,
+    password: String,
+    #[serde(default = "user")]
+    role: Role,
+    #[serde(default)]
+    limits: Own,
+}
+
+/// An account without an invitation, for example for somebody who sits next to the admin
+pub async fn add(app: S, Admin(admin): Admin, visitor: Visitor, In(new): In<New>) -> Result<Json<Value>> {
+    visitor.needs_https()?;
+    admin.confirmed()?;
+    new.limits.check()?;
+    let name = check_name(&new.name)?;
+    check_new_password(&new.password)?;
+    let password = crypt::hash_password(&new.password).await;
+    let mut tx = db::write(&app.db).await?;
+    let id = create(&mut tx, &name, new.role, &password, new.limits).await?;
+    tx.commit().await?;
+    app.audit(&admin, &visitor, "user.add", &name, &format!("{:?}", new.role))
+        .await?;
+    Ok(Json(json!({ "id": id })))
+}
+
+/// Ends every session of somebody, for example after they lost a laptop. Computers with the app stay connected.
+pub async fn sign_out(app: S, Admin(admin): Admin, visitor: Visitor, Path(id): Path<String>) -> Result<Json<Value>> {
+    admin.confirmed()?;
+    let name: Option<String> = sqlx::query_scalar("SELECT name FROM users WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&app.db)
+        .await?;
+    let name = name.ok_or_else(Fail::not_found)?;
+    let done = sqlx::query("DELETE FROM sessions WHERE user_id = ?")
+        .bind(&id)
+        .execute(&app.db)
+        .await?;
+    let ended = format!(
+        "{} ended",
+        crate::shares::count(done.rows_affected() as usize, "session")
+    );
+    app.audit(&admin, &visitor, "user.sign_out", &name, &ended).await?;
     Ok(Json(json!({ "ok": true })))
 }
 

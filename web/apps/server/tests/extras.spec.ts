@@ -189,8 +189,8 @@ test("the look, legal texts and statistics", async ({ page, browser, ready }) =>
     await expect(page.getByRole("button", { name: `Remove picture ${i + 1}` })).toBeVisible();
   }
   await page.getByRole("radio", { name: "Dark" }).or(page.getByRole("button", { name: "Dark" })).first().click();
-  await page.getByRole("combobox", { name: "Change the picture" }).click();
-  await page.getByRole("option", { name: "Every 10 seconds" }).click();
+  await page.getByRole("radio", { name: /Slideshow/ }).click();
+  await page.getByRole("spinbutton", { name: "Next picture after" }).fill("5");
   await page.getByRole("button", { name: "Save changes" }).click();
   await expect(page.getByRole("button", { name: "Saved" })).toBeVisible();
   await page.goto(`${ready.url}/settings/legal`);
