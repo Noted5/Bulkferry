@@ -40,8 +40,28 @@
 - Whoever sends from the website could have claimed another name.
 - Outside of Windows, a second start took over from the running app instead of noticing it.
 
+## Extra features
+
+Built on 27 December 2026: messages to other services (F11), uploads from ShareX (F21), warnings about the server (F51) and the notice about new versions (F52). The reasons behind them are in [decision 0014](decisions/0014-messages-and-health.md).
+
+![Health with a warning, the list of services, and adding one](images/messages-and-health.png)
+
+| Checked in Docker | Result |
+| --- | --- |
+| Relay switched off | Warning on the website and to a webhook 5 to 6 minutes later, with the likely reasons. After switching it on, "can be reached again" within a minute |
+| Relay on for the first time | "Works" about half a minute after the start, with the end date of the certificate |
+| DuckDNS container | Writes down each success where the server can read it. A small replacement took the place of DuckDNS |
+| Question to GitHub from the empty image | Works, so the certificates in the image are fine. There is no release yet, so the notice itself was tested with a replacement for GitHub |
+| Measured speed | 8.4 MB per second for two visitors with 4.2 each, while a third one at home downloaded faster and did not count |
+
+By tests: messages without secrets, private addresses refused without the extra yes, waiting while a service or the internet is down, an old certificate, a full disk, one message per problem and per version, and an upload in one request that breaks off.
+
+After the extra features, 169 Rust tests and 22 browser tests pass on Windows. The tests of the server and of the way to it also pass on Linux.
+
+**Not tested:** the real Discord, Slack, ntfy and Gotify, and the ShareX program. The messages follow the documentation of the services. The file for ShareX follows its documentation and source code, and a test sends exactly the request that it describes.
+
 ## Not there yet
 
-- F11 messages to Discord, ntfy and others, ShareX, F51 warnings about the server, and F52 update notices. The watch over the tunnel and the measured upload speed belong to F51.
+- The real relay at Oracle and the real home server.
 - The setup of the website does not explain the ways to the internet one by one. The guide does.
 - The app on Linux and macOS cannot store the key yet. That comes with M6 and M7.

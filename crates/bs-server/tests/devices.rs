@@ -251,7 +251,14 @@ async fn files_from_the_website_to_a_computer() {
         assert!(start.elapsed() < Duration::from_secs(5), "the files stay on the server");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    assert_eq!(upload.get(&details).await.status, 401, "the token ends with the files");
+    // The files go first, the record a moment later.
+    while upload.get(&details).await.status != 401 {
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "the token ends with the files"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     assert_eq!(admin.get(&details).await.ok()["offer"], "taken");
     assert!(
         news(&device, Some(&state["version"]), true).await.ok()["offers"]

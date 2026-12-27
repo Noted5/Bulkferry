@@ -4,6 +4,15 @@ use ipnet::IpNet;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
+/// How the internet gets here. The compose files say it, so that warnings can name the likely reasons.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    Relay,
+    Direct,
+    Cloudflare,
+    Tailscale,
+}
+
 #[derive(Clone, Debug)]
 pub struct Config {
     pub listen: SocketAddr,
@@ -14,6 +23,11 @@ pub struct Config {
     /// These two are locked in the WebUI if they are set here.
     pub public_url: Option<String>,
     pub lan_url: Option<String>,
+    pub way: Option<Way>,
+    /// A folder where other containers write down how they are
+    pub status: Option<PathBuf>,
+    /// Where to ask for new versions
+    pub releases: String,
 }
 
 impl Config {
@@ -53,6 +67,20 @@ impl Config {
                 .collect::<Result<_, _>>()?,
             public_url: url("BULKSHARE_PUBLIC_URL", public_url)?,
             lan_url: url("BULKSHARE_LAN_URL", lan_url)?,
+            way: get("BULKSHARE_WAY")
+                .map(|way| match way.as_str() {
+                    "relay" => Ok(Way::Relay),
+                    "direct" => Ok(Way::Direct),
+                    "cloudflare" => Ok(Way::Cloudflare),
+                    "tailscale" => Ok(Way::Tailscale),
+                    _ => Err(wrong(
+                        "BULKSHARE_WAY",
+                        format!("{way} is not one of relay, direct, cloudflare and tailscale"),
+                    )),
+                })
+                .transpose()?,
+            status: get("BULKSHARE_STATUS").map(Into::into),
+            releases: get("BULKSHARE_RELEASES").unwrap_or_else(|| crate::updates::RELEASES.into()),
         })
     }
 }

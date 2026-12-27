@@ -12,6 +12,7 @@ services:
   bulkshare:
     extends: { file: compose.yml, service: bulkshare }
     environment:
+      BULKSHARE_WAY: cloudflare
       BULKSHARE_PUBLIC_URL: https://${SHARE_DOMAIN:?Add SHARE_DOMAIN to .env}
       BULKSHARE_TRUSTED_PROXIES: 172.30.50.200
     networks: [web]

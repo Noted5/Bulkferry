@@ -6,6 +6,9 @@
 .tab > :not(.active) { position: relative; z-index: 1; }
 .active { position: absolute; z-index: 0; inset: 0; border-radius: inherit; background: var(--surface-muted); }
 
+/* Something for the admin to look at, at the corner of the picture */
+.news { position: absolute; top: -20px; left: calc(50% + 7px); width: 9px; height: 9px; border-radius: 50%; background: var(--warning); box-shadow: 0 0 0 2px var(--surface-raised); }
+
 /* The dock is low as well, but round like a panel. */
 @supports (corner-shape: superellipse(1.74)) {
   .dock { --smooth: 1.37; --corner: superellipse(1.56); }

@@ -4,7 +4,7 @@ What gets built, in which order, and how we know a step is finished. The full sp
 
 ## Where we are
 
-**The core of M5 is built:** the app makes links on a server, uses the home address first, and takes files from the website. It was tested on one PC, also with a rebuilt relay. The real relay is still open, and so are the extra features F11, F21 (ShareX), F51 and F52. See the [results of M5](m5-results.md).
+**M5 is built:** the app makes links on a server, uses the home address first, and takes files from the website. It was tested on one PC, also with a rebuilt relay. Its extra features are built too: messages to Discord, Slack, ntfy, Gotify and webhooks (F11), uploads from ShareX (F21), warnings about the server (F51) and the notice about new versions (F52). The real relay is still open. See the [results of M5](m5-results.md).
 
 **M4, the website, is built.** Setup, upload, the live page for visitors, links, account and settings work in Chrome on desktop and phone sizes. See the [results of M4](m4-results.md). Its extra features are built too: links for receiving files (F1), QR codes (F4), previews (F6), editing (F7), pasting (F8), statistics (F13), themes and slideshow (F22), legal pages (F24), link cards (F46) and file versions (F48).
 

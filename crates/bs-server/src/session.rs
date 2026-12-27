@@ -33,10 +33,12 @@ pub async fn start(app: &App, visitor: &Visitor, user: &str) -> Result<Response>
     Ok((cookie, Json(json!({ "ok": true }))).into_response())
 }
 
-pub async fn state(app: S, Anybody(user): Anybody, visitor: Visitor) -> Json<Value> {
+pub async fn state(app: S, Anybody(user): Anybody, visitor: Visitor) -> Result<Json<Value>> {
     let settings = app.settings();
+    let admin = user.as_ref().is_some_and(|user| user.role == Role::Admin);
+    let update = admin && crate::updates::newer(&app).await?.is_some();
     let passkeys = crate::passkeys::relying_party(&app, &visitor).is_ok();
-    Json(json!({
+    Ok(Json(json!({
         "setup_needed": app.setup_code.lock().unwrap().is_some(),
         "user": user.map(|user| json!({ "id": user.id, "name": user.name, "role": user.role, "limits": {
             "storage_limit": user.storage_limit, "share_limit": user.share_limit, "lifetime_limit": user.lifetime_limit
@@ -59,7 +61,9 @@ pub async fn state(app: S, Anybody(user): Anybody, visitor: Visitor) -> Json<Val
         "default_lifetime": settings.default_lifetime,
         "max_lifetime": settings.max_lifetime,
         "max_share_size": settings.max_share_size,
-    }))
+        // Something for the admin to look at
+        "news": if admin { app.health.lock().unwrap().problems.len() + usize::from(update) } else { 0 },
+    })))
 }
 
 #[derive(Deserialize)]

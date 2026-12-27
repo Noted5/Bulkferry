@@ -1,6 +1,7 @@
 //! Shares: reserve, show, change, withdraw.
 
 use crate::app::{App, S};
+use crate::channels::Event;
 use crate::crypt;
 use crate::db;
 use crate::devices::{self, Offer};
@@ -15,7 +16,7 @@ use axum::Json;
 use axum::extract::{FromRequestParts, Path, Query};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
-use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse as _, Response};
 use bs_core::filename::SafePath;
 use bs_core::now_ms;
@@ -314,7 +315,7 @@ pub async fn hash_share_password(password: Option<&str>) -> Result<Option<String
 }
 
 /// Somebody who may upload here. Decided before the list of files is read, which can be long.
-pub struct Uploader(Option<User>);
+pub struct Uploader(pub Option<User>);
 
 impl FromRequestParts<Arc<App>> for Uploader {
     type Rejection = Fail;
@@ -692,7 +693,7 @@ pub async fn events(
     app: S,
     Path(slug): Path<String>,
     headers: HeaderMap,
-) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>> {
+) -> Result<Sse<impl Stream<Item = Result<SseEvent, Infallible>>>> {
     let share = Share::by_slug(&app, &slug).await?;
     share.check_unlocked(&app, &headers)?;
     let changed = app.hub.watch(&share.id);
@@ -733,7 +734,7 @@ pub async fn events(
                     }
                 };
                 if view != last {
-                    let event = Event::default().event(name).data(view.to_string());
+                    let event = SseEvent::default().event(name).data(view.to_string());
                     last = view;
                     return Some((Ok(event), (changed, last, over)));
                 }
@@ -1067,28 +1068,53 @@ pub async fn complete(
     if files.is_empty() {
         return answer(&app, &visitor, user.as_ref(), &share).await;
     }
-    if !app.hub.close(&id) {
+    conclude(&app, &share, &files, &visitor).await?;
+    answer(&app, &visitor, user.as_ref(), &Share::by_id(&app, &id).await?).await
+}
+
+/// Checks that everything arrived, and lets the link work.
+pub async fn conclude(app: &App, share: &Share, files: &[File], visitor: &Visitor) -> Result<()> {
+    if !app.hub.close(&share.id) {
         return Err(Fail::conflict(
             "still_arriving",
             "Some parts are still arriving. Finish them first",
         ));
     }
-    let result = finish(&app, &share, &files).await;
-    app.hub.reopen(&id);
+    let result = finish(app, share, files).await;
+    app.hub.reopen(&share.id);
     result?;
     let size = files.iter().map(|file| file.size).sum();
-    crate::stats::count(&app, "uploads", 1).await?;
-    crate::stats::count(&app, "received", size).await?;
-    app.hub.changed(&id);
+    crate::stats::count(app, "uploads", 1).await?;
+    crate::stats::count(app, "received", size).await?;
+    app.hub.changed(&share.id);
     if let Some(device) = &share.device_id {
         app.devices.tell(device);
     }
     app.log(Category::Upload, format!("Upload finished: {}", bytes(size)))
-        .share(&id)
+        .share(&share.id)
         .user(share.owner.as_deref())
         .ip(visitor.ip)
         .await;
-    answer(&app, &visitor, user.as_ref(), &Share::by_id(&app, &id).await?).await
+    if share.status == Status::Uploading && share.offer.is_none() {
+        let owner: Option<String> = sqlx::query_scalar("SELECT name FROM users WHERE id = ?")
+            .bind(&share.owner)
+            .fetch_optional(&app.db)
+            .await?;
+        let owner = owner.unwrap_or_else(|| "Somebody without an account".into());
+        let what = format!("{}, {}", count(files.len(), "file"), bytes(size));
+        if share.request_id.is_some() {
+            app.tell(
+                Event::Received,
+                "New files have arrived",
+                &format!("{owner} received {what}."),
+            )
+            .await;
+        } else {
+            app.tell(Event::Link, "A new link is ready", &format!("{owner} shared {what}."))
+                .await;
+        }
+    }
+    Ok(())
 }
 
 async fn finish(app: &App, share: &Share, files: &[File]) -> Result<()> {

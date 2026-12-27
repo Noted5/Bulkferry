@@ -97,6 +97,8 @@ export type State = {
   default_lifetime: number | null;
   max_lifetime: number | null;
   max_share_size: number | null;
+  /** How many things an admin should look at */
+  news: number;
 };
 
 export type Limits = { storage_limit: number | null; share_limit: number | null; lifetime_limit: number | null };

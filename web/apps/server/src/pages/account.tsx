@@ -291,7 +291,28 @@ const SCOPES = [
   ["manage", "account.keyManage"],
 ] as const;
 
+/** Everything ShareX needs to send screenshots here. The file is made in the browser, so the key goes nowhere else. */
+function saveForShareX(name: string, key: string) {
+  const uploader = {
+    Version: "15.0.0",
+    Name: name,
+    DestinationType: "ImageUploader, TextUploader, FileUploader",
+    RequestMethod: "POST",
+    RequestURL: `${location.origin}/api/v1/files`,
+    Parameters: { name: "{filename}" },
+    Headers: { Authorization: `Bearer ${key}` },
+    Body: "Binary",
+    URL: "{json:url}",
+    DeletionURL: "{json:manage}",
+    ErrorMessage: "{json:error.message}",
+  };
+  const file = URL.createObjectURL(new Blob([JSON.stringify(uploader, null, 2)], { type: "application/json" }));
+  Object.assign(document.createElement("a"), { href: file, download: "BulkShare.sxcu" }).click();
+  setTimeout(() => URL.revokeObjectURL(file), 10_000);
+}
+
 function AddKey({ onDone }: { onDone: () => void }) {
+  const { state } = useServer();
   const [name, setName] = useState("");
   const [scopes, setScopes] = useState<string[]>(["upload"]);
   const [key, setKey] = useState("");
@@ -310,6 +331,17 @@ function AddKey({ onDone }: { onDone: () => void }) {
           <code className="wrap">{key}</code>
           <CopyButton value={key} label={t("common.copy")} />
         </div>
+        {scopes.includes("upload") && (
+          <div className="section">
+            <div className="lines">
+              <span>{t("account.sharex")}</span>
+              <p className="quiet small">{t("account.sharexHint")}</p>
+            </div>
+            <Button variant="secondary" onClick={() => saveForShareX(state.name, key)}>
+              {t("account.sharexSave")}
+            </Button>
+          </div>
+        )}
       </div>
     );
   }

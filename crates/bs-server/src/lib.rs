@@ -4,6 +4,7 @@ mod account;
 mod admin;
 mod app;
 pub mod backup;
+mod channels;
 pub mod config;
 pub mod crypt;
 pub mod db;
@@ -11,6 +12,7 @@ mod devices;
 mod downloads;
 mod edit;
 mod error;
+pub mod health;
 mod hub;
 mod limit;
 mod log;
@@ -20,8 +22,10 @@ mod requests;
 pub mod session;
 mod settings;
 mod shares;
+mod simple;
 mod stats;
 mod tidy;
+mod updates;
 mod uploads;
 mod users;
 mod web;
@@ -124,6 +128,7 @@ fn router(app: Arc<App>) -> Router {
             "/requests/{id}/shares",
             post(requests::send).layer(DefaultBodyLimit::max(16 << 20)),
         )
+        .route("/files", post(simple::upload))
         .route("/uploads/{file}", get(uploads::stored))
         .route("/uploads/{file}/thumb", put(uploads::thumb))
         .route("/uploads/{file}/parts/{n}", put(uploads::part))
@@ -143,6 +148,11 @@ fn router(app: Arc<App>) -> Router {
         .route("/admin/settings", get(admin::settings).put(admin::save_settings))
         .route("/admin/storage", get(admin::storage))
         .route("/admin/statistics", get(stats::show))
+        .route("/admin/health", get(health::show))
+        .route("/admin/updates", post(updates::check_now))
+        .route("/admin/channels", get(channels::list).post(channels::add))
+        .route("/admin/channels/{id}", patch(channels::change).delete(channels::remove))
+        .route("/admin/channels/{id}/test", post(channels::test))
         .route("/admin/logs", get(admin::logs))
         .route("/admin/logs/live", get(admin::live_logs))
         .route("/admin/logs/export", get(admin::export_logs))
@@ -174,7 +184,7 @@ fn router(app: Arc<App>) -> Router {
 
 async fn health(State(app): State<Arc<App>>) -> Result<Json<Value>, Fail> {
     sqlx::query("SELECT 1").execute(&app.db).await?;
-    Ok(Json(json!({ "ok": true, "version": bs_core::VERSION })))
+    Ok(Json(json!({ "ok": true, "version": bs_core::VERSION, "run": app.run })))
 }
 
 pub struct Server {
@@ -211,9 +221,16 @@ impl Server {
 }
 
 async fn run(app: Arc<App>, listener: TcpListener) {
-    let tidy = tokio::spawn({
+    let helpers = tokio::spawn({
         let app = app.clone();
-        async move { tidy::run(&app).await }
+        async move {
+            tokio::join!(
+                tidy::run(&app),
+                channels::run(&app),
+                health::run(&app),
+                health::measure(&app)
+            )
+        }
     });
     let router = router(app.clone());
     let graceful = GracefulShutdown::new();
@@ -247,7 +264,7 @@ async fn run(app: Arc<App>, listener: TcpListener) {
     }
     drop(listener);
     _ = tokio::time::timeout(LAST_ANSWERS, graceful.shutdown()).await;
-    _ = tidy.await;
+    _ = helpers.await;
     app.log(Category::System, "The server stops").await;
     app.db.close().await;
 }

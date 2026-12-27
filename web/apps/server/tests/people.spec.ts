@@ -158,7 +158,7 @@ test("every page can be read by everybody and fits every screen", async ({ page,
   await choose(page, file("a rather long name of a file that somebody wrote without thinking of phones.pdf", 5000));
   await page.getByRole("button", { name: "Create link" }).click();
   const link = new URL((await page.locator('a[href*="/s/"]').getAttribute("href"))!).pathname;
-  const sections = ["appearance", "access", "limits", "storage", "statistics", "network", "security", "users", "logs", "backup", "legal", "about"];
+  const sections = ["appearance", "access", "limits", "storage", "statistics", "health", "channels", "network", "security", "users", "logs", "backup", "legal", "about"];
   const share = await page.request.get(`${ready.url}/api/v1/shares`).then((answer) => answer.json());
   const request = await ready.call("POST", "/requests", { title: "Photos of the party" }, (await page.context().cookies()).map((c) => `${c.name}=${c.value}`).join(";")).then((answer) => answer.json());
   for (const path of ["/", "/links", `/links/${share.shares[0].id}`, "/links/requests", new URL(request.url).pathname, "/legal/imprint", "/account", "/settings", ...sections.map((name) => `/settings/${name}`), link, "/s/nothing", "/nonsense"]) {

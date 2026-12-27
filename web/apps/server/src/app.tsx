@@ -150,7 +150,14 @@ function Dock({ at }: { at: number }) {
               />
             )}
             <Icon icon={tab.icon} size={20} />
-            <span>{t(tab.text)}</span>
+            <span>
+              {t(tab.text)}
+              {tab.path === "/settings" && state.news > 0 && (
+                <span className={styles.news}>
+                  <span className="hidden">, {t("dock.news", { n: state.news })}</span>
+                </span>
+              )}
+            </span>
           </a>
         );
       })}

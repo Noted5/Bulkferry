@@ -179,5 +179,6 @@ You need the whole repository on the home server now, not only `relay/home`.
 - Visitors download at your **home upload speed**.
 - Oracle's free allowance has a monthly limit for outgoing traffic. It was 10 TB in December 2026.
 - Sign in to Oracle about once a month. Accounts left idle for 30 days may be suspended.
+- BulkShare Server looks at this way once a minute. If it is down for more than 5 minutes, the website shows it under Settings, Health, and sends a message if you have set that up.
 - Update the relay now and then: `sudo apt update && sudo apt upgrade -y`.
 - If the server disappears, repeat steps 3 to 5 and change the IP address in DNS and in `.env`. Files and links are not affected.

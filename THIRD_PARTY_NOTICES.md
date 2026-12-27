@@ -27,7 +27,9 @@ The libraries that BulkShare uses directly:
 | axum, tower, futures-util | The server | MIT, and MIT or Apache-2.0 |
 | sqlx, SQLite | Database of the server | MIT or Apache-2.0, and public domain |
 | argon2 | Hashes of passwords | MIT or Apache-2.0 |
+| x509-cert | Reads when a certificate ends | Apache-2.0 or MIT |
 | webauthn-rs | Passkeys | MPL-2.0, used unchanged. Its source is at https://github.com/kanidm/webauthn-rs |
+| ca-certificates of Alpine, only in the Docker image | Certificate authorities of Mozilla | MPL-2.0 and MIT |
 | crc32fast, fs4, ipnet | Checksums, free space and networks | MIT or Apache-2.0 |
 | React, Motion, Radix UI, get-nonce | The website of the server | MIT |
 | [Arc UI](https://uiarc.dev) v2, free components only | Look and controls of the website. The files are in `web/packages/ui/src/components/arc` | MIT |

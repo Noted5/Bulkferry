@@ -82,6 +82,8 @@ pub struct Settings {
     pub version_days: u16,
     pub log_days: u16,
     pub log_addresses: bool,
+    /// Ask GitHub once a day for a new version
+    pub update_check: bool,
 }
 
 impl Default for Settings {
@@ -107,6 +109,7 @@ impl Default for Settings {
             version_days: 7,
             log_days: 30,
             log_addresses: true,
+            update_check: true,
         }
     }
 }

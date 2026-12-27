@@ -3,17 +3,19 @@ use crate::crypt::{self, Key};
 use crate::db::{self, Db};
 use crate::devices::Presence;
 use crate::error::Result;
+use crate::health::{Health, Meter};
 use crate::hub::Hub;
 use crate::limit::Limits;
 use crate::log::{Category, Entry};
 use crate::passkeys::Pending;
 use crate::settings::Settings;
 use crate::web::Visitor;
+use bs_client::Http;
 use ipnet::IpNet;
 use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use tokio::sync::{Notify, broadcast};
 use tokio_util::sync::CancellationToken;
 
@@ -35,6 +37,14 @@ pub struct App {
     /// Only one new share at a time, so two cannot take the same free space.
     pub reserving: tokio::sync::Mutex<()>,
     pub tidy: Notify,
+    /// A message waits to be sent.
+    pub outbox: Notify,
+    pub health: Mutex<Health>,
+    pub meter: Meter,
+    /// Differs with every start. It shows that an address really leads here.
+    pub run: String,
+    /// For questions to other servers. Tests put one here that knows their certificates.
+    pub http: OnceLock<Http>,
     pub stop: CancellationToken,
     restart: AtomicBool,
 }
@@ -84,6 +94,11 @@ impl App {
             pending: Pending::default(),
             reserving: tokio::sync::Mutex::new(()),
             tidy: Notify::new(),
+            outbox: Notify::new(),
+            health: Mutex::default(),
+            meter: Meter::default(),
+            run: crypt::id(),
+            http: OnceLock::new(),
             stop: CancellationToken::new(),
             restart: AtomicBool::new(false),
             config,
@@ -151,6 +166,15 @@ impl App {
     /// Entries for the log start here: `app.log(Category::Share, "...").share(&id).await`.
     pub fn log(&self, category: Category, message: impl Into<String>) -> crate::log::Draft<'_> {
         crate::log::Draft::new(self, category, message.into())
+    }
+
+    /// Made when it is first needed, because it reads the certificates of the system.
+    pub fn http(&self) -> Result<Http, bs_client::Fail> {
+        if let Some(http) = self.http.get() {
+            return Ok(http.clone());
+        }
+        let http = Http::new()?;
+        Ok(self.http.get_or_init(|| http).clone())
     }
 
     /// Ends the server and starts it again inside the same process.

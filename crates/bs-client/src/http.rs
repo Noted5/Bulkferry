@@ -2,13 +2,15 @@
 
 use crate::Fail;
 use crate::address::Base;
-use hyper::body::{Body as _, Bytes, Frame, SizeHint};
+use hyper::body::{Body as _, Bytes, Frame, Incoming, SizeHint};
 use hyper::client::conn::http1::{SendRequest, handshake};
 use hyper::header::{AUTHORIZATION, CONTENT_TYPE, HOST, USER_AGENT};
-use hyper::{Method, Request};
+use hyper::http::response::Parts;
+use hyper::{Method, Request, Response};
 use hyper_util::rt::TokioIo;
 use rustls::ClientConfig;
 use rustls::pki_types::{CertificateDer, ServerName};
+use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -48,9 +50,7 @@ impl Http {
     }
 
     async fn connect(&self, base: &Base, patience: Duration) -> Result<SendRequest<Body>, Fail> {
-        let found = timeout(patience, tokio::net::lookup_host((base.name.as_str(), base.port)));
-        let found = found.await.map_err(Fail::lost)?.map_err(Fail::lost)?;
-        let mut addresses: Vec<_> = found.collect();
+        let mut addresses = resolve(base, patience).await?;
         if !base.https {
             addresses.retain(|address| bs_core::net::is_near(address.ip()));
             if addresses.is_empty() {
@@ -58,6 +58,16 @@ impl Http {
                 return Err(Fail::Local(message.into()));
             }
         }
+        Ok(self.open(base, addresses, patience).await?.0)
+    }
+
+    /// Also returns the certificate of the other side, if there is one.
+    pub(crate) async fn open(
+        &self,
+        base: &Base,
+        addresses: Vec<SocketAddr>,
+        patience: Duration,
+    ) -> Result<(SendRequest<Body>, Option<CertificateDer<'static>>), Fail> {
         let mut problem = Fail::Lost("no address".into());
         for address in addresses {
             let stream = match timeout(patience, TcpStream::connect(address)).await {
@@ -73,14 +83,20 @@ impl Http {
             };
             stream.set_nodelay(true).map_err(Fail::lost)?;
             if !base.https {
-                return start(TokioIo::new(stream)).await;
+                return Ok((start(TokioIo::new(stream)).await?, None));
             }
             let name = ServerName::try_from(base.name.clone()).map_err(Fail::lost)?;
             let secure = timeout(TLS_TIME, TlsConnector::from(self.0.clone()).connect(name, stream)).await;
             return match secure.map_err(Fail::lost)? {
-                Ok(stream) => start(TokioIo::new(stream)).await,
-                Err(error) if is_bad_certificate(&error) => Err(Fail::Local(format!(
-                    "The certificate of {} is not valid, so this may not be your server",
+                Ok(stream) => {
+                    let certificates = stream.get_ref().1.peer_certificates();
+                    let own = certificates
+                        .and_then(|chain| chain.first())
+                        .map(|own| own.clone().into_owned());
+                    Ok((start(TokioIo::new(stream)).await?, own))
+                }
+                Err(error) if is_bad_certificate(&error) => Err(Fail::Certificate(format!(
+                    "The certificate of {} is not valid, so this may not be the right server",
                     base.name
                 ))),
                 Err(error) => Err(Fail::lost(error)),
@@ -88,6 +104,11 @@ impl Http {
         }
         Err(problem)
     }
+}
+
+pub(crate) async fn resolve(base: &Base, patience: Duration) -> Result<Vec<SocketAddr>, Fail> {
+    let found = timeout(patience, tokio::net::lookup_host((base.name.as_str(), base.port)));
+    Ok(found.await.map_err(Fail::lost)?.map_err(Fail::lost)?.collect())
 }
 
 fn is_bad_certificate(error: &std::io::Error) -> bool {
@@ -286,22 +307,7 @@ impl Line {
         };
         sender.ready().await.map_err(Fail::lost)?;
         let answer = sender.send_request(request).await.map_err(Fail::lost)?;
-        let (head, mut stream) = answer.into_parts();
-        let mut body = Vec::new();
-        loop {
-            let next = std::future::poll_fn(|cx| Pin::new(&mut stream).poll_frame(cx));
-            match timeout(SILENCE, next).await.map_err(Fail::lost)? {
-                Some(frame) => {
-                    if let Ok(data) = frame.map_err(Fail::lost)?.into_data() {
-                        body.extend_from_slice(&data);
-                    }
-                }
-                None => break,
-            }
-            if body.len() > LARGEST_ANSWER {
-                return Err(Fail::Local("The answer of the server is too long".into()));
-            }
-        }
+        let (head, body) = read(answer, LARGEST_ANSWER).await?;
         if head.status.is_success() {
             let hash = head.headers.get("part-hash").and_then(|hash| hash.to_str().ok());
             return Ok(Answer {
@@ -310,6 +316,25 @@ impl Line {
             });
         }
         Err(refusal(head.status.as_u16(), &body))
+    }
+}
+
+pub(crate) async fn read(answer: Response<Incoming>, most: usize) -> Result<(Parts, Vec<u8>), Fail> {
+    let (head, mut stream) = answer.into_parts();
+    let mut body = Vec::new();
+    loop {
+        let next = std::future::poll_fn(|cx| Pin::new(&mut stream).poll_frame(cx));
+        match timeout(SILENCE, next).await.map_err(Fail::lost)? {
+            Some(frame) => {
+                if let Ok(data) = frame.map_err(Fail::lost)?.into_data() {
+                    body.extend_from_slice(&data);
+                }
+            }
+            None => return Ok((head, body)),
+        }
+        if body.len() > most {
+            return Err(Fail::Local("The answer of the server is too long".into()));
+        }
     }
 }
 

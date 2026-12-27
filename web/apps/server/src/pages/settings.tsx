@@ -1,7 +1,9 @@
 import {
+  Activity01Icon,
   ArrowLeft01Icon,
   Analytics01Icon as ChartIcon,
   LegalDocument01Icon as LegalIcon,
+  Notification01Icon,
   ArrowRight01Icon,
   CloudUploadIcon,
   Archive03Icon,
@@ -18,6 +20,7 @@ import {
 import { type ComponentType, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { api, explain, send } from "@/api";
 import { Alert } from "@/components/arc/alert/alert";
+import { Badge } from "@/components/arc/badge/badge";
 import { Button } from "@/components/arc/button/button";
 import { ConfirmMorph } from "@/components/arc/confirm-morph/confirm-morph";
 import { Input } from "@/components/arc/input/input";
@@ -37,6 +40,8 @@ import { GB, Lifetime, Row, SizeField } from "~/parts";
 import { link } from "~/router";
 import { useServer } from "~/state";
 import { BackupSection } from "./backup";
+import { ChannelsSection } from "./channels";
+import { CheckNow, HealthSection } from "./health";
 import { StatisticsSection } from "./statistics";
 import { LogSection } from "./logs";
 import styles from "./settings.module.css";
@@ -63,6 +68,7 @@ export type Settings = {
   types: string[];
   log_days: number;
   log_addresses: boolean;
+  update_check: boolean;
 };
 type Loaded = { settings: Settings; locked: string[]; warnings: string[] };
 
@@ -72,6 +78,8 @@ const SECTIONS = [
   { id: "limits", icon: Clock01Icon, page: Sharing },
   { id: "storage", icon: Database01Icon, page: StorageSection },
   { id: "statistics", icon: ChartIcon, page: StatisticsSection },
+  { id: "health", icon: Activity01Icon, page: HealthSection },
+  { id: "channels", icon: Notification01Icon, page: ChannelsSection },
   { id: "network", icon: Globe02Icon, page: Network },
   { id: "security", icon: Shield01Icon, page: Security },
   { id: "users", icon: UserMultipleIcon, page: UsersSection },
@@ -83,6 +91,7 @@ const SECTIONS = [
 
 /** A list first, then one section. Deeper goes to the left, back to the right. */
 export function SettingsPage({ path }: { path: string }) {
+  const { state } = useServer();
   const id = path.split("/")[2];
   const section = SECTIONS.find((one) => one.id === id);
   return (
@@ -111,6 +120,7 @@ export function SettingsPage({ path }: { path: string }) {
                         <span className={styles.name}>{t(`settings.${one.id}`)}</span>
                         <span className="quiet small">{t(`settings.${one.id}Hint`)}</span>
                       </span>
+                      {one.id === "health" && state.news > 0 && <Badge tone="warning">{t("settings.healthNews", { n: state.news })}</Badge>}
                       <Icon icon={ArrowRight01Icon} />
                     </a>
                   </li>
@@ -560,18 +570,33 @@ function Blocked() {
 
 function About() {
   const { state } = useServer();
+  const updates = useId();
   return (
-    <div className="fields">
-      <p>
-        {t("brand.server")}, {t("settings.aboutVersion", { version: state.version }).toLowerCase()}
-      </p>
-      <p className="quiet">{t("settings.aboutPrivacy")}</p>
-      <p className="quiet">
-        {t("settings.aboutLicence")}{" "}
-        <a className={styles.link} href="https://github.com/Noted5/BulkShare" target="_blank" rel="noreferrer">
-          github.com/Noted5/BulkShare
-        </a>
-      </p>
+    <div className="sections">
+      <div className="fields">
+        <p>
+          {t("brand.server")}, {t("settings.aboutVersion", { version: state.version }).toLowerCase()}
+        </p>
+        <CheckNow />
+        <Editor>
+          {({ value, set }) => (
+            <div className="group">
+              <Row title={t("settings.updateCheck")} hint={t("settings.updateCheckHint")} id={updates}>
+                <Switch aria-labelledby={updates} checked={value.update_check} onCheckedChange={(on) => set({ update_check: on })} />
+              </Row>
+            </div>
+          )}
+        </Editor>
+      </div>
+      <div className="fields">
+        <p className="quiet">{t("settings.aboutPrivacy")}</p>
+        <p className="quiet">
+          {t("settings.aboutLicence")}{" "}
+          <a className={styles.link} href="https://github.com/Noted5/BulkShare" target="_blank" rel="noreferrer">
+            github.com/Noted5/BulkShare
+          </a>
+        </p>
+      </div>
     </div>
   );
 }

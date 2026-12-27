@@ -42,20 +42,26 @@ test("every kind of preview shows, and pictures come as a gallery", async ({ pag
   const film = await page.evaluate(async () => {
     const canvas = Object.assign(document.createElement("canvas"), { width: 160, height: 90 });
     const context = canvas.getContext("2d")!;
-    const recorder = new MediaRecorder(canvas.captureStream(20), { mimeType: "video/webm" });
-    const chunks: Blob[] = [];
-    recorder.ondataavailable = (event) => chunks.push(event.data);
-    recorder.start();
-    for (let i = 0; i < 15; i++) {
-      context.fillStyle = `hsl(${i * 20} 80% 50%)`;
-      context.fillRect(0, 0, 160, 90);
-      await new Promise((resolve) => setTimeout(resolve, 50));
+    // Now and then, Chrome records a film without pictures. That is no fault of the preview, so it gets another try.
+    for (let round = 0; round < 10; round++) {
+      const recorder = new MediaRecorder(canvas.captureStream(20), { mimeType: "video/webm" });
+      const chunks: Blob[] = [];
+      recorder.ondataavailable = (event) => chunks.push(event.data);
+      recorder.start();
+      for (let i = 0; i < 15; i++) {
+        context.fillStyle = `hsl(${i * 20} 80% 50%)`;
+        context.fillRect(0, 0, 160, 90);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      await new Promise((resolve) => {
+        recorder.onstop = resolve;
+        recorder.stop();
+      });
+      const film = new Blob(chunks);
+      // Without pictures, only the head of the file is there.
+      if (film.size > 200) return [...new Uint8Array(await film.arrayBuffer())];
     }
-    await new Promise((resolve) => {
-      recorder.onstop = resolve;
-      recorder.stop();
-    });
-    return [...new Uint8Array(await new Blob(chunks).arrayBuffer())];
+    throw new Error("Chrome cannot record a film");
   });
   const sound = readFileSync(join(import.meta.dirname, "../../../../assets/sounds/sent.wav"));
   const link = await makeLink(

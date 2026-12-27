@@ -33,7 +33,11 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 # Writable for any user, because PUID and PGID can be changed. New Docker volumes take this over.
 RUN mkdir -p /volumes/data /volumes/files && chmod 777 /volumes/data /volumes/files
 
+# So that the server can check who it talks to, for example when it sends messages to Discord.
+RUN apk add --no-cache ca-certificates-bundle
+
 FROM scratch
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /bulkshare-server /bulkshare-server
 COPY --from=build /volumes/ /
 USER 1000:1000

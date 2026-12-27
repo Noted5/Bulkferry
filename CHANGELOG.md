@@ -54,6 +54,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - File lists in the app show files below their folders, with the whole name and the size, on a page of their own. In an offer, a whole folder can be left out with one click.
 - The state of the server in the app, with the room that is left, and a list of the connected computers on the website.
 - Compose files for four ways to the internet: own relay, direct, Tailscale Funnel and Cloudflare Tunnel.
+- **Messages from the server** to Discord, Slack, ntfy, Gotify or a program of your own: warnings, new versions, received files and new links. They never contain passwords, links or names of files, and wait if the internet is down.
+- The server warns when its disk is almost full, when nobody can reach it from the internet for 5 minutes, when the certificate is not renewed, and when DuckDNS fails. It names the likely reasons.
+- The speed that visitors get, measured while they download.
+- A notice on the website when a new version of the server is out, with what changed.
+- Screenshots from ShareX become links, with a file that the website makes for it. Scripts can upload a file with one request.
 - Results of the seven M0 experiments, the decision notes and the plan.
 
 ### Fixed

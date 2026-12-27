@@ -564,6 +564,19 @@ paths:
       responses:
         "201": { description: Done }
         default: { $ref: "#/components/responses/Error" }
+  /files:
+    post:
+      summary: One file in one request, for ShareX and scripts
+      description: The body is the file. It needs a Content-Length and cannot go on after a break, so use it for small files.
+      security: [{ session: [] }, { bearer: [] }]
+      parameters:
+        - { name: name, in: query, required: true, schema: { type: string } }
+        - { name: lifetime, in: query, schema: { type: integer } }
+      requestBody:
+        content: { application/octet-stream: { schema: { type: string, format: binary } } }
+      responses:
+        "201": { description: "`url` is the link, `manage` the page where the owner can withdraw it" }
+        default: { $ref: "#/components/responses/Error" }
   /uploads/{file}:
     parameters:
       - { name: file, in: path, required: true, schema: { type: string } }
@@ -738,6 +751,86 @@ paths:
   /admin/statistics:
     get:
       summary: Numbers per day, and files that are there twice
+      description: Admins only.
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /admin/health:
+    get:
+      summary: Problems, the way from the internet, certificate, speed and new version
+      description: Admins only.
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /admin/updates:
+    post:
+      summary: Ask for a new version now, at most once a minute
+      description: Admins only.
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /admin/channels:
+    get:
+      summary: Services that get messages. Their addresses and tokens are never shown
+      description: Admins only.
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      summary: Add a service
+      description: Admins only, after the password was entered in the last 10 minutes.
+      security: [{ session: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, name, url, events]
+              properties:
+                kind: { type: string, enum: [discord, slack, ntfy, gotify, webhook] }
+                name: { type: string }
+                url: { type: string, description: The webhook of Discord or Slack, the topic of ntfy, or the address of Gotify or another program }
+                token: { type: string, description: Needed for Gotify. For ntfy and webhooks it is sent as a bearer token }
+                near: { type: boolean, description: The service is in the home network. Without it, such addresses are refused }
+                events: { type: array, items: { type: string, enum: [link, received, health, update] } }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /admin/channels/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    patch:
+      summary: Change its name and what it hears about
+      description: Admins only.
+      security: [{ session: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, events]
+              properties:
+                name: { type: string }
+                events: { type: array, items: { type: string } }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Remove it, with everything that waits to be sent
+      description: Admins only.
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /admin/channels/{id}/test:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Send a message now, and say whether it arrived
       description: Admins only.
       security: [{ session: [] }]
       responses:
@@ -989,3 +1082,4 @@ components:
         version_days: { type: integer }
         log_days: { type: integer }
         log_addresses: { type: boolean }
+        update_check: { type: boolean, description: Ask GitHub once a day for a new version }

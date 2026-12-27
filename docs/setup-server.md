@@ -66,6 +66,37 @@ docker compose -f compose.relay.yml up -d
 
 From then on, "Get a link" stands next to "Send to someone nearby", and the website can send files to this computer.
 
+## Screenshots from ShareX, and scripts
+
+On the website, open **Account** and create an API key that may upload files. Then choose **Save file for ShareX** and open that file with ShareX. From then on, a screenshot becomes a link. The file contains the key, so do not pass it on.
+
+A script can do the same with one line. It prints the link:
+
+```
+curl -H "Authorization: Bearer bsk_..." --data-binary @photo.jpg "https://share.example.com/api/v1/files?name=photo.jpg"
+```
+
+Use this for small files. Large ones go on after a break only on the website and in the app.
+
+## When something breaks
+
+**Settings, Health** shows problems with the disk, the way from the internet, the certificate and DuckDNS, with the likely reasons. A dot on **Settings** tells you to look there. It also shows how fast visitors can download, once somebody did.
+
+**Settings, Messages** sends the same warnings to Discord, Slack, ntfy, Gotify or a program of your own. If you like, also when a link is ready, when somebody sent you files, or when a new version is out. Messages never contain passwords, links or names of files.
+
+For a service in your own network, switch on **Runs in my home network**. Otherwise the server refuses such addresses.
+
+## Update
+
+The website tells admins when a new version is out. The server asks GitHub for that once a day, which you can switch off under **Settings, About**.
+
+1. Save a backup.
+2. In the `docker` folder, run these. If you use another compose file, name it with `-f` as before.
+   ```
+   git pull
+   docker compose up -d --build
+   ```
+
 ## Help with problems
 
 Run these in the `docker` folder.

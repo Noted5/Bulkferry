@@ -34,3 +34,7 @@
 .pair > button { grid-column: 1 / -1; justify-self: end; }
 @media (max-width: 560px) { .pair { grid-template-columns: 1fr; } }
 .link { color: var(--foreground); text-underline-offset: 3px; }
+.hints { display: grid; gap: 4px; padding-left: 1.2em; list-style: disc; }
+/* As written by whoever made the release */
+.notes { max-height: 420px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-control); padding: var(--space-4); overflow-wrap: anywhere; white-space: pre-wrap; }
+.notes p { min-height: .7em; }

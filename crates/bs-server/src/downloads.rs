@@ -2,6 +2,7 @@
 
 use crate::app::{App, S};
 use crate::error::{Fail, Result};
+use crate::health::Far;
 use crate::log::Category;
 use crate::shares::{File, Share, Status};
 use crate::web::Visitor;
@@ -283,8 +284,9 @@ impl Answer {
         }
         let pieces = zip::cut(self.pieces, start, end).into();
         let cut = self.app.hub.downloading(&self.share.id);
+        let far = (!bs_core::net::is_near(self.visitor.ip)).then(|| Arc::new(Far::new(&self.app)));
         response
-            .body(stream(pieces, cut, self.app.stop.clone()))
+            .body(stream(pieces, cut, self.app.stop.clone(), far))
             .map_err(Fail::internal)
     }
 
@@ -314,12 +316,17 @@ impl Answer {
     }
 }
 
-fn stream(pieces: VecDeque<Piece>, cut: Arc<CancellationToken>, stop: CancellationToken) -> Body {
+fn stream(
+    pieces: VecDeque<Piece>,
+    cut: Arc<CancellationToken>,
+    stop: CancellationToken,
+    far: Option<Arc<Far>>,
+) -> Body {
     let open: Option<(tokio::fs::File, u64)> = None;
     Body::from_stream(futures_util::stream::try_unfold(
         (pieces, open),
         move |(mut pieces, mut open)| {
-            let (cut, stop) = (cut.clone(), stop.clone());
+            let (cut, stop, far) = (cut.clone(), stop.clone(), far.clone());
             async move {
                 if cut.is_cancelled() || stop.is_cancelled() {
                     return Err(std::io::Error::other("the link was withdrawn or the server stops"));
@@ -342,6 +349,7 @@ fn stream(pieces: VecDeque<Piece>, cut: Arc<CancellationToken>, stop: Cancellati
                 if read == 0 && left > 0 {
                     return Err(std::io::ErrorKind::UnexpectedEof.into());
                 }
+                far.iter().for_each(|far| far.sent(buffer.len()));
                 let open = (left > read).then_some((file, left - read));
                 Ok(Some((Bytes::from(buffer), (pieces, open))))
             }

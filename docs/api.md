@@ -28,6 +28,10 @@ An empty file has no parts.
 
 **After a break,** `GET /shares/{id}/details` lists the files, and `GET /uploads/{file}` the stored parts with their hashes. Send what is missing. An upload without any activity is removed after 24 hours.
 
+## A small file in one request
+
+`POST /files?name=photo.jpg` with the bytes as the body, for ShareX and scripts. The answer holds `url`, the link, and `manage`, the page where the owner can withdraw it. `lifetime` in the address is optional. It cannot go on after a break, so use the steps above for large files.
+
 ## Links
 
 | Call | Answer |
@@ -73,6 +77,16 @@ A link that is over answers 410 with the code `expired`, `revoked`, `failed` or 
 
 - `PUT /uploads/{file}/thumb` takes a small picture that the sender made. The server never opens pictures itself.
 - `GET /s/{…}/view/{id}` shows a file in the page. `view` in the list of files says how: `image`, `video`, `audio`, `pdf` or `text`. HTML and SVG come as plain text.
+
+## Messages to a program of your own
+
+A webhook gets a `POST` with JSON. The token, if there is one, comes as `Authorization: Bearer …`. Answer with any status from 200 to 299. With 408, 429 and 500 or higher, the server tries again for one day, and it respects `Retry-After`.
+
+```json
+{ "event": "health", "title": "The disk is almost full", "text": "There is room for 8.1 GB more. …", "server": "BulkShare", "time": 1798329600000 }
+```
+
+`event` is `link`, `received`, `health`, `update` or `test`.
 
 ## Errors
 

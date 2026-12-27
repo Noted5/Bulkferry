@@ -1,11 +1,15 @@
 //! The way from the app to a BulkShare Server. The calls are described in `docs/api.md`.
 
 mod address;
+mod call;
 mod http;
 mod server;
 mod upload;
 
+pub use address::Base;
+pub use call::{Call, Reply};
 pub use http::{Http, Line};
+pub use hyper::Method;
 pub use server::{About, Access, News, Offer, OfferedFile, Server, pair};
 pub use upload::{Done, Monitor, Pace, Reserved, Upload, Wish};
 
@@ -20,6 +24,8 @@ pub enum Fail {
         code: String,
         message: String,
     },
+    /// The other side cannot prove who it is.
+    Certificate(String),
     /// Something on this computer
     Local(String),
     Cancelled,
@@ -58,7 +64,7 @@ impl std::fmt::Display for Fail {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Lost(_) => f.write_str("The server does not answer"),
-            Self::Refused { message, .. } | Self::Local(message) => f.write_str(message),
+            Self::Refused { message, .. } | Self::Certificate(message) | Self::Local(message) => f.write_str(message),
             Self::Cancelled => f.write_str("Cancelled"),
         }
     }

@@ -10,6 +10,7 @@ services:
   bulkshare:
     extends: { file: compose.yml, service: bulkshare }
     environment:
+      BULKSHARE_WAY: tailscale
       BULKSHARE_PUBLIC_URL: https://${SHARE_DOMAIN:?Add SHARE_DOMAIN to .env}
       # Tailscale and the server share one network, so it comes from the same computer.
       BULKSHARE_TRUSTED_PROXIES: 127.0.0.1

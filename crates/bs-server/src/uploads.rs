@@ -109,7 +109,7 @@ pub async fn part(
 
 /// Closing a connection with unread data breaks it, and the sender would never see why. So the rest is read first,
 /// but not forever.
-async fn refuse<T>(fail: Fail, body: Body) -> Result<T> {
+pub async fn refuse<T>(fail: Fail, body: Body) -> Result<T> {
     let mut stream = body.into_data_stream();
     let rest = async {
         let mut read = 0;
@@ -173,11 +173,25 @@ async fn check(app: &App, user: Option<&User>, file: String, n: &str, headers: &
             n,
             size,
             start: start as u64,
-            hash,
+            hash: Some(hash),
             path,
             length: target.size as u64,
         },
     ))
+}
+
+/// A file that comes in one request
+pub async fn whole_file(app: Arc<App>, share: &str, file: String, size: i64, body: Body) -> Result<()> {
+    let place = Place {
+        file,
+        n: 0,
+        size,
+        start: 0,
+        hash: None,
+        path: app.folder(share),
+        length: size as u64,
+    };
+    receive(app, share.into(), place, body).await
 }
 
 const LARGEST_THUMB: usize = 300_000;
@@ -215,7 +229,8 @@ struct Place {
     n: i64,
     size: i64,
     start: u64,
-    hash: blake3::Hash,
+    /// Of a file in one piece, nobody says it in advance.
+    hash: Option<blake3::Hash>,
     path: PathBuf,
     length: u64,
 }
@@ -244,7 +259,7 @@ async fn announce(app: &App, share: &str, place: &Place) -> Result<bool> {
     match near.as_slice() {
         [] => {}
         [same] if same.n == place.n && same.size == place.size => {
-            known = same.hash == place.hash.as_bytes();
+            known = place.hash.is_some_and(|hash| same.hash == hash.as_bytes());
             if !known {
                 // The file has changed. The old part must not count while it is being overwritten.
                 sqlx::query("DELETE FROM parts WHERE file_id = ? AND n = ?")
@@ -332,7 +347,7 @@ async fn receive(app: Arc<App>, share: String, place: Place, body: Body) -> Resu
         return Err(problem);
     }
     let written = written?;
-    if written.size != place.size as u64 || written.hash != place.hash {
+    if written.size != place.size as u64 || place.hash.is_some_and(|hash| written.hash != hash) {
         return Err(Fail::new(
             StatusCode::UNPROCESSABLE_ENTITY,
             "damaged",
@@ -355,7 +370,7 @@ async fn receive(app: Arc<App>, share: String, place: Place, body: Body) -> Resu
         .bind(&place.file)
         .bind(place.n)
         .bind(place.size)
-        .bind(&place.hash.as_bytes()[..])
+        .bind(&written.hash.as_bytes()[..])
         .bind(i64::from(written.crc))
         .execute(&mut *tx)
         .await?;

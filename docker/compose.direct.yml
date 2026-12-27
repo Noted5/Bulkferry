@@ -8,8 +8,13 @@ services:
   bulkshare:
     extends: { file: compose.yml, service: bulkshare }
     environment:
+      BULKSHARE_WAY: direct
+      BULKSHARE_STATUS: /status
       BULKSHARE_PUBLIC_URL: https://${SHARE_DOMAIN:?Add SHARE_DOMAIN to .env}
       BULKSHARE_TRUSTED_PROXIES: 172.30.50.200
+    volumes:
+      # Here DuckDNS writes down when it last succeeded, so the server can warn.
+      - status:/status:ro
     networks: [web]
 
   web:
@@ -34,13 +39,18 @@ services:
     environment:
       DOMAIN: ${DUCKDNS_NAME:-${SHARE_DOMAIN}}
       TOKEN: ${DUCKDNS_TOKEN:-}
+    # The home folder of its user, so a new volume belongs to that user.
+    working_dir: /home/curl_user
+    volumes:
+      - status:/home/curl_user
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
-        [ -n "$$TOKEN" ] || { echo "No DUCKDNS_TOKEN, nothing to do"; exit 0; }
+        [ -n "$$TOKEN" ] || { rm -f duckdns; echo "No DUCKDNS_TOKEN, nothing to do"; exit 0; }
+        date +%s > duckdns
         while true; do
           answer=$$(printf 'url = "https://www.duckdns.org/update?domains=%s&token=%s&ip="\n' "$${DOMAIN%.duckdns.org}" "$$TOKEN" | curl -sS -m 30 -K - || true)
-          [ "$$answer" = OK ] || echo "DuckDNS did not take the address. Check SHARE_DOMAIN and DUCKDNS_TOKEN"
+          if [ "$$answer" = OK ]; then date +%s > duckdns; else echo "DuckDNS did not take the address. Check SHARE_DOMAIN and DUCKDNS_TOKEN"; fi
           sleep 300
         done
 
@@ -56,3 +66,4 @@ volumes:
   data:
   files:
   caddy_data:
+  status:

@@ -22,6 +22,8 @@ export class Server {
         BULKSHARE_LISTEN: `127.0.0.1:${this.port}`,
         BULKSHARE_DATA: join(this.folder, "data"),
         BULKSHARE_FILES: join(this.folder, "files"),
+        // No test asks GitHub.
+        BULKSHARE_RELEASES: "http://127.0.0.1:9/",
         ...more,
       },
       stdio: ["ignore", "pipe", "inherit"],
