@@ -139,13 +139,9 @@ impl Window {
             let more = bs_core::text::count(count - list.len(), "more file", "more files");
             views.push(look.note(format!("and {more}")).margin(Thickness::xy(12.0, 8.0)).into());
         }
-        Border::new()
-            .background(look.surface)
-            .border_brush(look.border)
-            .border_thickness(1.0)
-            .corner_radius(PANEL)
+        let list = StackPanel::new().margin(Thickness::xy(0.0, 6.0)).children(views);
+        look.panel(ScrollViewer::new().margin(1.0).content(list))
             .vertical_alignment(VerticalAlignment::Top)
-            .content(ScrollViewer::new().content(StackPanel::new().margin(Thickness::xy(0.0, 6.0)).children(views)))
     }
 }
 

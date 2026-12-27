@@ -153,6 +153,110 @@ fn paint(normal: Color, hover: Color, press: Color, border: Color, radius: f64) 
         .set("ControlCornerRadius", CornerRadius::uniform(radius))
 }
 
+/// A corner that bends like on an iPhone. An edge begins to bend earlier than on a circle, so the eye finds no point
+/// where straight becomes round. Windows only knows circles, so small drawings lie over the corners.
+/// The numbers are those of the website, see decision 0012.
+struct Curve {
+    /// The circle that Windows would draw
+    radius: f64,
+    /// How far from the corner the edge begins to bend
+    reach: f64,
+    power: f64,
+}
+
+const PANEL_CURVE: Curve = Curve {
+    radius: PANEL,
+    reach: PANEL * 1.528,
+    power: 3.34,
+};
+const CONTROL_CURVE: Curve = Curve {
+    radius: CONTROL,
+    reach: CONTROL * 1.33,
+    power: 2.83,
+};
+
+impl Curve {
+    /// The points from the left edge to the upper one, `inset` pixels further inside
+    fn points(&self, inset: f64) -> Vec<(f64, f64)> {
+        const STEPS: i32 = 16;
+        let reach = self.reach - inset;
+        (0..=STEPS)
+            .map(|step| {
+                let angle = f64::from(step) / f64::from(STEPS) * std::f64::consts::FRAC_PI_2;
+                let along = |part: f64| self.reach - reach * part.max(0.0).powf(2.0 / self.power);
+                (along(angle.cos()), along(angle.sin()))
+            })
+            .collect()
+    }
+
+    /// What lies outside of the curve in the colour around it, and the thin line along the curve
+    fn drawing(&self, left: bool, top: bool, behind: Color, edge: Color) -> EncodedImage {
+        let at = |(x, y): (f64, f64)| {
+            let flip = |value: f64, stays: bool| if stays { value } else { self.reach - value };
+            format!("{:.2} {:.2}", flip(x, left), flip(y, top))
+        };
+        let line = |points: Vec<(f64, f64)>| -> String {
+            let points: Vec<String> = points.into_iter().map(at).collect();
+            points.join("L")
+        };
+        let fill = |color: Color, path: String| {
+            let Color { a, r, g, b } = color;
+            let clear = f64::from(a) / 255.0;
+            format!("<path fill='#{r:02X}{g:02X}{b:02X}' fill-opacity='{clear:.3}' d='M{path}Z'/>")
+        };
+        let (outer, mut inner) = (self.points(0.0), self.points(1.0));
+        inner.reverse();
+        let mut outside = vec![(0.0, 0.0)];
+        outside.extend(&outer);
+        let ring = outer.into_iter().chain(inner).collect();
+        let svg = format!(
+            "<svg xmlns='http://www.w3.org/2000/svg' width='{0:.2}' height='{0:.2}' viewBox='0 0 {0:.2} {0:.2}'>{1}{2}</svg>",
+            self.reach,
+            fill(behind, line(outside)),
+            fill(edge, line(ring)),
+        );
+        EncodedImage::new(svg.into_bytes())
+    }
+
+    /// Lies over something with a circle in its corners. `behind` is the colour around it, `edge` that of its line.
+    fn over(&self, behind: Color, edge: Color) -> Vec<View> {
+        let mut parts: Vec<View> = vec![
+            Border::new()
+                .border_brush(edge)
+                .border_thickness(1.0)
+                .corner_radius(self.under())
+                .is_hit_test_visible(false)
+                .into(),
+        ];
+        for (left, top) in [(true, true), (false, true), (true, false), (false, false)] {
+            let across = if left {
+                HorizontalAlignment::Left
+            } else {
+                HorizontalAlignment::Right
+            };
+            let down = if top {
+                VerticalAlignment::Top
+            } else {
+                VerticalAlignment::Bottom
+            };
+            let corner = Image::new()
+                .source_svg(self.drawing(left, top, behind, edge))
+                .width(self.reach)
+                .height(self.reach)
+                .is_hit_test_visible(false)
+                .horizontal_alignment(across)
+                .vertical_alignment(down);
+            parts.push(corner.into());
+        }
+        parts
+    }
+
+    /// The circle below the drawings. It is a bit smaller, so it never looks out from under them.
+    fn under(&self) -> f64 {
+        self.radius * 0.82
+    }
+}
+
 /// A button that is off must also look like it.
 pub fn usable(button: Button, on: bool) -> Button {
     button.is_enabled(on).opacity(if on { 1.0 } else { 0.4 })
@@ -209,23 +313,42 @@ impl Look {
     /// The one main button of a screen.
     pub fn primary(&self, label: &str, click: Callback<()>) -> Button {
         let soft = |a| Color { a, ..self.text };
-        let paint = paint(self.text, soft(232), soft(214), Color::transparent(), CONTROL);
-        self.wide(label, self.inverse, paint, click)
+        let paint = paint(
+            self.text,
+            soft(232),
+            soft(214),
+            Color::transparent(),
+            CONTROL_CURVE.under(),
+        );
+        self.wide(label, self.inverse, paint, Color::transparent(), click)
     }
 
     pub fn secondary(&self, label: &str, click: Callback<()>) -> Button {
-        let paint = paint(self.surface, self.muted, self.pressed, self.border, CONTROL);
-        self.wide(label, self.text, paint, click)
+        let clear = Color::transparent();
+        let paint = paint(self.surface, self.muted, self.pressed, clear, CONTROL_CURVE.under());
+        self.wide(label, self.text, paint, self.border, click)
     }
 
-    fn wide(&self, label: &str, color: Color, paint: ResourceOverrides, click: Callback<()>) -> Button {
-        Button::new()
+    fn wide(&self, label: &str, color: Color, paint: ResourceOverrides, edge: Color, click: Callback<()>) -> Button {
+        let label_text = text(label, 14.0, MEDIUM, color).horizontal_alignment(HorizontalAlignment::Center);
+        self.shaped(edge, label_text)
             .height(42.0)
-            .horizontal_alignment(HorizontalAlignment::Stretch)
             .resource_overrides(paint)
             .automation_name(label)
             .on_click(click)
-            .content(text(label, 14.0, MEDIUM, color))
+    }
+
+    /// A button whose corners are drawn. Its content fills it, so that the drawings reach the corners.
+    fn shaped(&self, edge: Color, content: impl Into<View>) -> Button {
+        let mut parts = CONTROL_CURVE.over(self.background, edge);
+        parts.push(content.into());
+        Button::new()
+            .padding(0.0)
+            .horizontal_alignment(HorizontalAlignment::Stretch)
+            .horizontal_content_alignment(HorizontalAlignment::Stretch)
+            .vertical_content_alignment(VerticalAlignment::Stretch)
+            // The button keeps room for a line of its own, which is drawn here.
+            .content(Grid::new().margin(-1.0).children(parts))
     }
 
     /// A short word inside a row.
@@ -276,13 +399,18 @@ impl Look {
         } else {
             rows
         };
+        self.panel(ScrollViewer::new().content(rows).margin(1.0))
+            .vertical_alignment(VerticalAlignment::Top)
+    }
+
+    /// The bordered surface around a group
+    pub fn panel(&self, content: impl Into<View>) -> Border {
+        let mut parts: Vec<View> = vec![content.into()];
+        parts.extend(PANEL_CURVE.over(self.background, self.border));
         Border::new()
             .background(self.surface)
-            .border_brush(self.border)
-            .border_thickness(1.0)
-            .corner_radius(PANEL)
-            .vertical_alignment(VerticalAlignment::Top)
-            .content(ScrollViewer::new().content(rows))
+            .corner_radius(PANEL_CURVE.under())
+            .content(Grid::new().children(parts))
     }
 
     /// Icon, two lines of text, and something at the end.
@@ -322,18 +450,20 @@ impl Look {
 
     /// A small button with its icon above the word. Several stand side by side.
     pub fn tile(&self, glyph: &str, label: &str, click: Callback<()>) -> Button {
-        let content = StackPanel::new().spacing(8.0).children((
-            icon(glyph, 18.0, self.secondary).horizontal_alignment(HorizontalAlignment::Center),
-            text(label, 13.0, MEDIUM, self.text).horizontal_alignment(HorizontalAlignment::Center),
-        ));
-        Button::new()
+        let content = StackPanel::new()
+            .spacing(8.0)
+            .vertical_alignment(VerticalAlignment::Center)
+            .children((
+                icon(glyph, 18.0, self.secondary).horizontal_alignment(HorizontalAlignment::Center),
+                text(label, 13.0, MEDIUM, self.text).horizontal_alignment(HorizontalAlignment::Center),
+            ));
+        let clear = Color::transparent();
+        let paint = paint(self.surface, self.muted, self.pressed, clear, CONTROL_CURVE.under());
+        self.shaped(self.border, content)
             .height(72.0)
-            .padding(0.0)
-            .horizontal_alignment(HorizontalAlignment::Stretch)
-            .resource_overrides(paint(self.surface, self.muted, self.pressed, self.border, CONTROL))
+            .resource_overrides(paint)
             .automation_name(label)
             .on_click(click)
-            .content(content)
     }
 
     /// Always dark on white, because not every phone reads the opposite.

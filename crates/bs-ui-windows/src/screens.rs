@@ -870,10 +870,18 @@ impl Window {
                 .into(),
             None => Border::new().into(),
         };
-        let list = self.tree(context, &names, entry.files, false).grid_row(1);
+        let link: View = match &entry.link {
+            Some(link) => Border::new()
+                .margin(Thickness::new(0.0, 0.0, 0.0, 12.0))
+                .content(self.address_of(link, context.message(Message::Copy(link.clone()))))
+                .grid_row(1)
+                .into(),
+            None => Border::new().into(),
+        };
+        let list = self.tree(context, &names, entry.files, false).grid_row(2);
         let content = Grid::new()
-            .rows([GridLength::Auto, GridLength::STAR])
-            .children((problem, list));
+            .rows([GridLength::Auto, GridLength::Auto, GridLength::STAR])
+            .children((problem, link, list));
         self.page(context, &note, content, buttons)
     }
 
@@ -982,6 +990,7 @@ impl Window {
         let look = &self.look;
         let does = |command, after| context.message(Message::Do(command, after));
         let id = || transfer.id.clone();
+        let url = transfer.link.as_ref().map(|link| link.url.as_str()).unwrap_or_default();
         let mut parts: Vec<View> = Vec::new();
         let mut buttons: Vec<View> = Vec::new();
         let mut note = String::new();
@@ -1007,7 +1016,8 @@ impl Window {
             };
             parts.push(wide_note(look.note(words)).into());
             if transfer.stage == Stage::Done && transfer.link.is_some() {
-                parts.push(self.address_of(transfer));
+                let copy = does(Command::CopyLink(id()), After::Say("Copied"));
+                parts.push(self.address_of(url, copy));
                 buttons.push(
                     look.primary("Copy link", does(Command::CopyLink(id()), After::Say("Copied")))
                         .into(),
@@ -1057,12 +1067,14 @@ impl Window {
                 _ => state_words(transfer),
             };
             if transfer.link.as_ref().is_some_and(|link| !link.url.is_empty()) {
-                parts.push(self.address_of(transfer));
-                let copy = does(
-                    Command::CopyLink(id()),
-                    After::Say("Copied. It works already, and shows the progress"),
-                );
-                buttons.push(look.primary("Copy link now", copy).into());
+                let copy = || {
+                    does(
+                        Command::CopyLink(id()),
+                        After::Say("Copied. It works already, and shows the progress"),
+                    )
+                };
+                parts.push(self.address_of(url, copy()));
+                buttons.push(look.primary("Copy link now", copy()).into());
             }
             let done = share(transfer);
             let numbers = Grid::new().columns([GridLength::STAR, GridLength::Auto]).children((
@@ -1099,16 +1111,22 @@ impl Window {
         self.page(context, &note, content, buttons)
     }
 
-    /// The link itself, to see where it leads
-    fn address_of(&self, transfer: &Transfer) -> View {
+    /// The link itself, to see where it leads. A click copies it.
+    fn address_of(&self, url: &str, click: Callback<()>) -> View {
         let look = &self.look;
-        let url = transfer.link.as_ref().map(|link| link.url.as_str()).unwrap_or_default();
         let short = url.split_once("://").map_or(url, |(_, rest)| rest);
         let words = text(short, 14.0, MEDIUM, look.accent)
             .horizontal_alignment(HorizontalAlignment::Center)
             .text_trimming(TextTrimming::CharacterEllipsis)
-            .margin(Thickness::xy(14.0, 12.0));
-        look.group(vec![words.into()]).into()
+            .margin(Thickness::xy(12.0, 0.0));
+        let sign = icon("\u{E8C8}", 14.0, look.quiet).margin(Thickness::new(0.0, 0.0, 14.0, 0.0));
+        let row = Grid::new()
+            .columns([GridLength::STAR, GridLength::Auto])
+            .children((words, sign.grid_column(1)));
+        let copy = look
+            .row_button(&format!("Copy the link {short}"), row, click)
+            .tooltip("Click to copy");
+        look.group(vec![copy]).into()
     }
 
     fn listed(&self, context: &Context, transfer: &Transfer) -> View {
