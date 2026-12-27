@@ -37,8 +37,17 @@ struct ApiKey {
     expires: Option<i64>,
 }
 
+#[derive(sqlx::FromRow)]
+struct SignIn {
+    id: String,
+    browser: Option<String>,
+    created: i64,
+    used: i64,
+    here: bool,
+}
+
 pub async fn overview(app: S, user: User) -> Result<Json<Value>> {
-    user.session()?;
+    let session = user.session()?;
     let (authenticator, codes, used): (bool, i64, i64) = sqlx::query_as(
         "SELECT totp IS NOT NULL, (SELECT count(*) FROM recovery_codes WHERE user_id = ?1),
                 coalesce((SELECT sum(size) FROM shares WHERE owner = ?1 AND deleted IS NULL), 0)
@@ -65,11 +74,59 @@ pub async fn overview(app: S, user: User) -> Result<Json<Value>> {
             json!({ "id": k.id, "name": k.name, "scopes": scopes, "created": k.created, "used": k.used, "expires": k.expires })
         })
         .collect();
+    let sessions: Vec<SignIn> = sqlx::query_as(
+        "SELECT id, browser, created, used, hash = ? AS here FROM sessions WHERE user_id = ? AND expires > ?
+         ORDER BY here DESC, max(used, created) DESC LIMIT 100",
+    )
+    .bind(session)
+    .bind(&user.id)
+    .bind(now_ms())
+    .fetch_all(&app.db)
+    .await?;
+    let sessions: Vec<Value> = sessions
+        .into_iter()
+        .map(|s| {
+            json!({ "id": s.id, "browser": s.browser.unwrap_or_default(), "created": s.created,
+                    "used": s.used.max(s.created), "here": s.here })
+        })
+        .collect();
+    let mail: Option<String> = sqlx::query_scalar("SELECT mail FROM users WHERE id = ?")
+        .bind(&user.id)
+        .fetch_one(&app.db)
+        .await?;
     Ok(Json(json!({
+        "sessions": sessions, "mail": mail,
         "name": user.name, "role": user.role, "used": used, "storage_limit": user.storage_limit,
         "authenticator": authenticator, "recovery_codes": codes, "passkeys": passkeys, "keys": keys,
         "services": crate::signin::own(&app, &user.id).await?,
     })))
+}
+
+/// Signs out one browser, for example that of a lost phone. The one that asks uses the button for signing out.
+pub async fn end_session(app: S, user: User, visitor: Visitor, Path(id): Path<String>) -> Result<Json<Value>> {
+    end_sessions(&app, &user, &visitor, Some(&id)).await
+}
+
+/// Every browser except the one that asks
+pub async fn end_other_sessions(app: S, user: User, visitor: Visitor) -> Result<Json<Value>> {
+    end_sessions(&app, &user, &visitor, None).await
+}
+
+async fn end_sessions(app: &App, user: &User, visitor: &Visitor, id: Option<&str>) -> Result<Json<Value>> {
+    let done = sqlx::query("DELETE FROM sessions WHERE user_id = ? AND hash <> ? AND (?3 IS NULL OR id = ?3)")
+        .bind(&user.id)
+        .bind(user.session()?)
+        .bind(id)
+        .execute(&app.db)
+        .await?;
+    if done.rows_affected() == 0 && id.is_some() {
+        return Err(Fail::not_found());
+    }
+    app.log(Category::Auth, "Other browsers were signed out")
+        .user(Some(&user.id))
+        .ip(visitor.ip)
+        .await;
+    Ok(Json(json!({ "ok": true })))
 }
 
 #[derive(Deserialize)]

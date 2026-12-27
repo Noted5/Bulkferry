@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { api } from "@/api";
 import { t } from "@/lang";
 import styles from "./qr.module.css";
 
@@ -13,15 +12,16 @@ export function QrPicture({ code, label }: { code: Code; label: string }) {
   );
 }
 
-/** The server draws it, so the page needs no library for that. */
+/** Drawn here and not by the server, because the key of an encrypted link must not leave the browser. */
 export function Qr({ text }: { text: string }) {
   const [code, setCode] = useState<Code>();
   useEffect(() => {
     let old = false;
-    api<Code>("POST", "/qr", { text }).then(
-      (next) => old || setCode(next),
-      () => {},
-    );
+    import("uqr").then(({ encode }) => {
+      const { size, data } = encode(text, { ecc: "M", border: 0 });
+      const path = data.flatMap((row, y) => row.flatMap((dark, x) => (dark ? [`M${x} ${y}h1v1h-1z`] : []))).join("");
+      if (!old) setCode({ size, path });
+    });
     return () => {
       old = true;
     };

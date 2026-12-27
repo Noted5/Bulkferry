@@ -266,6 +266,37 @@ async fn a_broken_way_and_a_restart_only_cost_time() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn what_is_there_already_is_not_sent_again() {
+    let home = Home::new().await;
+    let relay = Relay::new(home.host.address).await;
+    let (access, token) = home.connect(&relay.address.to_string()).await;
+    let server = Arc::new(Server::new(Http::new().unwrap(), access, token));
+    let folder = tempfile::tempdir().unwrap();
+    let data = noise(30 * MIB, 6);
+    let paths = [
+        write(folder.path(), "film.bin", &data),
+        write(folder.path(), "other.bin", &noise(30 * MIB, 7)),
+    ];
+    let send = async |files: Vec<Source>| {
+        let reserved = server.reserve(&files, &wish()).await.unwrap();
+        let before = relay.passed.load(Ordering::Relaxed);
+        let upload = Upload::new(server.clone(), reserved.clone(), files, free());
+        let monitor = upload.monitor.clone();
+        let done = upload.run(false, CancellationToken::new()).await.unwrap();
+        assert_eq!(monitor.bytes(), monitor.total);
+        (reserved, done, relay.passed.load(Ordering::Relaxed) - before)
+    };
+    let (_, _, sent) = send(chosen(&paths[..1])).await;
+    assert!(sent > 30 * MIB as u64);
+    let (reserved, done, sent) = send(chosen(&paths[..1])).await;
+    assert!(sent < MIB as u64, "{sent}");
+    assert!(home.download(&done.url, &reserved.files[0]).await == data);
+    // Together with one that only has the same size
+    let (_, _, sent) = send(chosen(&paths)).await;
+    assert!((30 * MIB as u64..32 * MIB as u64).contains(&sent), "{sent}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn cancelled_and_changed_files() {
     let home = Home::new().await;
     let (access, token) = home.connect(&home.host.address.to_string()).await;

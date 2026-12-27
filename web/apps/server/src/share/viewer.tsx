@@ -1,4 +1,4 @@
-import { ArrowLeft01Icon, ArrowRight01Icon, Cancel01Icon, Download04Icon } from "@hugeicons/core-free-icons";
+import { ArrowLeft01Icon, ArrowRight01Icon, Cancel01Icon } from "@hugeicons/core-free-icons";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
@@ -6,12 +6,14 @@ import type { SharedFile } from "@/api";
 import { Icon } from "@/components/arc/lib/icons";
 import { motionTokensV2 as motionTokens } from "@/components/arc/lib/motion-tokens";
 import { bytes, t } from "@/lang";
+import type { Door } from "~/secret/open";
+import { Save } from "./save";
 import styles from "./viewer.module.css";
 
 const nameOf = (file: SharedFile) => file.path.slice(file.path.lastIndexOf("/") + 1);
 
 /** Looks at one file after the other. The next one comes from the side it lies on. */
-export default function Viewer({ slug, files, start, onClose }: { slug: string; files: SharedFile[]; start: string; onClose: () => void }) {
+export default function Viewer({ door, files, start, onClose }: { door: Door; files: SharedFile[]; start: string; onClose: () => void }) {
   const [{ at, way }, setPlace] = useState(() => ({ at: Math.max(0, files.findIndex((file) => file.id === start)), way: 0 }));
   const reduce = useReducedMotion();
   const touch = useRef<number | null>(null);
@@ -52,9 +54,7 @@ export default function Viewer({ slug, files, start, onClose }: { slug: string; 
               </span>
             </div>
             <div className={styles.buttons}>
-              <a className={styles.button} href={`/s/${slug}/file/${file.id}`} download aria-label={t("share.downloadFile", { name: nameOf(file) })}>
-                <Icon icon={Download04Icon} size={20} />
-              </a>
+              <Save door={door} file={file} className={styles.button} label={t("share.downloadFile", { name: nameOf(file) })} />
               <DialogPrimitive.Close className={styles.button} aria-label={t("viewer.close")}>
                 <Icon icon={Cancel01Icon} size={20} />
               </DialogPrimitive.Close>
@@ -76,7 +76,7 @@ export default function Viewer({ slug, files, start, onClose }: { slug: string; 
                 exit="leave"
                 transition={reduce ? { duration: 0 } : motionTokens.spring.smooth}
               >
-                <Preview slug={slug} file={file} />
+                <Preview source={door.view(file)} file={file} />
               </motion.div>
             </AnimatePresence>
           </div>
@@ -96,9 +96,8 @@ export default function Viewer({ slug, files, start, onClose }: { slug: string; 
   );
 }
 
-function Preview({ slug, file }: { slug: string; file: SharedFile }) {
+function Preview({ source, file }: { source: string; file: SharedFile }) {
   const [failed, setFailed] = useState(false);
-  const source = `/s/${slug}/view/${file.id}`;
   const fail = () => setFailed(true);
   if (failed) return <p className={styles.note}>{t("viewer.failed")}</p>;
   switch (file.view) {

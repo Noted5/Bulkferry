@@ -22,8 +22,11 @@ import { leave } from "~/upload/store";
 import styles from "./account.module.css";
 import { ComputersSection } from "./computers";
 import { longEnough, NewPassword } from "./enter";
+import { OwnMail } from "./mail";
 
 type Overview = {
+  /** Confirmed, for warnings */
+  mail: string | null;
   name: string;
   role: Role;
   used: number;
@@ -32,6 +35,8 @@ type Overview = {
   recovery_codes: number;
   passkeys: { id: string; name: string; created: number; used: number | null }[];
   services: { id: string; name: string; known_as: string | null }[];
+  /** Browsers with this account, the one that asks first */
+  sessions: { id: string; browser: string; created: number; used: number; here: boolean }[];
   keys: { id: string; name: string; scopes: string[]; created: number; used: number | null; expires: number | null }[];
 };
 
@@ -98,6 +103,7 @@ export function AccountPage() {
             <Row title={t("account.used")} hint={data.storage_limit ? t("account.usedOf", { used: bytes(data.used), limit: bytes(data.storage_limit) }) : t("account.usedOnly", { used: bytes(data.used) })}>
               {data.storage_limit && <Progress className={styles.meter} aria-label={t("account.used")} value={data.used} max={data.storage_limit} />}
             </Row>
+            {(state.mail || data.mail) && <OwnMail address={data.mail} onChange={account.reload} />}
             <Row title={t("account.theme")} stack>
               <Theme />
             </Row>
@@ -157,6 +163,8 @@ export function AccountPage() {
             {!!newCodes.error && <Alert tone="danger" title={explain(newCodes.error)} />}
           </section>
 
+          <SignedIn sessions={data.sessions} onChange={account.reload} />
+
           <ComputersSection />
 
           <section className="section" aria-labelledby="keys">
@@ -198,6 +206,41 @@ export function AccountPage() {
         {typeof open === "object" && <Codes codes={open.codes} onDone={close} />}
       </Sheet>
     </>
+  );
+}
+
+function SignedIn({ sessions, onChange }: { sessions: Overview["sessions"]; onChange: () => void }) {
+  const end = useAction(async (id?: string) => {
+    await api("DELETE", id ? `/account/sessions/${id}` : "/account/sessions");
+    onChange();
+  });
+  return (
+    <section className="section" aria-labelledby="sessions">
+      <div className="head">
+        <div className="lines">
+          <h2 id="sessions">{t("account.sessions")}</h2>
+          <p className="quiet small">{t("account.sessionsHint")}</p>
+        </div>
+        {sessions.length > 1 && (
+          <Button variant="secondary" size="sm" loading={end.busy} onClick={() => end.run()}>
+            {t("account.sessionsEnd")}
+          </Button>
+        )}
+      </div>
+      <div className="group">
+        {sessions.map((one) => (
+          <Row key={one.id} title={one.browser || t("account.sessionUnknown")} hint={one.here ? t("account.sessionHere") : t("account.sessionSeen", { date: date(one.used) })}>
+            {!one.here && (
+              <Button variant="secondary" size="sm" disabled={end.busy} onClick={() => end.run(one.id)}>
+                {t("account.signOut")}
+                <span className="hidden"> {one.browser || t("account.sessionUnknown")}</span>
+              </Button>
+            )}
+          </Row>
+        ))}
+      </div>
+      {!!end.error && <Alert tone="danger" title={explain(end.error)} />}
+    </section>
   );
 }
 

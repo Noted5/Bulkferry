@@ -26,7 +26,10 @@ futures-util = { version = "0.3", default-features = false, features = ["alloc"]
 hyper = { version = "1.13", features = ["http1", "server"] }
 hyper-util = { version = "0.1.22", features = ["server-graceful", "service", "tokio"] }
 ipnet = { version = "2.12", features = ["serde"] }
-jiff.workspace = true
+# The image has no list of time zones, so the server brings its own.
+jiff = { workspace = true, features = ["tzdb-bundle-always"] }
+# Writes emails and hands them to a mail server. It checks certificates in the same way as bs-client.
+lettre = { version = "0.11.27", default-features = false, features = ["aws-lc-rs", "builder", "rustls-platform-verifier", "smtp-transport", "tokio1-rustls"] }
 qrcodegen = "1.8"
 serde.workspace = true
 serde_json.workspace = true

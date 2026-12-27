@@ -55,6 +55,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The state of the server in the app, with the room that is left, and a list of the connected computers on the website.
 - Two lines in the settings of the compose files choose where the app and the uploaded files go, for example on two different disks.
 - Compose files for four ways to the internet: own relay, direct, Tailscale Funnel and Cloudflare Tunnel.
+- **Links that open later.** Until then, visitors see a countdown, and the page opens by itself.
+- **Links only for people with an account,** or only for some of them. Visitors sign in and come back to the link.
+- A colour and a background picture for a single link.
+- **Collections:** one page with several links, for example all albums of a trip. Links with a password show only their title there.
+- Clean up: the largest, the oldest and the never downloaded links, and many of them removed in one go.
+- Everybody sees in which browsers they are signed in, and signs out a lost one.
+- **A backup every night** to a disk of your choice, encrypted. Each one is read back to check it, old ones go by themselves, and the server says when it fails.
+- **The same file only once.** What you have on the server already is not sent again, from the website and from the app. Files with the same content share their room, whoever sent them.
+- **Move files** to another disk or folder while their links go on working, also during a download and after a restart.
+- **S3 storage** as a place for files, such as Backblaze B2, Cloudflare R2, Amazon S3 or Garage. The server warns when it does not answer.
+- **My links in the app:** all links with their downloads and their end. Copy them, change the end, withdraw them, and bring them back within a day.
+- **Receive files in the app:** a link and a QR code for phones and for people without BulkShare. What they send arrives on this computer by itself, in a folder of its own. While the computer is off, it waits on the server.
+- **Download alerts:** the app says when somebody downloads from your links, once in ten minutes for each link. It can be switched off.
+- **Pause** what is being sent, and "Send this one first": everything else waits until it is through. A pause sends nothing twice, however long it is.
+- **Several servers** in one app, for example your own and one of a friend. You choose for every link.
+- **End-to-end encrypted links,** from the website and from the app. Files, names, title and message are encrypted before they leave the computer, and only the link has the key. Visitors need nothing but their browser, also for large files and for a zip of everything.
+- **Email:** the server sends through an email account that you have already. People send a link to others from the website and see who got it. Everybody can hear about their links one day before they end. The messages of the server can go out by email too.
+- A line for the time zone in the compose files. Emails and the backup at night follow it.
 - **Messages from the server** to Discord, Telegram, Slack, ntfy, Gotify or a program of your own: warnings, new versions, received files and new links. They never contain passwords, links or names of files, and wait if the internet is down.
 - The server warns when its disk is almost full, when nobody can reach it from the internet for 5 minutes, when the certificate is not renewed, and when DuckDNS fails. It names the likely reasons.
 - The speed that visitors get, measured while they download.
@@ -87,6 +105,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - One file that could not be deleted stopped the whole clean-up of the server.
 - After cancelling an upload on the website, the screen did not go to sleep until the page was closed.
 - After connecting the app to another server, unfinished uploads of the old one could come back.
+- After quitting the app during an upload, the old upload could still withdraw the link that the restarted app had finished.
 - Chosen words and marks on the website stayed blue with every accent colour.
 - Passkeys work without entering a name first, and one that never worked no longer locks its owner out.
 - The website no longer jumps when the tab changes.

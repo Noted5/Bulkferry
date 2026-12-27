@@ -14,8 +14,10 @@ import { date, t } from "@/lang";
 import { Sheet } from "@/parts/sheet";
 import { useAction, useLoad } from "@/use";
 import { Row } from "~/parts";
+import { useServer } from "~/state";
+import { MailServer } from "./mail";
 
-const KINDS = ["discord", "telegram", "slack", "ntfy", "gotify", "webhook"] as const;
+const KINDS = ["email", "discord", "telegram", "slack", "ntfy", "gotify", "webhook"] as const;
 const EVENTS = ["health", "update", "received", "link"] as const;
 type Kind = (typeof KINDS)[number];
 type Event = (typeof EVENTS)[number];
@@ -44,6 +46,7 @@ export function ChannelsSection() {
   const changed = typeof open === "object" ? open : undefined;
   return (
     <section className="section">
+      <MailServer />
       <p className="quiet">{t("channels.hint")}</p>
       {!!list.error && <Alert tone="danger" title={explain(list.error)} />}
       {!list.data && !list.error && <Skeleton label={t("common.loading")} lines={3} />}
@@ -95,6 +98,7 @@ function Events({ value, onChange }: { value: Event[]; onChange: (events: Event[
 }
 
 function Add({ onDone }: { onDone: () => void }) {
+  const { state } = useServer();
   const [kind, setKind] = useState<Kind>("discord");
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
@@ -103,7 +107,9 @@ function Add({ onDone }: { onDone: () => void }) {
   const [events, setEvents] = useState<Event[]>(["health", "update", "received"]);
   const home = useId();
   const telegram = kind === "telegram";
-  const hasToken = kind !== "discord" && kind !== "slack";
+  const email = kind === "email";
+  const missing = email && !state.mail;
+  const hasToken = kind !== "discord" && kind !== "slack" && !email;
   const canBeNear = hasToken && !telegram;
   const add = useAction(async () => {
     const body = { kind, name: name.trim() || t(`channels.kind.${kind}`), url, token: hasToken ? token : null, near: canBeNear && near, events };
@@ -149,7 +155,7 @@ function Add({ onDone }: { onDone: () => void }) {
       <Input
         label={t(`channels.url.${kind}`)}
         description={t(`channels.url.${kind}Hint`)}
-        type={telegram ? "text" : "url"}
+        type={email ? "email" : telegram ? "text" : "url"}
         required={!telegram}
         autoComplete="off"
         spellCheck={false}
@@ -167,8 +173,9 @@ function Add({ onDone }: { onDone: () => void }) {
         </div>
       )}
       <Events value={events} onChange={setEvents} />
+      {missing && <Alert tone="info" title={t("mail.first")} />}
       {!!add.error && <Alert tone="danger" title={explain(add.error)} />}
-      <Button type="submit" loading={add.busy} disabled={(telegram ? !token.trim() : !url.trim()) || events.length === 0}>
+      <Button type="submit" loading={add.busy} disabled={(telegram ? !token.trim() : !url.trim()) || missing || events.length === 0}>
         {t("channels.save")}
       </Button>
     </form>

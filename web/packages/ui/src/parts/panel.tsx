@@ -8,7 +8,7 @@ import { t } from "@/lang";
 import styles from "./panel.module.css";
 import { smoothRect } from "./smooth";
 
-type Look = Pick<State, "name" | "logo" | "backgrounds" | "background" | "shuffle" | "slideshow" | "imprint" | "privacy" | "note">;
+export type Look = Pick<State, "name" | "logo" | "backgrounds" | "background" | "shuffle" | "slideshow" | "imprint" | "privacy" | "note">;
 
 /** The pictures of the admin, or quiet sheets in the colours of the theme. */
 export function Backdrop({ look, page = "", children }: { look?: Look; page?: string; children: ReactNode }) {
@@ -126,7 +126,8 @@ function Pictures({ names, look, page }: { names: string[]; look: Look; page: st
   );
 }
 
-const address = (name: string) => `/api/v1/look/backgrounds/${name}`;
+/** Pictures of the admin have a name, the one of a single link has a whole address. */
+const address = (name: string) => (name.startsWith("/") ? name : `/api/v1/look/backgrounds/${name}`);
 
 /**
  * Stays where it is while a long page scrolls. Where the page would run into it, it fades away and takes no clicks.

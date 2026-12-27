@@ -27,8 +27,9 @@ pub enum TypeRule {
 }
 
 /// The accents of Arc UI
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
 #[serde(rename_all = "snake_case")]
+#[sqlx(rename_all = "snake_case")]
 pub enum Accent {
     Neutral,
     Violet,
@@ -104,6 +105,8 @@ pub struct Settings {
     pub uploaders: Uploaders,
     /// Whether a share may hide who sent it
     pub anonymous: bool,
+    /// Whether links may be encrypted, so that nobody here can read their files
+    pub encrypted: bool,
     /// Milliseconds. `None`: links do not end
     pub default_lifetime: Option<i64>,
     pub max_lifetime: Option<i64>,
@@ -125,6 +128,16 @@ pub struct Settings {
     pub update_check: bool,
 }
 
+/// Such as #7747ff. It becomes part of the pages, so nothing else gets through.
+pub fn color(text: &str) -> Result<String, String> {
+    let color = text.trim().to_ascii_lowercase();
+    let digits = color.strip_prefix('#').unwrap_or_default();
+    if digits.len() != 6 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("Write the colour like #7747ff".into());
+    }
+    Ok(color)
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -144,6 +157,7 @@ impl Default for Settings {
             lan_url: None,
             uploaders: Uploaders::Users,
             anonymous: true,
+            encrypted: true,
             default_lifetime: Some(7 * DAY),
             max_lifetime: None,
             max_share_size: None,
@@ -188,11 +202,7 @@ impl Settings {
         if self.max_share_size.is_some_and(|s| s < 1) || self.storage_limit.is_some_and(|s| s < 1) {
             return Err("A size limit must be larger than zero".into());
         }
-        self.accent_color = self.accent_color.trim().to_ascii_lowercase();
-        let digits = self.accent_color.strip_prefix('#').unwrap_or_default();
-        if digits.len() != 6 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err("Write the colour like #7747ff".into());
-        }
+        self.accent_color = color(&self.accent_color)?;
         self = self.complete();
         if !(5..=3600).contains(&self.slideshow) {
             return Err("A background picture stays for 5 seconds to one hour".into());

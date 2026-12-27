@@ -9,6 +9,7 @@ use crate::message::{File, Hex, Offer, Reason, TransferId};
 use crate::node::{Event, Inner, Node, Peer};
 use crate::{BoxFuture, Error};
 use bs_core::devices::{DeviceId, Standing, Trust};
+use std::path::PathBuf;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
@@ -22,6 +23,8 @@ pub struct Outside {
     pub near: bool,
     /// Path, size and time of change
     pub files: Vec<(String, u64, Option<i64>)>,
+    /// Somebody here made a link for them. Nobody is asked, and they go into this folder.
+    pub expected: Option<PathBuf>,
 }
 
 impl Outside {
@@ -53,7 +56,11 @@ impl Outside {
             os: String::new(),
             standing: Standing {
                 known: false,
-                trust: Trust::Ask,
+                trust: if self.expected.is_some() {
+                    Trust::Trusted
+                } else {
+                    Trust::Ask
+                },
                 name_taken: false,
             },
             picture: None,
@@ -61,6 +68,7 @@ impl Outside {
             server: Some(self.near),
             addresses: Vec::new(),
             wake: Vec::new(),
+            folder: self.expected.clone(),
         }
     }
 }

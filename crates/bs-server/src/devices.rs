@@ -6,8 +6,9 @@ use crate::db;
 use crate::error::{Fail, Result};
 use crate::limit;
 use crate::log::Category;
-use crate::settings::{HOUR, Uploaders};
+use crate::settings::{DAY, HOUR, Uploaders};
 use crate::shares::{self, Share, Status, count, smallest};
+use crate::storage::Spot;
 use crate::users::{Role, User, Via};
 use crate::web::{self, In, Visitor};
 use axum::Json;
@@ -126,6 +127,16 @@ impl Presence {
         if let Some(here) = self.here.lock().unwrap().get(id) {
             here.news.send_replace(());
         }
+    }
+
+    /// Something changed for all computers of this account.
+    pub async fn tell_user(&self, app: &App, user: &str) -> Result<()> {
+        let own: Vec<String> = sqlx::query_scalar("SELECT id FROM devices WHERE user_id = ?")
+            .bind(user)
+            .fetch_all(&app.db)
+            .await?;
+        own.iter().for_each(|id| self.tell(id));
+        Ok(())
     }
 
     pub fn tell_all(&self) {
@@ -413,10 +424,13 @@ async fn state(app: &App, user: &User, device: &str) -> Result<Value> {
     let settings = app.settings();
     let most = smallest(settings.max_lifetime, user.lifetime_limit);
     let shares: Vec<Share> = sqlx::query_as(
-        "SELECT * FROM shares WHERE device_id = ? AND offer IN ('waiting', 'accepted') AND status IN ('uploading', 'ready')
+        "SELECT * FROM shares
+         WHERE (device_id = ?1 AND offer IN ('waiting', 'accepted') AND status IN ('uploading', 'ready'))
+            OR (deliver = ?1 AND fetched IS NULL AND status = 'ready' AND (expires IS NULL OR expires > ?2))
          ORDER BY created",
     )
     .bind(device)
+    .bind(now_ms())
     .fetch_all(&app.db)
     .await?;
     let mut offers = Vec::with_capacity(shares.len());
@@ -425,11 +439,17 @@ async fn state(app: &App, user: &User, device: &str) -> Result<Value> {
             .files(app)
             .await?
             .iter()
+            .filter(|f| f.quarantine.is_none())
             .map(|f| json!({ "id": f.id, "path": f.path, "size": f.size, "modified": f.modified }))
             .collect();
+        if files.is_empty() {
+            continue;
+        }
         offers.push(json!({
             "id": share.id, "from": share.sender, "near": share.near, "files": files,
             "accepted": share.offer == Some(Offer::Accepted), "ready": share.status == Status::Ready,
+            // The computer made a link for them, so nobody has to be asked. Its title gives the folder a name.
+            "expected": share.deliver.is_some(), "title": share.title,
         }));
     }
     Ok(json!({
@@ -438,11 +458,42 @@ async fn state(app: &App, user: &User, device: &str) -> Result<Value> {
             "public_url": settings.public_url, "lan_url": settings.lan_url,
             "uploads": settings.uploaders != Uploaders::Admin || user.role == Role::Admin,
             "anonymous": settings.anonymous,
+            "encrypted": settings.public_url.as_ref().is_some_and(|base| app.encrypts(base)),
             "default_lifetime": smallest(settings.default_lifetime, most), "max_lifetime": most,
             "max_size": smallest(settings.max_share_size, user.share_limit),
         },
         "offers": offers,
+        "downloads": pickups(app, user).await?,
     }))
+}
+
+/// The last times that somebody downloaded from links of this account
+async fn pickups(app: &App, user: &User) -> Result<Vec<Value>> {
+    #[derive(sqlx::FromRow)]
+    struct Pickup {
+        id: i64,
+        share_id: String,
+        title: String,
+        first: Option<String>,
+        files: i64,
+        downloads: i64,
+    }
+    let last: Vec<Pickup> = sqlx::query_as(
+        "SELECT p.id, p.share_id, s.title,
+                (SELECT path FROM files WHERE share_id = s.id AND replaced IS NULL AND NOT s.encrypted ORDER BY position LIMIT 1) AS first,
+                (SELECT count(*) FROM files WHERE share_id = s.id AND replaced IS NULL) AS files,
+                (SELECT count(*) FROM pickups WHERE share_id = s.id AND id <= p.id) AS downloads
+         FROM pickups p JOIN shares s ON s.id = p.share_id WHERE p.user_id = ? ORDER BY p.id DESC LIMIT 20",
+    )
+    .bind(&user.id)
+    .fetch_all(&app.db)
+    .await?;
+    let pickups = last.into_iter().map(|p| {
+        json!({
+            "id": p.id, "link": p.share_id, "title": p.title, "first": p.first, "files": p.files, "times": p.downloads,
+        })
+    });
+    Ok(pickups.collect())
 }
 
 /// How much this account can still upload
@@ -491,7 +542,7 @@ pub async fn check_target(app: &App, user: &User, device: &str) -> Result<()> {
 
 async fn offered(app: &App, device: &Device, id: &str) -> Result<Share> {
     let share = Share::by_id(app, id).await?;
-    if share.device_id.as_ref() != Some(&device.id) {
+    if share.device_id.as_ref() != Some(&device.id) && share.deliver.as_ref() != Some(&device.id) {
         return Err(Fail::not_found());
     }
     Ok(share)
@@ -527,6 +578,13 @@ pub async fn answer(
     In(answer): In<Answer>,
 ) -> Result<Json<Value>> {
     let share = offered(&app, &device, &id).await?;
+    if share.deliver.is_some() {
+        // Nobody wants them on this computer. On the website they stay as long as others.
+        if !matches!(answer.answer, Choice::Accept) {
+            fetched(&app, &device, &share, false).await?;
+        }
+        return Ok(Json(json!({ "ok": true })));
+    }
     let (offer, words) = match answer.answer {
         Choice::Accept => (Offer::Accepted, "A computer accepted files"),
         Choice::Decline => (Offer::Declined, "A computer declined files"),
@@ -594,30 +652,48 @@ pub async fn answer(
     Ok(Json(json!({ "ok": true })))
 }
 
+/// The computer does not have to load these files any more.
+async fn fetched(app: &App, device: &Device, share: &Share, has_them: bool) -> Result<()> {
+    // Once they are on the computer, a day is enough to change one's mind.
+    let end = has_them.then(|| now_ms() + DAY);
+    sqlx::query(
+        "UPDATE shares SET fetched = ?1, far = 0, expires = min(coalesce(expires, ?2), coalesce(?2, expires))
+         WHERE id = ?3 AND fetched IS NULL",
+    )
+    .bind(now_ms())
+    .bind(end)
+    .bind(&share.id)
+    .execute(&app.db)
+    .await?;
+    app.hub.changed(&share.id);
+    app.devices.tell(&device.id);
+    Ok(())
+}
+
 /// One piece of a file. The hash lets the computer see whether it arrived intact.
 pub async fn piece(app: S, device: Device, Path((id, file, n)): Path<(String, String, u32)>) -> Result<Response> {
     let share = offered(&app, &device, &id).await?;
-    if share.status != Status::Ready || share.offer != Some(Offer::Accepted) {
+    if share.status != Status::Ready || (share.offer != Some(Offer::Accepted) && share.deliver.is_none()) {
         return Err(over());
     }
     let file = share.file(&app, &file).await?;
+    if file.quarantine.is_some() {
+        return Err(Fail::forbidden("An admin of this server holds this file back"));
+    }
     let start = i64::from(n) * PIECE;
     if start >= file.size {
         return Err(Fail::not_found());
     }
     let length = PIECE.min(file.size - start) as usize;
-    let path = app.folder(&file.at, &share.id)?.join(&file.id);
-    let (data, hash) = tokio::task::spawn_blocking(move || {
-        use std::io::{Read as _, Seek as _, SeekFrom};
-        let mut file = std::fs::File::open(path)?;
-        file.seek(SeekFrom::Start(start as u64))?;
-        let mut data = vec![0; length];
-        file.read_exact(&mut data)?;
-        let hash = blake3::hash(&data);
-        Ok::<_, std::io::Error>((data, hash))
-    })
-    .await
-    .map_err(Fail::internal)??;
+    let from = app.locate(&file.id).await?;
+    let data = match from {
+        Spot::Cloud(object) => {
+            let cloud = app.s3().ok_or_else(over)?;
+            cloud.get(&object, start as u64, length as u64).await?
+        }
+        Spot::Disk(path) => read(path, start as u64, length).await?,
+    };
+    let hash = blake3::hash(&data);
     Ok((
         [(HeaderName::from_static("part-hash"), hash.to_hex().to_string())],
         data,
@@ -625,9 +701,31 @@ pub async fn piece(app: S, device: Device, Path((id, file, n)): Path<(String, St
         .into_response())
 }
 
+async fn read(path: std::path::PathBuf, start: u64, length: usize) -> Result<Vec<u8>> {
+    let work = move || {
+        use std::io::{Read as _, Seek as _, SeekFrom};
+        let mut file = std::fs::File::open(path)?;
+        file.seek(SeekFrom::Start(start))?;
+        let mut data = vec![0; length];
+        file.read_exact(&mut data)?;
+        Ok::<_, std::io::Error>(data)
+    };
+    Ok(tokio::task::spawn_blocking(work).await.map_err(Fail::internal)??)
+}
+
 /// The computer has everything, so nothing has to stay here.
 pub async fn taken(app: S, device: Device, visitor: Visitor, Path(id): Path<String>) -> Result<Json<Value>> {
     let share = offered(&app, &device, &id).await?;
+    if share.deliver.is_some() {
+        fetched(&app, &device, &share, true).await?;
+        let words = format!("A computer loaded received files: {}", shares::bytes(share.size));
+        app.log(Category::Device, words)
+            .share(&id)
+            .user(Some(&device.user.id))
+            .ip(visitor.ip)
+            .await;
+        return Ok(Json(json!({ "ok": true })));
+    }
     let done = sqlx::query(
         "UPDATE shares SET offer = 'taken', status = 'expired', ended = ? WHERE id = ? AND offer = 'accepted' AND status = 'ready'",
     )

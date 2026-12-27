@@ -23,12 +23,20 @@ const LASTS: i64 = 30 * DAY;
 
 pub async fn start(app: &App, visitor: &Visitor, user: &str) -> Result<Response> {
     let (token, now) = (crypt::token(""), now_ms());
-    sqlx::query("INSERT INTO sessions (hash, user_id, created, confirmed, expires) VALUES (?, ?, ?, ?, ?)")
+    sqlx::query("INSERT INTO sessions (hash, user_id, created, confirmed, expires, id, browser, used) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
         .bind(crypt::fingerprint(&token))
         .bind(user)
         .bind(now)
         .bind(now)
         .bind(now + LASTS)
+        .bind(crypt::id())
+        .bind(&visitor.browser)
+        .bind(now)
+        .execute(&app.db)
+        .await?;
+    sqlx::query("UPDATE users SET seen = ? WHERE id = ?")
+        .bind(now)
+        .bind(user)
         .execute(&app.db)
         .await?;
     let cookie = web::set_cookie(visitor, COOKIE, &token, LASTS / 1000);
@@ -61,6 +69,7 @@ pub async fn state(app: S, Anybody(user): Anybody, visitor: Visitor, headers: He
         "https": visitor.https,
         "warning": visitor.warning(),
         "passkeys": passkeys,
+        "mail": app.mail().is_some(),
         "version": bs_core::VERSION,
         "name": settings.name,
         "accent": settings.accent,
@@ -81,6 +90,7 @@ pub async fn state(app: S, Anybody(user): Anybody, visitor: Visitor, headers: He
         "version_days": settings.version_days,
         "uploaders": settings.uploaders,
         "anonymous": settings.anonymous,
+        "encrypted": app.encrypts(&app.base(&visitor)),
         "default_lifetime": settings.default_lifetime,
         "max_lifetime": settings.max_lifetime,
         "max_share_size": settings.max_share_size,

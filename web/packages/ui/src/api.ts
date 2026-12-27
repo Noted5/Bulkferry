@@ -82,6 +82,10 @@ export type State = {
   https: boolean;
   warning: string | null;
   passkeys: boolean;
+  /** Emails can be sent */
+  mail: boolean;
+  /** Links can be encrypted from here */
+  encrypted: boolean;
   version: string;
   name: string;
   accent: string;
@@ -120,10 +124,20 @@ export type SharedFile = {
   size: number;
   modified: number | null;
   received?: number;
+  /** Its number in an encrypted link */
+  n?: number;
   held_back?: boolean | string | null;
   thumb?: boolean;
   view?: "image" | "video" | "audio" | "pdf" | "text" | null;
 };
+
+/** What one link has instead of the look of the server */
+export type OwnLook = { accent: string | null; accent_color: string | null; background: string | null };
+
+export type Audience = "anyone" | "users" | "some";
+
+/** A link that opens later. `opens_in` counts from the clock of the server. */
+export type Closed = { opens: number; opens_in: number; title: string; message: string; sender: string; look: OwnLook };
 
 export type Status = "uploading" | "stalled" | "ready" | "expired" | "revoked" | "failed";
 
@@ -133,11 +147,16 @@ export type Share = {
   message: string;
   sender: string;
   as_zip: boolean;
+  /** Files and names are unreadable without the part behind the # of the link. */
+  encrypted: boolean;
   size: number;
   zip_size?: number;
   created: number;
   ready: number | null;
   expires: number | null;
+  /** Set as long as visitors have to wait */
+  opens: number | null;
+  look: OwnLook;
   received?: number;
   speed?: number;
   seconds_left?: number | null;
@@ -151,6 +170,9 @@ export type OwnShare = Share & {
   lifetime: number | null;
   downloads: number;
   card: boolean;
+  audience: Audience;
+  /** The names of those who may open it, with the audience "some" */
+  guests: string[];
   /** When the files of a withdrawn link are deleted */
   purge: number | null;
   received_files: boolean;

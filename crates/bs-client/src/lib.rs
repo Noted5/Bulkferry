@@ -3,14 +3,17 @@
 mod address;
 mod call;
 mod http;
+mod links;
+pub mod secret;
 mod server;
 mod upload;
 
 pub use address::Base;
-pub use call::{Call, Reply};
+pub use call::{Call, Kept, Reply};
 pub use http::{Http, Line};
 pub use hyper::Method;
-pub use server::{About, Access, News, Offer, OfferedFile, Server, pair};
+pub use links::{Inbox, MyLink};
+pub use server::{About, Access, News, Offer, OfferedFile, Pickup, Server, pair};
 pub use upload::{Done, Monitor, Pace, Reserved, Upload, Wish};
 
 /// Why something did not work.

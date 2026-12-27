@@ -15,6 +15,7 @@ services:
       - "${BULKSHARE_PORT:-8080}:8080"
     environment:
       BULKSHARE_LAN_URL: ${BULKSHARE_LAN_URL:-}
+      TZ: ${TZ:-UTC}
       BULKSHARE_PUBLIC_URL: ${BULKSHARE_PUBLIC_URL:-}
       BULKSHARE_TRUSTED_PROXIES: ${BULKSHARE_TRUSTED_PROXIES:-}
       # The names of the folders, as the website shows them, and which of the extra ones are in use

@@ -52,6 +52,12 @@ pub async fn save_settings(
         .all()
         .filter(|at| !old.folders.all().any(|known| known == *at))
     {
+        if at.is_cloud() {
+            if app.s3().is_none() {
+                return Err(Fail::invalid("The S3 storage is not set up yet"));
+            }
+            continue;
+        }
         let folder = app
             .folder(at, "")
             .map_err(|_| Fail::invalid("This disk is not connected to the server"))?;
@@ -111,12 +117,16 @@ pub async fn storage(app: S, _: Admin) -> Result<Json<Value>> {
         .map(|(name, used, links)| json!({ "name": name, "used": used, "links": links }))
         .collect();
     let disks = storage::disks(&app).await?;
-    let places: Vec<Value> = app
+    let mut places: Vec<Value> = app
         .config
         .places
         .iter()
         .map(|place| json!({ "id": place.id, "name": place.name, "there": disks.iter().any(|disk| disk.place == place.id) }))
         .collect();
+    if let Some(cloud) = app.s3() {
+        places.push(json!({ "id": crate::s3::PLACE, "name": format!("S3, {}", cloud.account.bucket), "there": true }));
+    }
+    let moving = crate::mover::state(&app).await?;
     let by_place: Vec<(String, i64)> = sqlx::query_as(
         "SELECT f.place, sum(f.size) FROM files f JOIN shares s ON s.id = f.share_id WHERE s.deleted IS NULL GROUP BY f.place",
     )
@@ -124,7 +134,7 @@ pub async fn storage(app: S, _: Admin) -> Result<Json<Value>> {
     .await?;
     let stored: HashMap<String, i64> = by_place.into_iter().collect();
     Ok(Json(
-        json!({ "disks": disks, "places": places, "stored": stored, "used": used, "links": links, "limit": app.settings().storage_limit, "owners": owners }),
+        json!({ "moving": moving, "disks": disks, "places": places, "stored": stored, "used": used, "links": links, "limit": app.settings().storage_limit, "owners": owners }),
     ))
 }
 

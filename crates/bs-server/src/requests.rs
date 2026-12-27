@@ -6,7 +6,7 @@ use crate::error::{Fail, Result};
 use crate::limit;
 use crate::log::Category;
 use crate::shares::{self, New, hash_share_password};
-use crate::users::{Scope, User};
+use crate::users::{Scope, User, Via};
 use crate::web::{self, In, Visitor, given};
 use axum::Json;
 use axum::extract::{FromRequest as _, Path};
@@ -30,6 +30,8 @@ pub struct Request {
     created: i64,
     expires: Option<i64>,
     closed: Option<i64>,
+    /// What comes goes on to this computer by itself.
+    pub device_id: Option<String>,
 }
 
 /// Cancelled uploads do not count.
@@ -128,6 +130,9 @@ pub struct NewRequest {
     /// How long received files stay. Missing: as usual
     #[serde(default, deserialize_with = "given")]
     keep: Option<Option<i64>>,
+    /// Only for a computer that asks itself: the files are for it.
+    #[serde(default)]
+    to_me: bool,
 }
 
 pub async fn create(
@@ -148,12 +153,21 @@ pub async fn create(
     if new.lifetime.is_some_and(|time| time < 60_000) {
         return Err(Fail::invalid("A link has to work for at least one minute"));
     }
-    let keep = shares::lifetime(&app, Some(&user), new.keep)?;
+    let device = match (&user.via, new.to_me) {
+        (_, false) => None,
+        (Via::Device(id), true) => Some(id.clone()),
+        _ => return Err(Fail::forbidden("Only a connected computer can do that")),
+    };
+    let keep = match &device {
+        // The computer may be off for weeks. Once it has them, they go soon.
+        Some(_) => shares::smallest(app.settings().max_lifetime, user.lifetime_limit),
+        None => shares::lifetime(&app, Some(&user), new.keep)?,
+    };
     let password = hash_share_password(new.password.as_deref()).await?;
     let (id, slug, now) = (crypt::id(), crypt::id(), now_ms());
     sqlx::query(
-        "INSERT INTO requests (id, slug, owner, title, message, password, max_size, max_uploads, keep, created, expires)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO requests (id, slug, owner, title, message, password, max_size, max_uploads, keep, created, expires, device_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(&slug)
@@ -166,6 +180,7 @@ pub async fn create(
     .bind(keep)
     .bind(now)
     .bind(new.lifetime.map(|time| now + time))
+    .bind(&device)
     .execute(&app.db)
     .await?;
     app.log(Category::Share, "A link for receiving files was made")
@@ -189,10 +204,14 @@ pub async fn list(app: S, user: User, visitor: Visitor) -> Result<Json<Value>> {
     .await?;
     let mut answer = Vec::with_capacity(requests.len());
     for r in requests {
+        let name: Option<String> = sqlx::query_scalar("SELECT name FROM devices WHERE id = ?")
+            .bind(&r.device_id)
+            .fetch_optional(&app.db)
+            .await?;
         answer.push(json!({
             "id": r.id, "url": format!("{}/r/{}", app.base(&visitor), r.slug), "title": r.title, "created": r.created,
             "expires": r.expires, "password": r.password.is_some(), "max_size": r.max_size,
-            "max_uploads": r.max_uploads, "uploads": r.used(&app).await?,
+            "max_uploads": r.max_uploads, "uploads": r.used(&app).await?, "device": r.device_id, "device_name": name,
         }));
     }
     Ok(Json(json!({ "requests": answer })))

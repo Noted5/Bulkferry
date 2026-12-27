@@ -1,5 +1,9 @@
 import { useSyncExternalStore } from "react";
 import { ApiError, api, type OwnShare, send } from "@/api";
+import type { Access } from "~/access";
+import { type Info, newSecret, sealedSize, sealInfo } from "~/secret/format";
+import { forgetAll, remember } from "~/secret/keys";
+import { loadInfo, reveal } from "~/secret/reveal";
 import type { Picked } from "./files";
 import type { News, Start } from "./worker";
 
@@ -12,6 +16,8 @@ export type Upload = {
   kind: "link" | "add" | "request" | "computer";
   /** The name of the computer */
   to?: string;
+  /** The key is only in the link. */
+  encrypted?: boolean;
   title: string;
   files: number;
   size: number;
@@ -23,7 +29,7 @@ export type Upload = {
   problem?: { code: string; message: string; file?: string };
 };
 
-type Kept = { id: string; token: string };
+type Kept = { id: string; token: string; secret?: string };
 /** Known to this browser and still open on the server */
 export type Unfinished = Kept & { share: OwnShare };
 
@@ -116,20 +122,34 @@ export type Options = {
   card: boolean;
   password: string | null;
   lifetime: number | null;
-};
+} & Access;
 
 const total = (files: { size: number }[]) => files.reduce((sum, file) => sum + file.size, 0);
 
 async function start(kind: Upload["kind"], path: string, title: string, files: Picked[], options: object) {
-  type Reserved = { id: string; url?: string; upload_token: string; files: { id: string }[] };
+  type Reserved = { id: string; url?: string; upload_token: string; files: { id: string; known?: boolean }[] };
   const list = files.map(({ path, size, file }) => ({ path, size, modified: file.lastModified }));
   const share = await api<Reserved>("POST", path, { ...options, files: list });
   keep([...kept().filter((one) => one.id !== share.id), { id: share.id, token: share.upload_token }]);
   change({ id: share.id, url: share.url ?? "", kind, title, files: files.length, size: total(files), sent: 0, speed: 0, phase: "sending" });
-  run({ share: share.id, token: share.upload_token, resume: false, files: files.map(({ file }, i) => ({ id: share.files[i].id, file })) });
+  run({ share: share.id, token: share.upload_token, resume: false, files: files.map(({ file }, i) => ({ id: share.files[i].id, known: share.files[i].known, file })) });
 }
 
-export const begin = (files: Picked[], options: Options) => start("link", "/shares", options.title, files, options);
+export const begin = (files: Picked[], options: Options, encrypt: boolean) =>
+  encrypt ? beginSecret(files, options) : start("link", "/shares", options.title, files, options);
+
+/** The server gets numbers instead of names, and everything else as one block that it cannot read. */
+async function beginSecret(files: Picked[], { title, message, ...options }: Options) {
+  const secret = newSecret();
+  const info: Info = { title, message, files: files.map(({ path, size, file }) => ({ path, size, modified: file.lastModified })) };
+  const list = files.map(({ size }, i) => ({ path: String(i + 1), size: sealedSize(size) }));
+  type Reserved = { id: string; url: string; upload_token: string; files: { id: string }[] };
+  const share = await api<Reserved>("POST", "/shares", { ...options, files: list, sealed: await sealInfo(secret, info) });
+  keep([...kept(), { id: share.id, token: share.upload_token, secret }]);
+  remember(share.id, secret, info);
+  change({ id: share.id, url: `${share.url}#${secret}`, kind: "link", encrypted: true, title, files: files.length, size: total(list), sent: 0, speed: 0, phase: "sending" });
+  run({ share: share.id, token: share.upload_token, secret, resume: false, files: files.map(({ file }, i) => ({ id: share.files[i].id, n: i + 1, file })) });
+}
 
 /** They appear in the link once all of them are there. */
 export const addTo = (share: OwnShare, files: Picked[]) => start("add", `/shares/${share.id}/files`, share.title, files, {});
@@ -190,7 +210,12 @@ export async function unfinished(): Promise<Unfinished[]> {
   for (const one of kept()) {
     if (one.id === current?.id && current.phase !== "failed") continue;
     try {
-      const share = await details(one);
+      let share = await details(one);
+      if (share.encrypted) {
+        if (!one.secret) throw new ApiError(410, "", "");
+        const headers = { authorization: `Bearer ${one.token}` };
+        share = reveal(share, await loadInfo(one.id, one.secret, headers), false);
+      }
       if (openFiles(share).length) open.push({ ...one, share });
       else forget(one.id);
     } catch (error) {
@@ -208,9 +233,9 @@ export function missing({ share }: Unfinished, chosen: Picked[]): { found: Start
   const byName = new Map(chosen.map((item) => [key(item.file.name, item.size, item.file.lastModified), item.file]));
   const found: Start["files"] = [];
   const lost: string[] = [];
-  for (const { id, path, size, modified } of openFiles(share)) {
+  for (const { id, n, path, size, modified } of openFiles(share)) {
     const file = byPath.get(key(path, size, modified)) ?? byName.get(key(path.slice(path.lastIndexOf("/") + 1), size, modified));
-    if (file) found.push({ id, file });
+    if (file) found.push({ id, n, file });
     else lost.push(path);
   }
   return { found, missing: lost };
@@ -220,9 +245,12 @@ export function goOn(one: Unfinished, files: Start["files"]) {
   const { share } = one;
   const open = openFiles(share);
   const kind = share.offer ? "computer" : share.status === "ready" ? "add" : share.url ? "link" : "request";
+  const { secret } = one;
   const sent = open.reduce((sum, file) => sum + (file.received ?? 0), 0);
-  change({ id: one.id, url: share.url ?? "", kind, title: share.title, files: open.length, size: total(open), sent, speed: 0, phase: "sending" });
-  run({ share: one.id, token: one.token, resume: true, files });
+  const size = secret ? open.reduce((sum, file) => sum + sealedSize(file.size), 0) : total(open);
+  const url = secret ? `${share.url}#${secret}` : (share.url ?? "");
+  change({ id: one.id, url, kind, encrypted: !!secret, title: share.title, files: open.length, size, sent, speed: 0, phase: "sending" });
+  run({ share: one.id, token: one.token, secret, resume: true, files });
 }
 
 export async function discard(one: Kept) {
@@ -252,6 +280,7 @@ export const clear = () => change(undefined);
 export function leave() {
   stop();
   change(undefined);
+  forgetAll();
 }
 
 export const isRunning = () => !!worker;

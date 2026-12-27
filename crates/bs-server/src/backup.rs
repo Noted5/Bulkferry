@@ -1,9 +1,12 @@
 //! Settings, accounts, records and the key of the server in one encrypted file. Uploaded files are not in it.
 
-use crate::app::S;
+use crate::app::{App, S};
 use crate::crypt::{self, Key};
 use crate::db::{self, Db};
 use crate::error::{Fail, Result};
+use crate::health::{note, set_note};
+use crate::log::Category;
+use crate::storage;
 use crate::users::Admin;
 use crate::web::{In, Visitor};
 use argon2::{Algorithm, Argon2, Params, Version};
@@ -12,9 +15,13 @@ use axum::body::Bytes;
 use axum::http::{HeaderMap, header};
 use axum::response::{IntoResponse as _, Response};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use serde::Deserialize;
+use bs_core::now_ms;
+use jiff::civil::Time;
+use jiff::{ToSpan as _, Zoned};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 const MAGIC: &[u8] = b"BulkShare backup 1\n";
 const SALT: usize = 16;
@@ -38,10 +45,20 @@ fn failed(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
-pub async fn make(data: &Path, db: &Db, key: &Key, passphrase: &str) -> Result<Vec<u8>, String> {
+fn check_passphrase(passphrase: &str) -> Result<(), String> {
     if passphrase.chars().count() < 10 {
         return Err("The passphrase needs at least 10 characters. Without it, nobody can open the backup".into());
     }
+    Ok(())
+}
+
+pub async fn make(data: &Path, db: &Db, key: &Key, passphrase: &str) -> Result<Vec<u8>, String> {
+    check_passphrase(passphrase)?;
+    let salt: [u8; SALT] = crypt::random();
+    seal(data, db, key, &salt, &passphrase_key(passphrase, &salt).await).await
+}
+
+async fn seal(data: &Path, db: &Db, key: &Key, salt: &[u8], lock: &Key) -> Result<Vec<u8>, String> {
     let copy = data.join(format!("backup-{}.tmp", crypt::id()));
     let result = async {
         // A clean copy, even while the server works.
@@ -54,11 +71,8 @@ pub async fn make(data: &Path, db: &Db, key: &Key, passphrase: &str) -> Result<V
     }
     .await;
     _ = std::fs::remove_file(&copy);
-    let salt: [u8; SALT] = crypt::random();
-    let sealed = passphrase_key(passphrase, &salt)
-        .await
-        .seal("backup", &[&key.0[..], &result?].concat());
-    Ok([MAGIC, &salt, &sealed].concat())
+    let sealed = lock.seal("backup", &[&key.0[..], &result?].concat());
+    Ok([MAGIC, salt, &sealed].concat())
 }
 
 /// Checks everything and puts it next to the data. The next start takes it over.
@@ -166,10 +180,236 @@ pub async fn restore(
     let app = app.0;
     tokio::spawn(async move {
         // The answer goes out first.
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
         app.restart();
     });
     Ok(Json(
         json!({ "ok": true, "message": "The server starts again with the backup. Then sign in with the login from the backup" }),
     ))
+}
+
+const PLAN: &str = "backup";
+/// On the chosen disk
+const FOLDER: &str = "BulkShare backups";
+const LOOK_EVERY: Duration = Duration::from_secs(5 * 60);
+const HOUR: i64 = 3_600_000;
+
+/// A backup every night, for as long as this exists
+#[derive(Serialize, Deserialize)]
+struct Plan {
+    place: String,
+    keep: u16,
+    salt: String,
+    /// Opens the backups. Made from the passphrase, which is stored nowhere, and encrypted with the key of the server.
+    lock: String,
+    tried: i64,
+    /// The last one that worked
+    made: Option<i64>,
+    size: i64,
+    problem: Option<String>,
+}
+
+impl Plan {
+    fn is_due(&self, now: &Zoned) -> bool {
+        // After a problem, for example a disk that is away, it tries again every hour.
+        if self.problem.is_some() {
+            return self.tried + HOUR <= now.timestamp().as_millisecond();
+        }
+        let three = |day: &Zoned| day.with().time(Time::constant(3, 0, 0, 0)).build();
+        let last_night = three(now).and_then(|night| {
+            if night > *now {
+                three(&now.checked_sub(1.day())?)
+            } else {
+                Ok(night)
+            }
+        });
+        // Also if the server was off at three.
+        last_night.is_ok_and(|night| self.tried < night.timestamp().as_millisecond())
+    }
+}
+
+fn folder(app: &App, place: &str) -> Option<PathBuf> {
+    app.place(place).map(|place| place.path.join(FOLDER))
+}
+
+pub async fn run(app: &App) {
+    loop {
+        tokio::select! {
+            () = app.stop.cancelled() => return,
+            () = tokio::time::sleep(LOOK_EVERY) => {}
+        }
+        if let Err(e) = round(app, &Zoned::now()).await {
+            app.log(Category::System, format!("The backup cannot be made: {e:?}"))
+                .error()
+                .await;
+        }
+    }
+}
+
+/// Makes a backup if it is time for it. Tests choose the time.
+pub async fn round(app: &App, now: &Zoned) -> Result<()> {
+    match note::<Plan>(app, PLAN).await? {
+        Some(mut plan) if plan.is_due(now) => carry_out(app, &mut plan, now).await,
+        _ => Ok(()),
+    }
+}
+
+/// The plan remembers how it went. The health page and the messages take it from there.
+async fn carry_out(app: &App, plan: &mut Plan, now: &Zoned) -> Result<()> {
+    plan.tried = now.timestamp().as_millisecond();
+    match save(app, plan, now).await {
+        Ok(size) => {
+            (plan.made, plan.size, plan.problem) = (Some(plan.tried), size, None);
+            app.log(Category::System, "The backup of this night is saved").await;
+        }
+        Err(problem) => plan.problem = Some(problem),
+    }
+    set_note(app, PLAN, &*plan).await
+}
+
+async fn save(app: &App, plan: &Plan, now: &Zoned) -> Result<i64, String> {
+    let folder = folder(app, &plan.place).ok_or("The disk for backups is not connected to the server")?;
+    let decode = |text: &str| URL_SAFE_NO_PAD.decode(text).map_err(failed);
+    let lock = app
+        .key
+        .open("backup plan", &decode(&plan.lock)?)
+        .and_then(|lock| lock.try_into().ok())
+        .map(Key)
+        .ok_or("The passphrase belongs to another server. Enter it again")?;
+    let bytes = seal(&app.config.data, &app.db, &app.key, &decode(&plan.salt)?, &lock).await?;
+    let (name, keep) = (format!("bulkshare-{}.backup", now.strftime("%Y-%m-%d")), plan.keep);
+    // A sleeping disk may take seconds.
+    tokio::task::spawn_blocking(move || {
+        storage::probe(&folder)?;
+        let file = folder.join(name);
+        crypt::write_private(&file, &bytes)?;
+        // Read again, because a backup that cannot be opened is none.
+        let whole = std::fs::read(&file)?;
+        if whole
+            .get(MAGIC.len() + SALT..)
+            .and_then(|sealed| lock.open("backup", sealed))
+            .is_none()
+        {
+            return Err(std::io::Error::other("the disk did not keep it as it was written"));
+        }
+        remove_old(&folder, keep.into())?;
+        Ok(bytes.len() as i64)
+    })
+    .await
+    .map_err(failed)?
+    .map_err(|e: std::io::Error| format!("The backup cannot be written: {e}"))
+}
+
+/// Touches nothing but backups with a date in their name.
+fn remove_old(folder: &Path, keep: usize) -> std::io::Result<()> {
+    let is_ours = |name: &str| {
+        name.strip_prefix("bulkshare-")
+            .and_then(|rest| rest.strip_suffix(".backup"))
+            .is_some_and(|day| day.parse::<jiff::civil::Date>().is_ok())
+    };
+    let mut names: Vec<String> = std::fs::read_dir(folder)?
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter(|name| is_ours(name))
+        .collect();
+    // The date is written so that the order of the letters is the order of the days.
+    names.sort_unstable_by(|a, b| b.cmp(a));
+    names
+        .iter()
+        .skip(keep)
+        .try_for_each(|old| std::fs::remove_file(folder.join(old)))
+}
+
+/// Why the last try failed, and since when there is no new backup
+pub async fn problem(app: &App) -> Result<Option<(String, Option<i64>)>> {
+    let plan = note::<Plan>(app, PLAN).await?;
+    Ok(plan.and_then(|plan| Some((plan.problem?, plan.made))))
+}
+
+pub async fn is_on(app: &App) -> Result<bool> {
+    Ok(note::<Plan>(app, PLAN).await?.is_some())
+}
+
+fn show_plan(app: &App, plan: Option<&Plan>) -> Value {
+    let places: Vec<Value> = app
+        .config
+        .places
+        .iter()
+        .map(|place| json!({ "place": place.id, "name": place.name }))
+        .collect();
+    json!({
+        "places": places, "folder": FOLDER,
+        "plan": plan.map(|plan| json!({
+            "place": plan.place, "keep": plan.keep, "made": plan.made, "size": plan.size, "problem": plan.problem,
+        })),
+    })
+}
+
+pub async fn plan(app: S, _: Admin) -> Result<Json<Value>> {
+    Ok(Json(show_plan(&app, note::<Plan>(&app, PLAN).await?.as_ref())))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewPlan {
+    place: String,
+    keep: u16,
+    /// Missing: as before
+    passphrase: Option<String>,
+}
+
+/// Makes the first backup at once, so that a mistake shows now and not when somebody needs one.
+pub async fn set_plan(app: S, Admin(admin): Admin, visitor: Visitor, In(new): In<NewPlan>) -> Result<Json<Value>> {
+    admin.confirmed()?;
+    if !(1..=365).contains(&new.keep) {
+        return Err(Fail::invalid("Between 1 and 365 backups can stay"));
+    }
+    if app.place(&new.place).is_none() {
+        return Err(Fail::invalid("This disk is not connected to the server"));
+    }
+    let before = note::<Plan>(&app, PLAN).await?;
+    let (salt, lock) = match (new.passphrase, before) {
+        (Some(passphrase), _) => {
+            visitor.needs_https()?;
+            check_passphrase(&passphrase).map_err(Fail::invalid)?;
+            let salt: [u8; SALT] = crypt::random();
+            let lock = app.key.seal("backup plan", &passphrase_key(&passphrase, &salt).await.0);
+            (URL_SAFE_NO_PAD.encode(salt), URL_SAFE_NO_PAD.encode(lock))
+        }
+        (None, Some(plan)) => (plan.salt, plan.lock),
+        (None, None) => return Err(Fail::invalid("Choose a passphrase first")),
+    };
+    let mut plan = Plan {
+        place: new.place,
+        keep: new.keep,
+        salt,
+        lock,
+        tried: now_ms(),
+        made: None,
+        size: 0,
+        problem: None,
+    };
+    let now = Zoned::now();
+    let size = save(&app, &plan, &now).await.map_err(Fail::invalid)?;
+    (plan.made, plan.size) = (Some(plan.tried), size);
+    set_note(&app, PLAN, &plan).await?;
+    app.audit(
+        &admin,
+        &visitor,
+        "backup.plan",
+        "",
+        &format!("every night, {} stay", plan.keep),
+    )
+    .await?;
+    Ok(Json(show_plan(&app, Some(&plan))))
+}
+
+/// The backups that exist stay.
+pub async fn stop_plan(app: S, Admin(admin): Admin, visitor: Visitor) -> Result<Json<Value>> {
+    admin.confirmed()?;
+    sqlx::query("DELETE FROM notes WHERE name = ?")
+        .bind(PLAN)
+        .execute(&app.db)
+        .await?;
+    app.audit(&admin, &visitor, "backup.plan", "", "switched off").await?;
+    Ok(Json(show_plan(&app, None)))
 }

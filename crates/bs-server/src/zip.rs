@@ -1,8 +1,8 @@
 //! Zip files that are made while they are sent. Nothing is compressed, so every byte has a known place:
 //! the total size is right from the start, and a download can go on in the middle.
 
+use crate::storage::Data;
 use axum::body::Bytes;
-use std::path::PathBuf;
 
 pub struct Entry {
     pub name: String,
@@ -10,13 +10,13 @@ pub struct Entry {
     pub crc: u32,
     /// Milliseconds since 1970
     pub modified: i64,
-    pub path: PathBuf,
+    pub data: Data,
 }
 
 #[derive(Clone, Debug)]
 pub enum Piece {
     Bytes(Bytes),
-    File { path: PathBuf, start: u64, size: u64 },
+    File { data: Data, start: u64, size: u64 },
 }
 
 impl Piece {
@@ -106,7 +106,7 @@ pub fn layout(entries: Vec<Entry>) -> Vec<Piece> {
         pieces.push(Piece::Bytes(local.into()));
         if entry.size > 0 {
             pieces.push(Piece::File {
-                path: entry.path,
+                data: entry.data,
                 start: 0,
                 size: entry.size,
             });
@@ -152,8 +152,8 @@ pub fn cut(pieces: Vec<Piece>, start: u64, end: u64) -> Vec<Piece> {
             let (skip, size) = (from - at, to - from);
             kept.push(match &piece {
                 Piece::Bytes(bytes) => Piece::Bytes(bytes.slice(skip as usize..(skip + size) as usize)),
-                Piece::File { path, start, .. } => Piece::File {
-                    path: path.clone(),
+                Piece::File { data, start, .. } => Piece::File {
+                    data: data.clone(),
                     start: start + skip,
                     size,
                 },
@@ -192,14 +192,24 @@ fn dos_time(ms: i64) -> (u16, u16) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::storage::Spot;
     use std::io::{Read as _, Seek as _, SeekFrom};
+    use std::path::PathBuf;
+
+    fn somewhere(path: PathBuf) -> Data {
+        Data {
+            id: String::new(),
+            spot: Spot::Disk(path),
+        }
+    }
 
     fn collect(pieces: &[Piece]) -> Vec<u8> {
         let mut out = Vec::new();
         for piece in pieces {
             match piece {
                 Piece::Bytes(bytes) => out.extend(bytes),
-                Piece::File { path, start, size } => {
+                Piece::File { data, start, size } => {
+                    let Spot::Disk(path) = &data.spot else { panic!() };
                     let mut file = std::fs::File::open(path).unwrap();
                     file.seek(SeekFrom::Start(*start)).unwrap();
                     file.take(*size).read_to_end(&mut out).unwrap();
@@ -217,7 +227,7 @@ mod tests {
             size: content.len() as u64,
             crc: crc32fast::hash(content),
             modified: 1_700_000_001_000,
-            path,
+            data: somewhere(path),
         }
     }
 
@@ -266,7 +276,7 @@ mod tests {
             size: 5 << 30,
             crc: 1,
             modified: 0,
-            path: "none".into(),
+            data: somewhere("none".into()),
         };
         let pieces = layout(vec![big("one"), big("two")]);
         let Some(Piece::Bytes(end)) = pieces.last() else {
@@ -278,7 +288,7 @@ mod tests {
             size: 0,
             crc: 0,
             modified: 0,
-            path: "none".into(),
+            data: somewhere("none".into()),
         };
         let many = collect(&layout((0..70_000).map(small).collect()));
         assert_eq!(zip::ZipArchive::new(std::io::Cursor::new(many)).unwrap().len(), 70_000);

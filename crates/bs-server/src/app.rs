@@ -7,7 +7,10 @@ use crate::health::{Health, Meter};
 use crate::hub::Hub;
 use crate::limit::{Crowd, Limits};
 use crate::log::{Category, Entry};
+use crate::mail::Account;
+use crate::mover::Moving;
 use crate::passkeys::Pending;
+use crate::s3::S3;
 use crate::settings::Settings;
 use crate::signin::Travellers;
 use crate::web::Visitor;
@@ -42,8 +45,21 @@ pub struct App {
     /// Only one new share at a time, so two cannot take the same free space.
     pub reserving: tokio::sync::Mutex<()>,
     pub tidy: Notify,
+    /// Nobody links, moves or deletes stored files at the same time.
+    pub placing: tokio::sync::Mutex<()>,
+    /// Something for the helpers that compare and move files
+    pub work: Notify,
+    /// A file was compared.
+    pub hashed: Notify,
+    pub moving: Mutex<Moving>,
+    s3: RwLock<Option<Arc<S3>>>,
     /// A message waits to be sent.
     pub outbox: Notify,
+    mail: RwLock<Option<Arc<Account>>>,
+    /// An email waits to be sent.
+    pub letters: Notify,
+    /// Tests put a certificate here that their mail server has.
+    pub mail_root: OnceLock<Vec<u8>>,
     pub health: Mutex<Health>,
     pub meter: Meter,
     /// Differs with every start. It shows that an address really leads here.
@@ -98,7 +114,15 @@ impl App {
             pending: Pending::default(),
             reserving: tokio::sync::Mutex::new(()),
             tidy: Notify::new(),
+            placing: tokio::sync::Mutex::new(()),
+            work: Notify::new(),
+            hashed: Notify::new(),
+            moving: Mutex::default(),
+            s3: RwLock::default(),
             outbox: Notify::new(),
+            mail: RwLock::default(),
+            letters: Notify::new(),
+            mail_root: OnceLock::new(),
             health: Mutex::default(),
             meter: Meter::default(),
             run: crypt::id(),
@@ -109,6 +133,15 @@ impl App {
             db,
             key,
         });
+        match crate::s3::load(&app).await {
+            Ok(cloud) => app.set_s3(cloud),
+            // Everything else works, and the health page says what is wrong.
+            Err(e) => eprintln!("ERROR system the S3 storage cannot be used: {}", e.message),
+        }
+        match crate::mail::load(&app).await {
+            Ok(account) => app.set_mail(account),
+            Err(e) => eprintln!("ERROR system emails cannot be sent: {}", e.message),
+        }
         if restored {
             app.log(Category::System, "A backup was restored").await;
         }
@@ -127,6 +160,23 @@ impl App {
         let code = crypt::code();
         println!("\n  This server is new. Its setup code is:  {code}\n");
         *self.setup_code.lock().unwrap() = Some(code);
+    }
+
+    pub fn s3(&self) -> Option<Arc<S3>> {
+        self.s3.read().unwrap().clone()
+    }
+
+    pub fn set_s3(&self, cloud: Option<S3>) {
+        *self.s3.write().unwrap() = cloud.map(Arc::new);
+    }
+
+    /// The mail server, if there is one
+    pub fn mail(&self) -> Option<Arc<Account>> {
+        self.mail.read().unwrap().clone()
+    }
+
+    pub fn set_mail(&self, account: Option<Account>) {
+        *self.mail.write().unwrap() = account.map(Arc::new);
     }
 
     pub fn settings(&self) -> Arc<Settings> {

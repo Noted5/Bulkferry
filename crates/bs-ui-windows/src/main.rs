@@ -2,12 +2,13 @@
 #![windows_subsystem = "windows"]
 
 #[cfg(windows)]
+mod links;
+#[cfg(windows)]
 mod look;
 #[cfg(windows)]
 mod motion;
 #[cfg(windows)]
 mod older;
-#[cfg(windows)]
 mod online;
 #[cfg(windows)]
 mod screens;

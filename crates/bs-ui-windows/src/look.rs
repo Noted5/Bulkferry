@@ -460,7 +460,7 @@ impl Look {
         let clear = Color::transparent();
         let paint = paint(self.surface, self.muted, self.pressed, clear, CONTROL_CURVE.under());
         self.shaped(self.border, content)
-            .height(72.0)
+            .height(64.0)
             .resource_overrides(paint)
             .automation_name(label)
             .on_click(click)

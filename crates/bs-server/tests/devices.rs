@@ -328,3 +328,148 @@ async fn offers_end_when_somebody_says_no_or_leaves() {
     );
     stop(server).await;
 }
+
+#[tokio::test]
+async fn files_through_a_link_go_on_to_a_computer() {
+    let root = tempfile::tempdir().unwrap();
+    let (server, stranger, admin) = ready(config(root.path())).await;
+    let (id, device) = connect(&admin, &stranger, "Desk").await;
+    let (_, other) = connect(&admin, &stranger, "Laptop").await;
+    let wish = json!({ "title": "Photos", "lifetime": null, "to_me": true });
+    let refused = admin.post("/api/v1/requests", wish.clone()).await;
+    assert_eq!(refused.status, 403, "a person has no computer to send them to");
+    let made = device.post("/api/v1/requests", wish).await.ok();
+    let slug = made["url"].as_str().unwrap().rsplit('/').next().unwrap().to_owned();
+    let list = admin.get("/api/v1/requests").await.ok();
+    assert_eq!(
+        (&list["requests"][0]["device"], &list["requests"][0]["device_name"]),
+        (&json!(id), &json!("Desk"))
+    );
+
+    let send = async || {
+        let body = json!({ "files": [{ "path": "a.jpg", "size": 3 }], "sender": "Phone" });
+        let sent = stranger
+            .post(&format!("/api/v1/requests/{slug}/shares"), body)
+            .await
+            .ok();
+        let phone = stranger.token(&sent["upload_token"]);
+        assert!(
+            news(&device, None, true).await.ok()["offers"]
+                .as_array()
+                .unwrap()
+                .is_empty(),
+            "only when everything is there"
+        );
+        phone
+            .part(sent["files"][0]["id"].as_str().unwrap(), 0, b"abc")
+            .await
+            .ok();
+        let path = format!("/api/v1/shares/{}/complete", sent["id"].as_str().unwrap());
+        phone.post(&path, json!({})).await.ok();
+        sent["id"].as_str().unwrap().to_owned()
+    };
+    let expires = async |share: &str| {
+        let list = admin.get("/api/v1/shares").await.ok();
+        let found = list["shares"].as_array().unwrap().iter().find(|one| one["id"] == share);
+        found.unwrap()["expires"].as_i64()
+    };
+
+    // It stays until the computer has it, and then for one more day.
+    let share = send().await;
+    assert_eq!(expires(&share).await, None);
+    let state = news(&device, None, true).await.ok();
+    let offer = &state["offers"][0];
+    assert_eq!(
+        (&offer["expected"], &offer["title"], &offer["from"]),
+        (&json!(true), &json!("Photos"), &json!("Phone"))
+    );
+    assert!(
+        news(&other, None, true).await.ok()["offers"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let piece = format!(
+        "/api/v1/device/offers/{share}/files/{}/pieces/0",
+        offer["files"][0]["id"].as_str().unwrap()
+    );
+    assert_eq!(device.get(&piece).await.body, b"abc");
+    assert_eq!(other.get(&piece).await.status, 404);
+    let taken = format!("/api/v1/device/offers/{share}/taken");
+    assert_eq!(other.post(&taken, json!({})).await.status, 404);
+    device.post(&taken, json!({})).await.ok();
+    let hours = (expires(&share).await.unwrap() - bs_core::now_ms()) / 3_600_000;
+    assert!((23..=24).contains(&hours), "{hours}");
+    let state = news(&device, None, true).await.ok();
+    assert!(state["offers"].as_array().unwrap().is_empty());
+
+    // Not wanted on the computer: it stays on the website.
+    let share = send().await;
+    let path = format!("/api/v1/device/offers/{share}");
+    device.post(&path, json!({ "answer": "decline" })).await.ok();
+    assert_eq!(expires(&share).await, None);
+    let state = news(&device, None, true).await.ok();
+    assert!(state["offers"].as_array().unwrap().is_empty());
+
+    // Without the computer, the link goes on, and the files stay on the server.
+    device.send("DELETE", "/api/v1/device", b"").await.ok();
+    let list = admin.get("/api/v1/requests").await.ok();
+    assert_eq!(list["requests"][0]["device"], Value::Null);
+    assert_eq!(
+        admin.get("/api/v1/shares").await.ok()["shares"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    stop(server).await;
+}
+
+#[tokio::test]
+async fn computers_hear_about_downloads() {
+    let root = tempfile::tempdir().unwrap();
+    let (server, stranger, admin) = ready(config(root.path())).await;
+    let make = async || {
+        let body = json!({ "files": [{ "path": "a.txt", "size": 1 }, { "path": "b.txt", "size": 1 }] });
+        let share = admin.post("/api/v1/shares", body).await.ok();
+        for file in [0, 1] {
+            let id = share["files"][file]["id"].as_str().unwrap();
+            admin.part(id, 0, b"x").await.ok();
+        }
+        let path = format!("/api/v1/shares/{}/complete", share["id"].as_str().unwrap());
+        admin.post(&path, json!({})).await.ok();
+        let slug = share["url"].as_str().unwrap().rsplit('/').next().unwrap().to_owned();
+        let file = |n: usize| format!("/s/{slug}/file/{}", share["files"][n]["id"].as_str().unwrap());
+        (share["id"].clone(), file(0), file(1))
+    };
+    let (_, early, _) = make().await;
+    // Without a computer, nobody has to remember it.
+    stranger.get(&early).await;
+    let (_, device) = connect(&admin, &stranger, "Desk").await;
+    let state = news(&device, None, true).await.ok();
+    assert_eq!(state["downloads"], json!([]));
+
+    let (share, one, two) = make().await;
+    let seen = news(&device, None, true).await.ok()["version"].clone();
+    let waiting = {
+        let (device, seen) = (device.clone(), seen.clone());
+        tokio::spawn(async move { news(&device, Some(&seen), true).await.ok() })
+    };
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let start = Instant::now();
+    assert_eq!(admin.get(&one).await.status, 200, "the owner is no news");
+    assert_eq!(stranger.get(&one).await.status, 200);
+    let state = waiting.await.unwrap();
+    assert!(start.elapsed() < Duration::from_secs(5), "it is told at once");
+    let news_of = |state: &Value| state["downloads"].as_array().unwrap().clone();
+    let first = news_of(&state);
+    assert_eq!(first.len(), 1);
+    assert_eq!(
+        (&first[0]["link"], &first[0]["first"], &first[0]["files"]),
+        (&share, &json!("a.txt"), &json!(2))
+    );
+    // The next file of the same visit is not a new one.
+    assert_eq!(stranger.get(&two).await.status, 200);
+    assert_eq!(news_of(&news(&device, None, true).await.ok()), first);
+    stop(server).await;
+}

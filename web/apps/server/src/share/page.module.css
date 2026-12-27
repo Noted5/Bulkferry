@@ -2,7 +2,7 @@
 .size { font-variant-numeric: tabular-nums; }
 .center { text-align: center; }
 .between { display: flex; justify-content: space-between; gap: 12px; }
-.download { display: grid; flex: none; width: 44px; height: 44px; border-radius: var(--radius-control); color: var(--text-secondary); place-items: center; transition: background-color var(--duration-fast) var(--ease-standard); }
+.download { display: grid; flex: none; width: 44px; height: 44px; border: 0; padding: 0; background: transparent; cursor: pointer; border-radius: var(--radius-control); color: var(--text-secondary); place-items: center; transition: background-color var(--duration-fast) var(--ease-standard); }
 .download:hover { background: var(--surface-muted); color: var(--foreground); }
 .gallery { display: grid; overflow-y: auto; max-height: 420px; gap: 6px; border-radius: max(6px, calc(var(--radius-surface) - 10px)); grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); overscroll-behavior: contain; }
 .gallery[data-one] { grid-template-columns: 1fr; }
@@ -12,3 +12,13 @@
 .gallery[data-one] img { max-height: 420px; object-fit: contain; }
 @media (hover: hover) { .picture:hover img { transform: scale(1.03); } }
 @media (prefers-reduced-motion: reduce) { .picture img { transition: none; } }
+.countdown { display: flex; justify-content: center; gap: clamp(8px, 3vw, 16px); }
+.part { display: grid; flex: 1 1 0; max-width: 92px; border-radius: var(--radius-control); padding: 14px 6px 10px; background: var(--surface-muted); text-align: center; }
+.part strong { font-family: var(--font-display); font-size: 1.9rem; font-variant-numeric: tabular-nums; font-weight: 500; line-height: 1.15; }
+.links { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 170px), 1fr)); }
+.album { display: grid; overflow: hidden; height: 100%; border: 1px solid var(--border); border-radius: max(6px, calc(var(--radius-surface) - 8px)); color: inherit; grid-template-rows: auto 1fr; text-decoration: none; transition: background-color var(--duration-fast) var(--ease-standard); }
+.album:hover { background: var(--surface-muted); }
+.cover { display: grid; overflow: hidden; aspect-ratio: 16 / 10; background: var(--surface-muted); color: var(--text-secondary); place-items: center; }
+.cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.about { display: grid; align-content: start; gap: 2px; padding: 10px 14px 12px; }
+.about strong { font-weight: 500; }

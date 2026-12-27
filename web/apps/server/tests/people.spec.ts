@@ -87,7 +87,7 @@ test("a passkey signs in over https, and nothing breaks the content policy", asy
     PublicKeyCredential.isConditionalMediationAvailable = async () => false;
   });
   await page.reload();
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
   await page.getByRole("button", { name: "Use a passkey" }).click();
   await expect(page.getByRole("heading", { name: "Share files" })).toBeVisible();
   // The browser offers it in the field for the name. This device says yes at once.
@@ -96,7 +96,7 @@ test("a passkey signs in over https, and nothing breaks the content policy", asy
   });
   await page.goto(`${url}/account`);
   await expect(page.getByText(/Last used/)).toBeVisible();
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Share files" })).toBeVisible();
   proxy.closeAllConnections();
   proxy.close();
@@ -173,7 +173,7 @@ test("every page can be read by everybody and fits every screen", async ({ page,
   const sections = ["appearance", "access", "limits", "storage", "statistics", "health", "channels", "network", "security", "users", "services", "logs", "backup", "legal", "about"];
   const share = await page.request.get(`${ready.url}/api/v1/shares`).then((answer) => answer.json());
   const request = await ready.call("POST", "/requests", { title: "Photos of the party" }, (await page.context().cookies()).map((c) => `${c.name}=${c.value}`).join(";")).then((answer) => answer.json());
-  for (const path of ["/", "/links", `/links/${share.shares[0].id}`, "/links/requests", new URL(request.url).pathname, "/legal/imprint", "/account", "/settings", ...sections.map((name) => `/settings/${name}`), link, "/s/nothing", "/nonsense"]) {
+  for (const path of ["/", "/links", `/links/${share.shares[0].id}`, "/links/requests", "/links/collections", "/links/cleanup", new URL(request.url).pathname, "/legal/imprint", "/account", "/settings", ...sections.map((name) => `/settings/${name}`), link, "/s/nothing", "/nonsense"]) {
     for (const theme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
       await page.goto(ready.url + path);

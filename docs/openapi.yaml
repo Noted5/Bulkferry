@@ -216,21 +216,6 @@ paths:
       responses:
         "200": { description: Done }
         default: { $ref: "#/components/responses/Error" }
-  /qr:
-    post:
-      summary: Draw a QR code. The answer is the path of an SVG
-      security: []
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [text]
-              properties:
-                text: { type: string }
-      responses:
-        "200": { description: Done }
-        default: { $ref: "#/components/responses/Error" }
   /invites/accept:
     post:
       summary: Create an account from an invitation
@@ -255,6 +240,22 @@ paths:
       responses:
         "200": { description: Done }
         default: { $ref: "#/components/responses/Error" }
+  /account/sessions:
+    delete:
+      summary: Sign out every browser of this account except this one
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /account/sessions/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    delete:
+      summary: Sign out one of them
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
   /account/password:
     put:
       summary: Change the password and sign out everywhere else
@@ -268,6 +269,29 @@ paths:
               properties:
                 old: { type: string }
                 new: { type: string }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /account/mail:
+    post:
+      summary: Use an own email address for warnings
+      description: Without a code, one is sent there. With the code, the address counts. Ten tries in 15 minutes.
+      security: [{ session: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [address]
+              properties:
+                address: { type: string }
+                code: { type: string }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Remove the own email address
+      security: [{ session: [] }]
       responses:
         "200": { description: Done }
         default: { $ref: "#/components/responses/Error" }
@@ -399,6 +423,7 @@ paths:
         - { name: all, in: query, schema: { type: boolean } }
         - { name: owner, in: query, description: 'With `all`: only those of one person', schema: { type: string } }
         - { name: request, in: query, description: Only what came through this link for receiving, schema: { type: string } }
+        - { name: sort, in: query, description: "All but the first show only links that are ready", schema: { type: string, enum: [newest, largest, oldest, unused] } }
       responses:
         "200": { description: Done }
         default: { $ref: "#/components/responses/Error" }
@@ -422,6 +447,10 @@ paths:
                 password: { type: string }
                 lifetime: { type: [integer, "null"], description: Milliseconds or bytes. Null means no limit }
                 device: { type: string, description: Send the files to this computer instead of making a link }
+                sealed: { type: string, description: Makes an encrypted link. See docs/encrypted-links.md }
+                opens: { type: [integer, "null"], description: "Visitors see the files from then on. Null, or a time in the past: at once" }
+                audience: { type: string, enum: [anyone, users, some] }
+                guests: { type: array, items: { type: string }, description: "With the audience `some`: the names of the accounts" }
       responses:
         "201": { description: Done }
         default: { $ref: "#/components/responses/Error" }
@@ -435,7 +464,7 @@ paths:
         "200": { description: Done }
         default: { $ref: "#/components/responses/Error" }
     patch:
-      summary: Change the lifetime or the password
+      summary: Change a link
       security: [{ session: [] }, { bearer: [] }]
       requestBody:
         content:
@@ -449,6 +478,11 @@ paths:
                 message: { type: string }
                 as_zip: { type: boolean }
                 card: { type: boolean }
+                opens: { type: [integer, "null"], description: "Visitors see the files from then on. Null, or a time in the past: at once" }
+                audience: { type: string, enum: [anyone, users, some] }
+                guests: { type: array, items: { type: string }, description: "With the audience `some`: the names of the accounts" }
+                accent: { type: [string, "null"], description: "An accent as in the settings. Null: as everywhere" }
+                accent_color: { type: string, description: "With the accent `custom`, such as #7747ff" }
       responses:
         "200": { description: Done }
         default: { $ref: "#/components/responses/Error" }
@@ -457,6 +491,39 @@ paths:
       security: [{ session: [] }, { bearer: [] }]
       parameters:
         - { name: now, in: query, description: Delete the files at once, schema: { type: boolean } }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /shares/withdraw:
+    post:
+      summary: Withdraw up to 100 links in one go
+      security: [{ session: [] }, { bearer: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids]
+              properties:
+                ids: { type: array, items: { type: string } }
+                now: { type: boolean, description: Delete the files at once }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /shares/{id}/background:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      summary: The picture behind the page of one link. PNG, JPEG or WebP, at most 5 MB
+      security: [{ session: [] }, { bearer: [] }]
+      requestBody:
+        content: { application/octet-stream: { schema: { type: string, format: binary } } }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      summary: The pictures of the server again
+      security: [{ session: [] }, { bearer: [] }]
       responses:
         "200": { description: Done }
         default: { $ref: "#/components/responses/Error" }
@@ -551,6 +618,41 @@ paths:
       responses:
         "200": { description: Done }
         default: { $ref: "#/components/responses/Error" }
+  /shares/{id}/sealed:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      summary: Names, title and message of an encrypted link, still encrypted
+      description: Visitors use the last part of the link, its owner and whoever uploads the ID.
+      security: []
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /shares/{id}/mail:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      summary: Who got the link by email, and what became of each one
+      security: [{ session: [] }, { bearer: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      summary: Send the link to people by email
+      description: Only signed in on the website, not with an API key. Everybody gets an email of their own. At most 100 a day.
+      security: [{ session: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [to]
+              properties:
+                to: { type: array, items: { type: string }, description: 1 to 20 addresses }
+                message: { type: string }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
   /shares/{id}/copy:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -559,6 +661,68 @@ paths:
       security: [{ session: [] }, { bearer: [] }]
       responses:
         "201": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /collections:
+    get:
+      summary: The own pages with several links
+      security: [{ session: [] }, { bearer: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      summary: Make one
+      security: [{ session: [] }, { bearer: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title: { type: string }
+                message: { type: string }
+                links: { type: array, items: { type: string }, description: "IDs of own links, in their order" }
+      responses:
+        "201": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /collections/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      summary: What visitors see. Here, id is the last part of the link
+      security: []
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      summary: Change it
+      security: [{ session: [] }, { bearer: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: string }
+                message: { type: string }
+                links: { type: array, items: { type: string }, description: "IDs of own links, in their order" }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Delete the page. The links stay
+      security: [{ session: [] }, { bearer: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /collections/{id}/details:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      summary: What the owner sees
+      security: [{ session: [] }, { bearer: [] }]
+      responses:
+        "200": { description: Done }
         default: { $ref: "#/components/responses/Error" }
   /requests:
     get:
@@ -584,6 +748,7 @@ paths:
                 max_uploads: { type: integer }
                 lifetime: { type: [integer, "null"], description: Milliseconds. Null means no end }
                 keep: { type: [integer, "null"], description: Milliseconds. Null means no end }
+                to_me: { type: boolean, description: Only for a connected computer. The files go on to it by themselves }
       responses:
         "201": { description: Done }
         default: { $ref: "#/components/responses/Error" }
@@ -675,6 +840,24 @@ paths:
       responses:
         "200": { description: Done }
         default: { $ref: "#/components/responses/Error" }
+  /uploads/{file}/same:
+    parameters:
+      - { name: file, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Use a file that this account has here already, instead of sending it
+      description: "Worth it for files with `known` in the answer to a new link. `same` means that nothing has to be sent. With `pending`, the server still compares, so ask again."
+      security: [{ session: [] }, { bearer: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [hash]
+              properties:
+                hash: { type: string, description: BLAKE3 of the whole file in hex }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
   /uploads/{file}/thumb:
     parameters:
       - { name: file, in: path, required: true, schema: { type: string } }
@@ -739,6 +922,7 @@ paths:
   /device/wait:
     post:
       summary: Answers when something is new for this computer, or after 50 seconds
+      description: Offers with expected came through a link that this computer made. downloads has the last downloads from own links by others, one per link in ten minutes.
       security: [{ bearer: [] }]
       requestBody:
         content:
@@ -794,6 +978,7 @@ paths:
       - { name: id, in: path, required: true, schema: { type: string } }
     post:
       summary: The computer has all files, so the server can delete them
+      description: Files that came through a link stay for one more day.
       security: [{ bearer: [] }]
       responses:
         "200": { description: Done }
@@ -823,6 +1008,56 @@ paths:
       responses:
         "200": { description: Done }
         default: { $ref: "#/components/responses/Error" }
+  /admin/storage/move:
+    post:
+      summary: Bring all files to the places where new ones go
+      description: Admins only.
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Stop that. What has moved stays there
+      description: Admins only.
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /admin/storage/s3:
+    get:
+      summary: The S3 storage, without its secret key
+      description: Admins only.
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      summary: Connect one or change it. It is tested first
+      description: Admins only, after the password was entered in the last 10 minutes.
+      security: [{ session: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [endpoint, region, bucket, key_id]
+              properties:
+                endpoint: { type: string }
+                region: { type: string }
+                bucket: { type: string }
+                folder: { type: string }
+                key_id: { type: string }
+                secret: { type: string, description: "Missing: as before" }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Disconnect it. Refused while files are in it
+      description: Admins only, after the password was entered in the last 10 minutes.
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
   /admin/statistics:
     get:
       summary: Numbers per day, and files that are there twice
@@ -847,6 +1082,42 @@ paths:
       responses:
         "200": { description: Done }
         default: { $ref: "#/components/responses/Error" }
+  /admin/mail:
+    get:
+      summary: The mail server that emails go through, and what waits. Never the password
+      description: Admins only.
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      summary: Choose the mail server. It is saved only if a test email goes out
+      description: Admins only, after the password was entered in the last 10 minutes.
+      security: [{ session: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [host, port, from, to]
+              properties:
+                host: { type: string }
+                port: { type: integer, description: 465 is encrypted from the start. All others must offer STARTTLS }
+                user: { type: string }
+                password: { type: string, description: Missing means as before }
+                from: { type: string }
+                near: { type: boolean, description: It is in the home network. Only there it may be without encryption }
+                to: { type: string, description: Gets the test }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Send no more emails
+      description: Admins only, after the password was entered in the last 10 minutes.
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
   /admin/channels:
     get:
       summary: Services that get messages. Their addresses and tokens are never shown
@@ -866,9 +1137,9 @@ paths:
               type: object
               required: [kind, name, url, events]
               properties:
-                kind: { type: string, enum: [discord, slack, ntfy, gotify, telegram, webhook] }
+                kind: { type: string, enum: [discord, slack, ntfy, gotify, telegram, webhook, email] }
                 name: { type: string }
-                url: { type: string, description: The webhook of Discord or Slack, the topic of ntfy, the address of Gotify or another program, or the chat of Telegram. If that is empty, the server finds it }
+                url: { type: string, description: The webhook of Discord or Slack, the topic of ntfy, the address of Gotify or another program, the chat of Telegram, or an email address. If the chat is empty, the server finds it }
                 token: { type: string, description: Needed for Gotify. For ntfy and webhooks it is sent as a bearer token }
                 near: { type: boolean, description: The service is in the home network. Without it, such addresses are refused }
                 events: { type: array, items: { type: string, enum: [link, received, health, update] } }
@@ -1175,6 +1446,37 @@ paths:
         "200": { description: Done }
         default: { $ref: "#/components/responses/Error" }
   /admin/backup:
+    get:
+      summary: The backup of every night, and how the last one went
+      description: Admins only.
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      summary: Switch it on or change it. It makes one at once
+      description: Admins only, after the password was entered in the last 10 minutes.
+      security: [{ session: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [place, keep]
+              properties:
+                place: { type: string, description: The disk. Empty for the first one }
+                keep: { type: integer, minimum: 1, maximum: 365 }
+                passphrase: { type: string, description: "Missing: as before" }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Switch it off. The backups stay
+      description: Admins only, after the password was entered in the last 10 minutes.
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
     post:
       summary: Save settings, accounts and records, encrypted
       description: Admins only, after the password was entered in the last 10 minutes.

@@ -202,8 +202,10 @@ impl User {
         };
         // Every quarter of an hour is enough to know when somebody was here.
         if used < now - 15 * 60_000 {
-            sqlx::query("UPDATE sessions SET used = ? WHERE hash = ?")
+            let visitor = parts.extensions.get::<Visitor>();
+            sqlx::query("UPDATE sessions SET used = ?, browser = coalesce(browser, ?) WHERE hash = ?")
                 .bind(now)
+                .bind(visitor.map(|visitor| &visitor.browser))
                 .bind(&hash)
                 .execute(&app.db)
                 .await?;

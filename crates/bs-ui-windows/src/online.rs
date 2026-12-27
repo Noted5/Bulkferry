@@ -21,6 +21,8 @@ const LIFETIMES: [(&str, i64); 4] = [
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LinkForm {
     pub locked: bool,
+    /// Only counts if the server takes such links
+    pub encrypted: bool,
     /// Milliseconds. `None` for a link without an end
     lifetime: Option<i64>,
     /// Typed days, if none of the usual times fits
@@ -34,8 +36,25 @@ impl LinkForm {
         let usual = lifetime.is_some_and(|time| LIFETIMES.iter().any(|(_, usual)| *usual == time));
         Self {
             locked: false,
+            encrypted: false,
             lifetime,
             days: (!usual).then(|| lifetime.map(days).unwrap_or_default()),
+        }
+    }
+
+    pub fn week() -> Self {
+        Self {
+            lifetime: Some(7 * DAY),
+            ..Self::default()
+        }
+    }
+
+    /// The same wishes for another server
+    pub fn like(self, other: &Self) -> Self {
+        Self {
+            locked: other.locked,
+            encrypted: other.encrypted,
+            ..self
         }
     }
 
@@ -100,6 +119,15 @@ pub fn way(server: &Server) -> String {
     }
 }
 
+/// The address without what every address has
+fn place(server: &Server) -> String {
+    let short = server
+        .address
+        .split_once("://")
+        .map_or(server.address.as_str(), |(_, rest)| rest);
+    short.trim_end_matches('/').to_owned()
+}
+
 /// The website shows address and code next to each other, so both can be pasted at once.
 pub fn split(text: &str) -> Option<(String, String)> {
     let (address, code) = text.trim().split_once(char::is_whitespace)?;
@@ -110,14 +138,26 @@ pub fn split(text: &str) -> Option<(String, String)> {
 impl Window {
     pub fn link(&self, context: &Context) -> View {
         let look = &self.look;
-        let server = self.state.server.as_ref();
+        let server = self.limits();
         let form = &self.link_form;
         let total: u64 = self.items.iter().filter_map(|item| item.size).sum();
-        let time = form.time(server);
 
         let lock = context.message(Message::Lock(!form.locked));
         let lock = look.toggle("Password", "Visitors have to enter it", form.locked, lock);
-        let mut password: Vec<View> = vec![look.group(vec![lock.into()]).into()];
+        let mut rows: Vec<View> = vec![lock.into()];
+        if server.is_some_and(|server| server.encrypted) {
+            let detail = if form.encrypted {
+                "Without the whole link, nobody can bring them back"
+            } else {
+                "Not even the server can read the files"
+            };
+            let encrypt = context.message(Message::Encrypt(!form.encrypted));
+            rows.push(
+                look.toggle("End-to-end encryption", detail, form.encrypted, encrypt)
+                    .into(),
+            );
+        }
+        let mut password: Vec<View> = vec![look.group(rows).into()];
         if form.locked {
             let typed = context.callback(|text: std::rc::Rc<str>| Message::Field(text.to_string()));
             let field = look
@@ -135,33 +175,11 @@ impl Window {
             password.push(self.joining(below));
         }
 
-        let usual = allowed(server);
-        let mut names: Vec<&str> = usual.iter().map(|(name, _)| *name).collect();
-        names.push("Other");
-        let chosen = usual
-            .iter()
-            .position(|(_, time)| form.days.is_none() && form.lifetime == Some(*time))
-            .unwrap_or(usual.len());
-        let choose = context.callback(Message::Lifetime);
-        let mut lifetime: Vec<View> = vec![
-            look.label("Works for").into(),
-            look.switcher(&names, chosen, choose).into(),
-        ];
-        if let Some(days) = &form.days {
-            let typed = context.callback(|text: std::rc::Rc<str>| Message::Days(text.to_string()));
-            let field = look.field(days, "Days. Empty for no end", "Number of days", typed);
-            lifetime.push(self.joining(field));
-        }
-        let (note, fine) = match &time {
-            Ok(_) => ("The time starts when the upload is finished.".to_owned(), true),
-            Err(problem) => (problem.clone(), false),
-        };
-        lifetime.push(look.note(note).into());
-
-        let mut parts: Vec<View> = vec![
-            self.moving(StackPanel::new().spacing(10.0)).children(password).into(),
-            self.moving(StackPanel::new().spacing(8.0)).children(lifetime).into(),
-        ];
+        let (lifetime, fine) = self.lifetime(context, "Works for", "The time starts when the upload is finished.");
+        let mut parts: Vec<View> = Vec::new();
+        parts.extend(self.which_server(context));
+        parts.push(self.moving(StackPanel::new().spacing(10.0)).children(password).into());
+        parts.push(lifetime);
         let problem = server.and_then(|server| {
             let anonymous = self.state.settings.shown_name() == bs_core::settings::ANONYMOUS;
             let most = server.max_size.unwrap_or(u64::MAX).min(server.room);
@@ -197,13 +215,81 @@ impl Window {
         self.page(context, &note, content, vec![create.into()])
     }
 
-    pub fn server(&self, context: &Context) -> View {
-        let look = &self.look;
-        if let Some(server) = &self.state.server
-            && !self.connecting
-        {
-            return self.connected(context, server);
+    /// How long a link works, and whether what is typed makes sense
+    pub fn lifetime(&self, context: &Context, label: &str, note: &str) -> (View, bool) {
+        let (look, form, server) = (&self.look, &self.link_form, self.limits());
+        let usual = allowed(server);
+        let mut names: Vec<&str> = usual.iter().map(|(name, _)| *name).collect();
+        names.push("Other");
+        let chosen = usual
+            .iter()
+            .position(|(_, time)| form.days.is_none() && form.lifetime == Some(*time))
+            .unwrap_or(usual.len());
+        let choose = context.callback(Message::Lifetime);
+        let mut parts: Vec<View> = vec![look.label(label).into(), look.switcher(&names, chosen, choose).into()];
+        if let Some(days) = &form.days {
+            let typed = context.callback(|text: std::rc::Rc<str>| Message::Days(text.to_string()));
+            let field = look.field(days, "Days. Empty for no end", "Number of days", typed);
+            parts.push(self.joining(field));
         }
+        let problem = form.time(server).err();
+        let fine = problem.is_none();
+        parts.push(look.note(problem.as_deref().unwrap_or(note)).into());
+        (self.moving(StackPanel::new().spacing(8.0)).children(parts).into(), fine)
+    }
+
+    /// Only a question if there is more than one.
+    pub fn which_server(&self, context: &Context) -> Option<View> {
+        let look = &self.look;
+        if self.state.servers.len() < 2 {
+            return None;
+        }
+        let rows = self.state.servers.iter().map(|server| -> View {
+            let lost = matches!(server.way, Way::Lost(_));
+            let detail = if lost { "Not reachable".into() } else { place(server) };
+            let row = look.row(
+                icon("\u{E753}", 18.0, look.secondary),
+                lines(look.strong(&server.name), look.small(&detail)),
+                Border::new(),
+            );
+            let choose = context.message(Message::UseServer(server.id.clone()));
+            let on = server.id == self.link_server;
+            look.check(&format!("{}, {detail}", server.name), on, row, choose)
+                .into()
+        });
+        let rows = look.group(rows.collect());
+        Some(
+            StackPanel::new()
+                .spacing(8.0)
+                .children((look.label("On which server"), rows))
+                .into(),
+        )
+    }
+
+    pub fn servers(&self, context: &Context) -> View {
+        let look = &self.look;
+        let rows = self.state.servers.iter().map(|server| -> View {
+            let sign: View = match server.way {
+                Way::Lost(_) => look.alarm(false).into(),
+                _ => icon("\u{E753}", 18.0, look.secondary).into(),
+            };
+            let go = context.message(Message::Go(Screen::Server(server.id.clone())));
+            look.next_with(sign, &server.name, &way(server), go).into()
+        });
+        let rows = look.group(rows.collect());
+        let another = context.message(Message::Go(Screen::Connect(None)));
+        let another = look.secondary("Connect another server", another);
+        let note = "You choose one of them for every link";
+        self.page(
+            context,
+            note,
+            scroll(StackPanel::new().children((rows,))),
+            vec![another.into()],
+        )
+    }
+
+    pub fn connect(&self, context: &Context) -> View {
+        let look = &self.look;
         let typed = context.callback(|text: std::rc::Rc<str>| Message::Field(text.to_string()));
         let address = look.field(&self.field, "share.example.com", "Address of the server", typed);
         let typed = context.callback(|text: std::rc::Rc<str>| Message::Code(text.to_string()));
@@ -239,8 +325,11 @@ impl Window {
         self.page(context, note, scroll(content), vec![usable(connect, ready).into()])
     }
 
-    fn connected(&self, context: &Context, server: &Server) -> View {
+    pub fn server(&self, context: &Context, id: &str) -> View {
         let look = &self.look;
+        let Some(server) = self.server_by(id) else {
+            return self.page(context, "", look.note("This server is not connected any more."), vec![]);
+        };
         let lost = matches!(server.way, Way::Lost(_));
         let sign: View = if lost {
             look.alarm(false).into()
@@ -252,7 +341,7 @@ impl Window {
             .vertical_alignment(VerticalAlignment::Center)
             .margin(Thickness::xy(0.0, 12.0))
             .children((
-                look.strong(&server.name),
+                look.strong("Connection"),
                 look.small(way(server)).text_wrapping(TextWrapping::Wrap),
             ));
         let mut rows: Vec<View> = vec![look.row(sign, words, Border::new()).height(f64::NAN).into()];
@@ -271,13 +360,18 @@ impl Window {
             let open = look.link("Open the website", "Open the website", open);
             parts.push(open.horizontal_alignment(HorizontalAlignment::Center).into());
         }
+        if self.state.servers.len() == 1 {
+            let another = context.message(Message::Go(Screen::Connect(None)));
+            let another = look.link("Connect another server", "Connect another server", another);
+            parts.push(another.horizontal_alignment(HorizontalAlignment::Center).into());
+        }
         let mut buttons: Vec<View> = Vec::new();
         if lost {
-            let again = context.message(Message::ConnectAgain);
+            let again = context.message(Message::Go(Screen::Connect(Some(server.id.clone()))));
             buttons.push(look.secondary("Connect with a new code", again).into());
         }
         buttons.push(if self.expanded {
-            let leave = Message::Do(Command::Disconnect, After::Go(Screen::Settings));
+            let leave = Message::Do(Command::Disconnect(server.id.clone()), After::Go(Screen::Settings));
             look.secondary("Yes, disconnect", context.message(leave)).into()
         } else {
             look.secondary("Disconnect", context.message(Message::Expand)).into()

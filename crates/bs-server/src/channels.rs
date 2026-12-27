@@ -1,10 +1,11 @@
-//! Messages to Discord, Slack, ntfy, Gotify and other programs.
+//! Messages to Discord, Slack, ntfy, Gotify, other programs and by email.
 //! They say what happened, but never contain passwords, links, titles or names of files.
 
 use crate::app::{App, S};
 use crate::crypt;
 use crate::error::{Fail, Result};
 use crate::log::Category;
+use crate::mail::{self, Letter};
 use crate::settings::{DAY, HOUR};
 use crate::users::Admin;
 use crate::web::{self, In, Visitor};
@@ -24,8 +25,8 @@ const MOST_CHANNELS: i64 = 20;
 /// More messages than this can wait for one channel. Whoever floods the server does not flood the disk with it.
 const MOST_WAITING: i64 = 100;
 /// Pauses between the tries. After the last one it goes on every hour.
-const PAUSES: [i64; 4] = [10_000, 60_000, 5 * 60_000, 15 * 60_000];
-const GIVE_UP_AFTER: i64 = DAY;
+pub const PAUSES: [i64; 4] = [10_000, 60_000, 5 * 60_000, 15 * 60_000];
+pub const GIVE_UP_AFTER: i64 = DAY;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
 #[serde(rename_all = "snake_case")]
@@ -37,6 +38,8 @@ pub enum Kind {
     Gotify,
     Telegram,
     Webhook,
+    /// Through the mail server of this server
+    Email,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
@@ -198,12 +201,13 @@ async fn note(app: &App, channel: &str, problem: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-struct Problem {
-    why: String,
+#[derive(Debug)]
+pub struct Problem {
+    pub why: String,
     /// Another try can help
-    passes: bool,
+    pub passes: bool,
     /// At least so many milliseconds until then
-    wait: i64,
+    pub wait: i64,
 }
 
 async fn deliver(app: &App, channel: &Channel, message: &Message) -> Result<(), Problem> {
@@ -219,6 +223,9 @@ async fn deliver(app: &App, channel: &Channel, message: &Message) -> Result<(), 
             .ok_or_else(|| stays("Its address belongs to another key. Remove it and add it again"))
     };
     let url = open(&channel.url)?;
+    if channel.kind == Kind::Email {
+        return mail::send(app, &url, &Letter::notice(&message.title, &message.text)).await;
+    }
     let token = channel.token.as_deref().map(open).transpose()?;
     let target = Target::parse(channel.kind, &url).map_err(stays)?;
     let mut target = target;
@@ -427,12 +434,14 @@ fn body(kind: Kind, server: &str, target: &Target, message: &Message) -> Value {
         Kind::Gotify => json!({
             "title": format!("{server}: {title}"), "message": text, "priority": if serious { 8 } else { 5 },
         }),
+        // Written by `mail`
+        Kind::Email => Value::Null,
         Kind::Webhook => json!({ "event": event, "title": title, "text": text, "server": server, "time": time }),
     }
 }
 
 /// Addresses on the internet that belong to somebody. Everything else can lead into the network of the server.
-fn is_public(ip: IpAddr) -> bool {
+pub fn is_public(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(ip) => {
             let [a, b, c, _] = ip.octets();
@@ -546,12 +555,21 @@ pub async fn add(app: S, Admin(admin): Admin, visitor: Visitor, In(new): In<New>
         }
         url = format!("{service}/{url}");
     }
-    let target = Target::parse(new.kind, &url).map_err(Fail::invalid)?;
-    if !target.base.https && !new.near {
-        return Err(Fail::invalid(
-            "On the internet, the address must start with https://. For a service at home, say so below",
-        ));
-    }
+    let host = if new.kind == Kind::Email {
+        if app.mail().is_none() {
+            return Err(Fail::conflict("no_mail", "Set up email first"));
+        }
+        url = mail::address(&url)?;
+        url.clone()
+    } else {
+        let target = Target::parse(new.kind, &url).map_err(Fail::invalid)?;
+        if !target.base.https && !new.near {
+            return Err(Fail::invalid(
+                "On the internet, the address must start with https://. For a service at home, say so below",
+            ));
+        }
+        target.base.host
+    };
     let (id, now) = (crypt::id(), now_ms());
     let done = sqlx::query(
         "INSERT INTO channels (id, kind, name, url, token, host, near, events, created)
@@ -562,7 +580,7 @@ pub async fn add(app: S, Admin(admin): Admin, visitor: Visitor, In(new): In<New>
     .bind(&name)
     .bind(app.key.seal("channel", url.as_bytes()))
     .bind(token.map(|token| app.key.seal("channel", token.as_bytes())))
-    .bind(&target.base.host)
+    .bind(&host)
     .bind(new.near)
     .bind(events)
     .bind(now)
@@ -575,8 +593,7 @@ pub async fn add(app: S, Admin(admin): Admin, visitor: Visitor, In(new): In<New>
             "There are 20 services already. Remove one first",
         ));
     }
-    app.audit(&admin, &visitor, "channel.add", &name, &target.base.host)
-        .await?;
+    app.audit(&admin, &visitor, "channel.add", &name, &host).await?;
     Ok(Json(json!({ "id": id })))
 }
 

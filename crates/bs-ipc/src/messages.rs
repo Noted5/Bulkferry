@@ -33,8 +33,12 @@ pub enum Command {
     },
     /// Upload files and make a link. The reply has the ID of the transfer.
     Share {
+        /// The ID of a server
+        server: String,
         paths: Vec<PathBuf>,
         zip: bool,
+        /// Only the link has the key.
+        encrypt: bool,
         password: Option<String>,
         /// Milliseconds. `None` for a link without an end
         lifetime: Option<i64>,
@@ -45,8 +49,34 @@ pub enum Command {
     Connect {
         address: String,
         code: String,
+        /// A server from the list that this one takes the place of
+        instead: Option<String>,
     },
-    Disconnect,
+    Disconnect(String),
+    /// Whether somebody looks at the own links. As long as they do, the list stays new.
+    Links(bool),
+    /// Change one of them. The reply comes when the server has done it.
+    Change {
+        server: String,
+        link: String,
+        what: Change,
+    },
+    /// Make a link where others send files to this computer. The reply has its ID.
+    OpenInbox {
+        server: String,
+        title: String,
+        /// How long it takes files, in milliseconds
+        lifetime: Option<i64>,
+    },
+    CloseInbox {
+        server: String,
+        inbox: String,
+    },
+    /// Pause something that is being sent, and go on with it.
+    Pause(String),
+    Resume(String),
+    /// Everything else that is being sent waits for this one.
+    First(String),
     /// Send a failed transfer when the device is there again.
     Wait(String),
     /// Open the page for a browser, with files for it. `None` closes it.
@@ -103,6 +133,16 @@ pub enum Command {
     Quit,
 }
 
+/// What can happen to a link
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Change {
+    /// It works for so long from now on, in milliseconds. `None` for no end
+    Extend(Option<i64>),
+    /// It stops working, and can come back for a day.
+    Withdraw,
+    Restore,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reply {
     pub problem: Option<String>,
@@ -119,6 +159,8 @@ pub enum Show {
     Offer(String),
     Transfer(Option<String>),
     Settings,
+    /// The own links on all servers
+    Links,
     /// Where updates are shown.
     Update,
 }
@@ -164,12 +206,72 @@ pub struct State {
     pub guest: Option<Guest>,
     pub check: Option<Check>,
     pub update: Update,
-    pub server: Option<Server>,
+    pub servers: Vec<Server>,
+    /// Only while somebody looks at them, and as soon as the first server has answered
+    pub links: Option<Links>,
 }
 
-/// The server that this computer is connected to
+/// What is on the servers
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Links {
+    /// The newest first
+    pub links: Vec<MyLink>,
+    pub inboxes: Vec<Inbox>,
+    /// Servers that did not answer, and why
+    pub problems: Vec<(String, String)>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MyLink {
+    pub server: String,
+    pub id: String,
+    pub url: String,
+    /// The title, or the first file
+    pub name: String,
+    pub life: Life,
+    pub files: usize,
+    pub bytes: u64,
+    /// Then `url` is complete only on the computer that made it.
+    pub encrypted: bool,
+    pub password: bool,
+    /// Who sent the files, if it was not the owner
+    pub from: Option<String>,
+    pub downloads: u64,
+    pub created: i64,
+    pub expires: Option<i64>,
+    /// Set as long as visitors have to wait
+    pub opens: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Life {
+    /// Percent that have arrived
+    Uploading(u8),
+    #[default]
+    Ready,
+    /// Until when it can come back
+    Withdrawn(Option<i64>),
+    /// It has ended, or was never finished.
+    Over,
+}
+
+/// A link where others send files to this computer
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Inbox {
+    pub server: String,
+    pub id: String,
+    pub url: String,
+    pub title: String,
+    pub uploads: u64,
+    /// `None`: until it is closed
+    pub expires: Option<i64>,
+}
+
+/// A server that this computer is connected to
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Server {
+    /// The ID of this computer there. No two servers give the same one.
+    pub id: String,
     pub name: String,
     /// The address in use, or the last one
     pub address: String,
@@ -184,6 +286,8 @@ pub struct Server {
     pub uploads: bool,
     /// Whether links may hide who made them
     pub anonymous: bool,
+    /// Whether it takes links that it cannot read
+    pub encrypted: bool,
     /// Milliseconds
     pub default_lifetime: Option<i64>,
     pub max_lifetime: Option<i64>,
@@ -320,6 +424,10 @@ pub enum Stage {
     Running,
     /// The connection broke. It goes on by itself.
     Paused,
+    /// Somebody here paused it.
+    Held,
+    /// Another one goes first.
+    Queued,
     Done,
     Failed(String),
     /// Somebody here cancelled it.

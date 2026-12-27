@@ -1,4 +1,4 @@
-import { Cancel01Icon, CloudOffIcon, QrCodeIcon } from "@hugeicons/core-free-icons";
+import { Cancel01Icon, CloudOffIcon, Mail01Icon, QrCodeIcon } from "@hugeicons/core-free-icons";
 import { useIsPresent } from "motion/react";
 import { type ChangeEvent, type ReactNode, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { ApiError, explain } from "@/api";
@@ -21,11 +21,14 @@ import { Swap } from "@/parts/panel";
 import { Qr } from "@/parts/qr";
 import { Sheet } from "@/parts/sheet";
 import { useAction, useMedia } from "@/use";
+import { AccessFields, aboutAccess, isComplete, OPEN } from "~/access";
 import { Lifetime, Row, smallest } from "~/parts";
+import { canEncrypt } from "~/secret/format";
 import { useServer } from "~/state";
 import { add, fromDrop, fromInput, type Picked } from "~/upload/files";
 import { begin, cancel, clear, discard, goOn, missing, openFiles, sendToComputer, type Unfinished, unfinished, type Upload, useUpload } from "~/upload/store";
 import { option, takers, useComputers } from "./computers";
+import { MailLink } from "./mail";
 import styles from "./upload.module.css";
 
 const MOST_FILES = 20_000;
@@ -292,9 +295,14 @@ function Chosen({ files }: { files: Picked[] }) {
   const [password, setPassword] = useState("");
   const [writing, setWriting] = useState(false);
   const [details, setDetails] = useState({ title: "", message: "", sender: user?.name ?? "", anonymous: false, card: true });
+  const [access, setAccess] = useState(OPEN);
+  const [allowing, setAllowing] = useState(false);
   const passwordId = useId();
   const cardId = useId();
   const computers = takers(useComputers(10_000, !!user).data);
+  const canSeal = state.encrypted && canEncrypt();
+  const [encrypt, setEncrypt] = useState(false);
+  const encryptId = useId();
   const [toComputer, setToComputer] = useState(false);
   const [chosen, setChosen] = useState<string>();
   const target = toComputer ? (computers.find((one) => one.id === chosen) ?? computers[0]) : undefined;
@@ -305,7 +313,7 @@ function Chosen({ files }: { files: Picked[] }) {
   const problem = problemWith(files, largest);
   const create = useAction(async () => {
     if (target) await sendToComputer(files, target);
-    else await begin(files, { ...details, as_zip: asZip && files.length > 1, password: locked ? password : null, lifetime });
+    else await begin(files, { ...details, as_zip: asZip && files.length > 1, password: locked ? password : null, lifetime, ...access }, encrypt && canSeal);
     setPicked([]);
   });
   return (
@@ -365,11 +373,24 @@ function Chosen({ files }: { files: Picked[] }) {
                 }}
               />
             </Row>
+            {canSeal && (
+              <Row title={t("secret.title")} hint={t(encrypt ? "secret.on" : "secret.hint")} id={encryptId}>
+                <Switch aria-labelledby={encryptId} checked={encrypt} onCheckedChange={setEncrypt} />
+              </Row>
+            )}
             <Row title={t("upload.details")} hint={<span className={styles.clip}>{details.title || details.message || t("upload.detailsHint")}</span>}>
               <Button variant="ghost" size="sm" onClick={() => setWriting(true)}>
                 {t(details.title || details.message ? "upload.detailsChange" : "upload.detailsAdd")}
               </Button>
             </Row>
+            {user && (
+              <Row title={t("access.title")} hint={<span className={styles.clip}>{aboutAccess(access)}</span>}>
+                <Button variant="ghost" size="sm" onClick={() => setAllowing(true)}>
+                  {t("upload.detailsChange")}
+                  <span className="hidden"> {t("access.title")}</span>
+                </Button>
+              </Row>
+            )}
           </div>
           {locked && (
             <div className={styles.password}>
@@ -381,10 +402,24 @@ function Chosen({ files }: { files: Picked[] }) {
       )}
       {problem && <Alert tone="warning" title={problem} />}
       {!!create.error && <Alert tone="danger" title={explain(create.error)} />}
-      <Button size="lg" loading={create.busy} disabled={!!problem || (!target && locked && !password)} onClick={create.run}>
+      <Button size="lg" loading={create.busy} disabled={!!problem || (!target && ((locked && !password) || !isComplete(access)))} onClick={create.run}>
         {target ? t("upload.send", { name: target.name }) : t("upload.create")}
       </Button>
 
+      <Sheet open={allowing} onClose={() => setAllowing(false)} title={t("access.title")}>
+        <form
+          className="fields"
+          onSubmit={(event) => {
+            event.preventDefault();
+            setAllowing(false);
+          }}
+        >
+          <AccessFields value={access} onChange={setAccess} />
+          <Button type="submit" disabled={!isComplete(access)}>
+            {t("upload.detailsDone")}
+          </Button>
+        </form>
+      </Sheet>
       <Sheet open={writing} onClose={() => setWriting(false)} title={t("upload.details")} description={t("upload.detailsHint")}>
         <form
           className="fields"
@@ -413,14 +448,22 @@ function Chosen({ files }: { files: Picked[] }) {
   );
 }
 
-export function LinkBox({ url }: { url: string }) {
+/** `mail`: the ID of a link that can also go out by email */
+export function LinkBox({ url, mail }: { url: string; mail?: string }) {
+  const { state } = useServer();
   const [code, setCode] = useState(false);
+  const [writing, setWriting] = useState(false);
   return (
     <div className={styles.link}>
       <a className="cut" href={url} target="_blank" rel="noreferrer">
         {url.replace(/^https?:\/\//, "")}
       </a>
       <div className={styles.linkEnd}>
+        {mail && state.mail && state.user && (
+          <Button variant="ghost" iconOnly aria-label={t("mail.link")} title={t("mail.link")} onClick={() => setWriting(true)}>
+            <Icon icon={Mail01Icon} size={18} />
+          </Button>
+        )}
         <Button variant="ghost" iconOnly aria-label={t("qr.show")} title={t("qr.show")} onClick={() => setCode(true)}>
           <Icon icon={QrCodeIcon} size={18} />
         </Button>
@@ -429,6 +472,11 @@ export function LinkBox({ url }: { url: string }) {
       <Sheet open={code} onClose={() => setCode(false)} title={t("qr.title")} description={t("qr.hint")}>
         <Qr text={url} />
       </Sheet>
+      {mail && (
+        <Sheet open={writing} onClose={() => setWriting(false)} title={t("mail.link")} description={t("mail.linkHint")}>
+          <MailLink id={mail} url={url} />
+        </Sheet>
+      )}
     </div>
   );
 }
@@ -441,7 +489,7 @@ function Running({ upload }: { upload: Upload }) {
         <h1>{t("upload.running", { files: count("files", upload.files) })}</h1>
         <p className="quiet">{t("upload.runningHint")}</p>
       </header>
-      <LinkBox url={upload.url} />
+      <LinkBox url={upload.url} mail={upload.encrypted ? undefined : upload.id} />
       <Sending upload={upload} />
     </>
   );
@@ -535,7 +583,8 @@ function Done({ upload }: { upload: Upload }) {
           {upload.expires ? t("upload.doneUntil", { date: date(upload.expires) }) : upload.expires === null ? t("upload.doneForever") : ""}
         </p>
       </header>
-      <LinkBox url={upload.url} />
+      <LinkBox url={upload.url} mail={upload.encrypted ? undefined : upload.id} />
+      {upload.encrypted && <Alert tone="info" title={t("secret.copyNow")}>{t("secret.copyNowHint")}</Alert>}
       <Button variant="secondary" onClick={clear}>
         {t("upload.another")}
       </Button>

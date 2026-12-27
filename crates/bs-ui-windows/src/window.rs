@@ -8,7 +8,7 @@ use crate::system::{self, Pick};
 use bs_core::history::{Entry, History};
 use bs_core::kind::Kind;
 use bs_core::settings::{Happening, Settings, Shortcut, Theme, parse_limit, show_limit};
-use bs_ipc::{Command, Offer, Place, Push, Show, Stage, State, Transfer, Watch};
+use bs_ipc::{Change, Command, Offer, Place, Push, Server, Show, Stage, State, Transfer, Watch, Way};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -24,8 +24,19 @@ pub enum Screen {
     Address,
     /// Options for a new link
     Link,
-    /// The connection to a server
-    Server,
+    /// All servers, one of them, and connecting one. The ID is of a server that the new one takes the place of.
+    Servers,
+    Server(String),
+    Connect(Option<String>),
+    /// The own links, and one of them: the server and its ID there
+    Links,
+    MyLink(String, String),
+    /// How long it goes on
+    Extend(String, String),
+    /// Links where others send files to this computer
+    Inboxes,
+    NewInbox,
+    Inbox(String, String),
     /// A text to send.
     Write,
     /// The QR code for a phone.
@@ -58,7 +69,10 @@ impl Screen {
             Self::Home => 1,
             Self::Nearby
             | Self::Link
-            | Self::Server
+            | Self::Servers
+            | Self::MyLink(..)
+            | Self::NewInbox
+            | Self::Inbox(..)
             | Self::Past(_)
             | Self::Files(_)
             | Self::Profile
@@ -68,10 +82,19 @@ impl Screen {
             | Self::Notifications
             | Self::Devices
             | Self::General => 3,
-            Self::Address | Self::Kinds | Self::Device(_) => 4,
+            Self::Address | Self::Kinds | Self::Device(_) | Self::Server(_) | Self::Extend(..) => 4,
+            Self::Connect(_) => 5,
             // Everything that the first screen leads to.
             _ => 2,
         }
+    }
+
+    /// Shows something that only the servers know.
+    fn needs_links(&self) -> bool {
+        matches!(
+            self,
+            Self::Links | Self::MyLink(..) | Self::Extend(..) | Self::Inboxes | Self::NewInbox | Self::Inbox(..)
+        )
     }
 
     /// Opens from the main screen like something that pops up. The settings are a place of their own, beside it.
@@ -94,6 +117,8 @@ pub enum After {
     Told,
     /// The server works. Files that wait for a link go on.
     Connected,
+    /// A link for receiving is there, on this server.
+    Opened(String),
 }
 
 /// What gets a folder of its own.
@@ -164,12 +189,14 @@ pub enum Message {
     Website(String),
     /// The options of a new link
     Lock(bool),
+    Encrypt(bool),
     Suggest,
     Lifetime(usize),
     Days(String),
-    /// The code for a server, and the wish to enter one although there is a connection
+    /// The server for the new link
+    UseServer(String),
+    /// The code for a server
     Code(String),
-    ConnectAgain,
     Set(fn(&mut Settings)),
     Do(Command, After),
 }
@@ -223,8 +250,9 @@ pub struct Window {
     pub hover: bool,
     pub field: String,
     pub link_form: LinkForm,
+    /// The ID of the server that gets the new link
+    pub link_server: String,
     pub code: String,
-    pub connecting: bool,
     /// What went wrong or worked last, in words.
     pub notice: Option<String>,
     /// The agent is working on the last request.
@@ -327,8 +355,8 @@ impl Component for Window {
             hover: false,
             field: String::new(),
             link_form: LinkForm::default(),
+            link_server: String::new(),
             code: String::new(),
-            connecting: false,
             notice: None,
             busy: false,
             without: Vec::new(),
@@ -405,8 +433,11 @@ impl Component for Window {
                     (Ok(_), After::Say(words)) => self.notice = Some(words.into()),
                     (Ok(_), After::Go(screen)) => self.go(screen, context),
                     (Ok(_), After::Declined) => self.next(context),
-                    (Ok(_), After::Connected) if self.items.is_empty() => {
-                        self.go(Screen::Settings, context);
+                    (Ok(id), After::Opened(server)) => {
+                        self.go(id.map_or(Screen::Inboxes, |id| Screen::Inbox(server, id)), context);
+                    }
+                    (Ok(id), After::Connected) if self.items.is_empty() => {
+                        self.go(id.map_or(Screen::Settings, Screen::Server), context);
                         self.notice = Some("Connected. You can make links now".into());
                     }
                     (Ok(_), After::Connected) => self.go(Screen::Link, context),
@@ -557,19 +588,16 @@ impl Component for Window {
                 }
             }
             Message::Zip(zip) => self.zip = zip,
-            Message::Field(text) => match online::split(&text).filter(|_| self.screen == Screen::Server) {
+            Message::Field(text) => match online::split(&text).filter(|_| matches!(self.screen, Screen::Connect(_))) {
                 Some((address, code)) => (self.field, self.code) = (address, code),
                 None => self.field = text,
             },
             Message::Code(code) => self.code = code,
-            Message::ConnectAgain => {
-                self.connecting = true;
-                self.field = self
-                    .state
-                    .server
-                    .as_ref()
-                    .map(|server| server.address.clone())
-                    .unwrap_or_default();
+            Message::UseServer(server) => {
+                self.link_server = server;
+                // Every server has its own usual time.
+                let form = LinkForm::new(self.limits());
+                self.link_form = form.like(&self.link_form);
             }
             Message::Lock(on) => {
                 self.link_form.locked = on;
@@ -577,8 +605,13 @@ impl Component for Window {
                     self.field = system::password();
                 }
             }
+            Message::Encrypt(on) => self.link_form.encrypted = on,
             Message::Suggest => self.field = system::password(),
-            Message::Lifetime(index) => self.link_form.choose(index, self.state.server.as_ref()),
+            Message::Lifetime(index) => {
+                let mut form = std::mem::take(&mut self.link_form);
+                form.choose(index, self.limits());
+                self.link_form = form;
+            }
             Message::Days(days) => self.link_form.write_days(days),
             Message::Website(address) => system::open_link(&address),
             Message::Enter => self.enter(context),
@@ -740,7 +773,17 @@ impl Window {
             Screen::Files(ref id) => Screen::Transfer(id.clone()),
             Screen::Nearby if self.words.is_some() => Screen::Write,
             Screen::Nearby | Screen::Link => Screen::Send,
-            Screen::Server if !self.items.is_empty() => Screen::Send,
+            Screen::Connect(_) if !self.items.is_empty() => Screen::Send,
+            Screen::Connect(Some(ref server)) => Screen::Server(server.clone()),
+            Screen::Connect(None) | Screen::Server(_) => match self.state.servers.as_slice() {
+                [_, _, ..] => Screen::Servers,
+                [one] if self.screen == Screen::Connect(None) => Screen::Server(one.id.clone()),
+                _ => Screen::Settings,
+            },
+            Screen::Links | Screen::Inboxes => Screen::Home,
+            Screen::MyLink(..) => Screen::Links,
+            Screen::Extend(ref server, ref id) => Screen::MyLink(server.clone(), id.clone()),
+            Screen::NewInbox | Screen::Inbox(..) => Screen::Inboxes,
             Screen::Kinds => Screen::Receiving,
             Screen::Address => Screen::Nearby,
             Screen::Device(_) => Screen::Devices,
@@ -768,6 +811,10 @@ impl Window {
             }
             // Back from the list of people, the text is still there.
             Screen::Write => self.words.take().unwrap_or_default(),
+            Screen::Connect(Some(server)) => {
+                let server = self.server_by(server);
+                server.map(|server| server.address.clone()).unwrap_or_default()
+            }
             Screen::Sending => {
                 let limit = self.state.settings.speed_limit;
                 self.own_limit = limit.is_some_and(|limit| !LIMITS.contains(&limit));
@@ -784,10 +831,7 @@ impl Window {
             });
         }
         self.recording = false;
-        (self.connecting, self.code) = (false, String::new());
-        if screen == Screen::Link {
-            self.link_form = LinkForm::new(self.state.server.as_ref());
-        }
+        self.code = String::new();
         if let Screen::Offer(_) = screen {
             (self.replace, self.answered) = (false, None);
             self.without.clear();
@@ -799,6 +843,9 @@ impl Window {
             _ => None,
         };
         self.ask(context, Command::Viewing(viewing), After::Nothing);
+        if screen.needs_links() != self.screen.needs_links() {
+            self.ask(context, Command::Links(screen.needs_links()), After::Nothing);
+        }
         if screen != self.screen {
             self.busy = false;
             self.arrive = match (&self.screen, &screen) {
@@ -814,6 +861,35 @@ impl Window {
             self.settling = Some(context.set_timeout(Duration::from_millis(450), Message::Settled));
         }
         self.screen = screen;
+        if matches!(self.screen, Screen::Link | Screen::NewInbox | Screen::Extend(..)) {
+            self.link_server = self.usual_server();
+            self.link_form = match self.screen {
+                Screen::NewInbox => LinkForm::week(),
+                _ => LinkForm::new(self.limits()),
+            };
+        }
+    }
+
+    pub fn server_by(&self, id: &str) -> Option<&Server> {
+        self.state.servers.iter().find(|server| server.id == *id)
+    }
+
+    /// The one from the last time, otherwise one that answers.
+    fn usual_server(&self) -> String {
+        let last = self.server_by(&self.state.settings.link_server);
+        let mut servers = self.state.servers.iter();
+        let works = servers.find(|server| !matches!(server.way, Way::Lost(_)));
+        let server = last.or(works).or(self.state.servers.first());
+        server.map(|server| server.id.clone()).unwrap_or_default()
+    }
+
+    /// The server whose rules count for the time on this screen. A link for receiving may stay open for ever.
+    pub fn limits(&self) -> Option<&Server> {
+        match &self.screen {
+            Screen::NewInbox => None,
+            Screen::Extend(server, _) => self.server_by(server),
+            _ => self.server_by(&self.link_server),
+        }
     }
 
     /// Does what the agent wants to see.
@@ -832,7 +908,7 @@ impl Window {
             Show::Send(paths) => {
                 if !matches!(
                     self.screen,
-                    Screen::Send | Screen::Nearby | Screen::Address | Screen::Link | Screen::Server
+                    Screen::Send | Screen::Nearby | Screen::Address | Screen::Link | Screen::Connect(_)
                 ) {
                     self.clear();
                 }
@@ -850,6 +926,7 @@ impl Window {
             Show::Transfer(Some(id)) => self.go(Screen::Transfer(id), context),
             Show::Transfer(None) => self.go(Screen::Home, context),
             Show::Settings => self.go(Screen::Settings, context),
+            Show::Links => self.go(Screen::Links, context),
             Show::Update => self.go(Screen::General, context),
         }
     }
@@ -1047,21 +1124,50 @@ impl Window {
                 After::Say("Saved"),
             ),
             Screen::Link => {
-                let Ok(lifetime) = self.link_form.time(self.state.server.as_ref()) else {
+                let Ok(lifetime) = self.link_form.time(self.limits()) else {
                     return;
                 };
                 let command = Command::Share {
+                    server: self.link_server.clone(),
                     paths: self.items.iter().map(|item| item.path.clone()).collect(),
                     zip: self.zip && self.can_zip(),
+                    encrypt: self.link_form.encrypted && self.limits().is_some_and(|server| server.encrypted),
                     password: self.link_form.locked.then_some(text),
                     lifetime,
                 };
                 (command, After::Sent)
             }
-            Screen::Server if text.is_empty() || self.code.trim().is_empty() || self.busy => return,
-            Screen::Server => {
-                let code = self.code.trim().to_owned();
-                (Command::Connect { address: text, code }, After::Connected)
+            Screen::Connect(_) if text.is_empty() || self.code.trim().is_empty() || self.busy => return,
+            Screen::Connect(instead) => {
+                let command = Command::Connect {
+                    address: text,
+                    code: self.code.trim().to_owned(),
+                    instead: instead.clone(),
+                };
+                (command, After::Connected)
+            }
+            Screen::NewInbox if text.is_empty() || self.busy => return,
+            Screen::NewInbox => {
+                let Ok(lifetime) = self.link_form.time(None) else {
+                    return;
+                };
+                let command = Command::OpenInbox {
+                    server: self.link_server.clone(),
+                    title: text,
+                    lifetime,
+                };
+                (command, After::Opened(self.link_server.clone()))
+            }
+            Screen::Extend(server, id) => {
+                let Ok(lifetime) = self.link_form.time(self.limits()) else {
+                    return;
+                };
+                let command = Command::Change {
+                    server: server.clone(),
+                    link: id.clone(),
+                    what: Change::Extend(lifetime),
+                };
+                (command, After::Go(Screen::MyLink(server.clone(), id.clone())))
             }
             Screen::Address if text.is_empty() => return,
             Screen::Address => (Command::Find(text), After::Go(Screen::Nearby)),

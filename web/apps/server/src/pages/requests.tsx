@@ -21,7 +21,7 @@ import { Entry, type Listed } from "./links";
 import styles from "./links.module.css";
 import { LinkBox } from "./upload";
 
-type Request = { id: string; url: string; title: string; created: number; expires: number | null; password: boolean; max_uploads: number | null; uploads: number };
+type Request = { id: string; url: string; title: string; created: number; expires: number | null; password: boolean; max_uploads: number | null; uploads: number; device_name: string | null };
 
 /** Links where others send files */
 export function Requests() {
@@ -42,6 +42,7 @@ export function Requests() {
                 <a className={styles.open} {...link(`/links/requests/${one.id}`)}>
                   <span className={`wrap ${styles.name}`}>{one.title}</span>
                   <span className="quiet small wrap">{about(one)}</span>
+                  {one.device_name && <span className="quiet small wrap">{t("requests.goesTo", { name: one.device_name })}</span>}
                 </a>
                 <div className="actions">
                   <ConfirmMorph

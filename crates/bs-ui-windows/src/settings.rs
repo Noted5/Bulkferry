@@ -31,6 +31,14 @@ const EVENTS: [Event; 5] = [
     }),
 ];
 
+/// Only a notification. It can happen all day, so it has no sound.
+const DOWNLOADED: Event = (
+    Happening::Downloaded,
+    "Somebody downloads from your links",
+    "Once in ten minutes for each link",
+    |events| &mut events.downloaded,
+);
+
 /// Bytes per second for the switcher. The first one stands for no limit.
 pub const LIMITS: [u64; 4] = [0, 2_000_000, 10_000_000, 50_000_000];
 
@@ -83,18 +91,26 @@ impl Window {
             Some(limit) => format!("At most {} per second", size(limit)),
             None => "Full speed".into(),
         };
-        let server = match &self.state.server {
-            Some(server) if matches!(server.way, bs_ipc::Way::Lost(_)) => format!("{}, not reachable", server.name),
-            Some(server) => server.name.clone(),
-            None => "None, local network only".into(),
+        let (title, server, to) = match self.state.servers.as_slice() {
+            [] => ("Server", "None, local network only".into(), Screen::Connect(None)),
+            [one] => {
+                let lost = matches!(one.way, bs_ipc::Way::Lost(_));
+                let words = if lost { ", not reachable" } else { "" };
+                ("Server", format!("{}{words}", one.name), Screen::Server(one.id.clone()))
+            }
+            all => {
+                let names: Vec<_> = all.iter().map(|server| server.name.as_str()).collect();
+                ("Servers", names.join(", "), Screen::Servers)
+            }
         };
         let off = EVENTS
             .iter()
+            .chain([&DOWNLOADED])
             .filter(|(what, ..)| !settings.notifications.get(*what))
             .count();
         let notes = match off {
             0 => "All on".to_owned(),
-            5 => "All off".to_owned(),
+            6 => "All off".to_owned(),
             off => format!("{off} off"),
         };
         vec![
@@ -104,7 +120,7 @@ impl Window {
                 next("\u{E77B}", "Profile", settings.shown_name(), Screen::Profile),
                 next("\u{E896}", "Receiving", &format!("Into {folder}"), Screen::Receiving),
                 next("\u{E898}", "Sending", &sending, Screen::Sending),
-                next("\u{E753}", "Server", &server, Screen::Server),
+                next("\u{E753}", title, &server, to),
                 next("\u{E767}", "Sounds", &sounds, Screen::Sounds),
                 next("\u{EA8F}", "Notifications", &notes, Screen::Notifications),
                 next(
@@ -403,15 +419,17 @@ impl Window {
 
     fn notifications(&self, context: &Context) -> Vec<View> {
         let look = &self.look;
-        let change: [fn(&mut Settings); 5] = [
+        let change: [fn(&mut Settings); 6] = [
             |settings| settings.notifications.incoming ^= true,
             |settings| settings.notifications.received ^= true,
             |settings| settings.notifications.sent ^= true,
             |settings| settings.notifications.link_ready ^= true,
             |settings| settings.notifications.failed ^= true,
+            |settings| settings.notifications.downloaded ^= true,
         ];
         let rows = EVENTS
             .iter()
+            .chain([&DOWNLOADED])
             .zip(change)
             .map(|((what, name, detail, _), change)| -> View {
                 let on = self.state.settings.notifications.get(*what);

@@ -80,27 +80,42 @@ pub async fn round(app: &App) -> Result<()> {
             app.hub.end(&id);
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
+        let turn = app.placing.lock().await;
         if !delete_folders(app, &id).await? {
             continue;
         }
+        crate::look::remove(app, &id)?;
         // Files first, then the record. The other way round, a crash could leave files that nobody knows.
         let mut tx = crate::db::write(&app.db).await?;
+        crate::edit::leave_objects(&mut tx, "share_id", &id).await?;
         sqlx::query("DELETE FROM files WHERE share_id = ?")
             .bind(&id)
             .execute(&mut *tx)
             .await?;
         sqlx::query(
-            "UPDATE shares SET deleted = ?, title = '', message = '', sender = '', password = NULL, upload_token = NULL WHERE id = ?",
+            "UPDATE shares SET deleted = ?, title = '', message = '', sender = '', password = NULL, upload_token = NULL, background = NULL WHERE id = ?",
         )
         .bind(now_ms())
         .bind(&id)
         .execute(&mut *tx)
         .await?;
+        sqlx::query("DELETE FROM sealed WHERE share_id = ?")
+            .bind(&id)
+            .execute(&mut *tx)
+            .await?;
+        // Who got the link is nobody's business any more. The rows still count for the limit of the day.
+        sqlx::query("UPDATE mails SET recipient = '', letter = NULL, next = NULL WHERE share_id = ?")
+            .bind(&id)
+            .execute(&mut *tx)
+            .await?;
         tx.commit().await?;
+        drop(turn);
+        app.work.notify_waiters();
         app.log(Category::Share, "The files were deleted").share(&id).await;
     }
 
     crate::devices::tidy(app).await?;
+    crate::mail::warn(app).await?;
     let settings = app.settings();
     old_files(app, now, now - i64::from(settings.version_days) * DAY).await?;
     crate::stats::stored(app).await?;
@@ -109,6 +124,7 @@ pub async fn round(app: &App) -> Result<()> {
         ("DELETE FROM sessions WHERE expires < ?", now),
         ("DELETE FROM invites WHERE expires < ?", now),
         ("DELETE FROM resets WHERE expires < ?", now),
+        ("DELETE FROM pickups WHERE time < ?", now - 7 * DAY),
         (
             "DELETE FROM logs WHERE time < ?",
             now - i64::from(settings.log_days) * DAY,
@@ -172,7 +188,7 @@ async fn old_files(app: &App, now: i64, versions_before: i64) -> Result<()> {
 /// After restoring a backup, links may point to files that are gone.
 async fn lost_files(app: &App) -> Result<()> {
     let files: Vec<(String, String, i64, String, String)> = sqlx::query_as(
-        "SELECT s.id, f.id, f.size, f.place, f.folder FROM files f JOIN shares s ON s.id = f.share_id WHERE s.status = 'ready' AND f.crc IS NOT NULL ORDER BY s.id",
+        "SELECT s.id, f.id, f.size, f.place, f.folder FROM files f JOIN shares s ON s.id = f.share_id WHERE s.status = 'ready' AND f.crc IS NOT NULL AND f.object IS NULL ORDER BY s.id",
     )
     .fetch_all(&app.db)
     .await?;

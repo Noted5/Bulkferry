@@ -99,4 +99,6 @@ pub enum Buttons {
     Retry,
     CopyLink,
     Update,
+    /// No button, but a click leads to the own links.
+    Links,
 }

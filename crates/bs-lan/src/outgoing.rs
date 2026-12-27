@@ -31,6 +31,8 @@ const MAX_CONNECTIONS: usize = 8;
 const PROBE_FROM: u64 = 64 << 20;
 const PROBE_TIME: Duration = Duration::from_millis(200);
 const PROBE_BLOCKS: usize = 4;
+/// The other side gives up a connection after a minute without a word.
+const STILL_HERE: Duration = Duration::from_secs(15);
 
 /// What a person wants to send.
 pub enum What {
@@ -78,6 +80,8 @@ pub struct Outgoing {
     /// Position in the list of the file that is being read.
     pub current: Arc<AtomicU32>,
     pub cancel: CancellationToken,
+    /// `true` pauses it. The connection stays, and the other side sees that nothing arrives.
+    pub hold: watch::Sender<bool>,
     pub result: JoinHandle<Result<Report, Error>>,
 }
 
@@ -93,17 +97,18 @@ impl Outgoing {
         };
         let (progress, watch) = watch::channel(first);
         let stop = cancel.clone();
+        let (hold, held) = watch::channel(false);
         let current = Arc::<AtomicU32>::default();
         let reading = current.clone();
         let result = tokio::spawn(async move {
             match what {
                 What::Text(text) => send_text(&node, &target, text, &progress, &stop).await,
                 What::Files(files) => {
-                    let job = Job::new(node, target, files, None, selected, progress, stop, reading)?;
+                    let job = Job::new(node, target, files, None, selected, progress, stop, reading, held)?;
                     job.run().await
                 }
                 What::Zip(name, files) => {
-                    let job = Job::new(node, target, files, Some(name), selected, progress, stop, reading)?;
+                    let job = Job::new(node, target, files, Some(name), selected, progress, stop, reading, held)?;
                     job.run().await
                 }
             }
@@ -112,6 +117,7 @@ impl Outgoing {
             progress: watch,
             current,
             cancel,
+            hold,
             result,
         }
     }
@@ -175,6 +181,7 @@ struct Job {
     selected: Vec<PathBuf>,
     progress: watch::Sender<Progress>,
     cancel: CancellationToken,
+    held: watch::Receiver<bool>,
 }
 
 /// The files as they are offered.
@@ -211,6 +218,7 @@ impl Job {
         progress: watch::Sender<Progress>,
         cancel: CancellationToken,
         current: Arc<AtomicU32>,
+        held: watch::Receiver<bool>,
     ) -> Result<Self, Error> {
         if sources.is_empty() {
             return Err(Error::Local("There is nothing to send".into()));
@@ -261,6 +269,7 @@ impl Job {
             selected,
             progress,
             cancel,
+            held,
         })
     }
 
@@ -441,6 +450,7 @@ impl Job {
             id: peer.id,
             transfer,
             token,
+            held: self.held.clone(),
         };
         let address = if queue.bytes(&self.files) >= PROBE_FROM {
             road.best(address, &peer.addresses).await
@@ -674,6 +684,7 @@ struct Road {
     id: DeviceId,
     transfer: TransferId,
     token: Token,
+    held: watch::Receiver<bool>,
 }
 
 impl Road {
@@ -744,6 +755,28 @@ impl Road {
             .map_err(|_| Error::lost("too slow"))?
     }
 
+    /// Waits as long as the transfer is paused. Now and then a test without content tells the other side that this
+    /// connection is still alive. Every version answers those.
+    async fn rest(&self, stream: &mut Stream) -> Result<(), Error> {
+        let mut held = self.held.clone();
+        while *held.borrow_and_update() {
+            tokio::select! {
+                // Without anybody who could end the pause, it is over.
+                changed = held.changed() => if changed.is_err() { return Ok(()) },
+                () = tokio::time::sleep(STILL_HERE) => {
+                    let mut test = [0; HEADER];
+                    Header::marker(data::PROBE, 0).write(&mut test);
+                    stream.write_all(&test).await.map_err(Error::lost)?;
+                    stream.flush().await.map_err(Error::lost)?;
+                    timeout(Duration::from_secs(20), expect(stream, data::ANSWER_PROBE))
+                        .await
+                        .map_err(|_| Error::lost("no answer"))??;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// One data connection, from the first block to the confirmed end.
     async fn send(
         self,
@@ -770,6 +803,7 @@ impl Road {
         });
         let limiter: &Limiter = &self.node.limiter;
         while let Some(block) = blocks.recv().await {
+            self.rest(&mut stream).await?;
             let pieces = if limiter.is_on() { PIECE } else { block.len() };
             for piece in block.chunks(pieces) {
                 limiter.take(piece.len()).await;

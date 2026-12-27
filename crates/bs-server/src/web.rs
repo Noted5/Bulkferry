@@ -24,6 +24,42 @@ pub struct Visitor {
     pub ip: IpAddr,
     pub https: bool,
     pub host: String,
+    /// Such as "Firefox on Windows". Empty if it does not say
+    pub browser: String,
+}
+
+/// Rough, but enough to tell the own phone from the own laptop
+fn browser(agent: &str) -> String {
+    let find = |known: &[(&str, &'static str)]| {
+        known
+            .iter()
+            .find(|(sign, _)| agent.contains(sign))
+            .map(|(_, name)| *name)
+    };
+    // Most browsers also claim to be others, so the order matters.
+    let program = find(&[
+        ("Edg", "Edge"),
+        ("OPR/", "Opera"),
+        ("SamsungBrowser/", "Samsung Internet"),
+        ("Firefox/", "Firefox"),
+        ("FxiOS/", "Firefox"),
+        ("CriOS/", "Chrome"),
+        ("Chrome/", "Chrome"),
+        ("Safari/", "Safari"),
+    ]);
+    let system = find(&[
+        ("iPhone", "iPhone"),
+        ("iPad", "iPad"),
+        ("Android", "Android"),
+        ("Windows", "Windows"),
+        ("Mac OS X", "Mac"),
+        ("CrOS", "ChromeOS"),
+        ("Linux", "Linux"),
+    ]);
+    match (program, system) {
+        (Some(program), Some(system)) => format!("{program} on {system}"),
+        (one, other) => one.or(other).unwrap_or_default().into(),
+    }
 }
 
 impl Visitor {
@@ -51,6 +87,11 @@ impl Visitor {
             ip,
             https,
             host: host.to_ascii_lowercase(),
+            browser: headers
+                .get(header::USER_AGENT)
+                .and_then(|agent| agent.to_str().ok())
+                .map(browser)
+                .unwrap_or_default(),
         }
     }
 
@@ -325,6 +366,16 @@ mod tests {
                 .to_string(),
             "172.30.50.3"
         );
+    }
+
+    #[test]
+    fn browsers() {
+        let windows = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36";
+        assert_eq!(browser(windows), "Chrome on Windows");
+        assert_eq!(browser(&format!("{windows} Edg/143.0.0.0")), "Edge on Windows");
+        let phone = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1";
+        assert_eq!(browser(phone), "Safari on iPhone");
+        assert_eq!(browser("curl/8"), "");
     }
 
     #[tokio::test]

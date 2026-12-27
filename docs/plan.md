@@ -8,6 +8,16 @@ What gets built, in which order, and how we know a step is finished. The full sp
 
 **Second round of wishes:** own accent colour, rules for the background, several disks and folders for types of files, a page for every user, and a review of security, mistakes and speed. See the [results](m5-results.md#several-disks-users-and-a-review).
 
+**Third round of ideas, before M6:** 17 ideas in five parts, with a stop after each.
+
+| Part | Ideas | State |
+| --- | --- | --- |
+| 1. Links and accounts | F47, F50, F54, F55, F56, F59, F63 | Built, see the [results](m5-results.md#third-round-of-ideas-part-1-links-and-accounts) |
+| 2. Storage | F61, F60, F20 | Built, see the [results](m5-results.md#third-round-of-ideas-part-2-storage) |
+| 3. App | F64, F10, F65, F66, F70 | Built, see the [results](m5-results.md#third-round-of-ideas-part-3-app) |
+| 4. Email | F12 | Built, see the [results](m5-results.md#third-round-of-ideas-part-4-email) |
+| 5. End-to-end encrypted links | F33. Last, because it changes what previews, zips and F61 can do | Built, see the [results](m5-results.md#third-round-of-ideas-part-5-end-to-end-encrypted-links) |
+
 **After M5, wishes of the owner:** other services for signing in (F16, from M9), a way back in, Telegram, and more ways to change the look. See the [results](m5-results.md#after-the-first-days-with-a-real-server).
 
 **M4, the website, is built.** Setup, upload, the live page for visitors, links, account and settings work in Chrome on desktop and phone sizes. See the [results of M4](m4-results.md). Its extra features are built too: links for receiving files (F1), QR codes (F4), previews (F6), editing (F7), pasting (F8), statistics (F13), themes and slideshow (F22), legal pages (F24), link cards (F46) and file versions (F48).

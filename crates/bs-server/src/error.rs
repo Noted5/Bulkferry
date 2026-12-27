@@ -53,6 +53,12 @@ impl Fail {
         Self::new(StatusCode::NOT_FOUND, "not_found", "There is nothing here")
     }
 
+    /// What the log should say about it
+    pub fn because(mut self, cause: &str) -> Self {
+        self.cause = Some(cause.to_owned());
+        self
+    }
+
     pub fn internal(cause: impl std::fmt::Display) -> Self {
         let mut fail = Self::new(
             StatusCode::INTERNAL_SERVER_ERROR,

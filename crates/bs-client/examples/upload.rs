@@ -22,6 +22,7 @@ async fn main() -> Result<(), Fail> {
     let server = Arc::new(Server::new(http, access, token));
     let files = bs_core::sources::collect(&[file.into()]).files;
     let wish = Wish {
+        encrypt: std::env::var_os("ENCRYPT").is_some(),
         lifetime: Some(3_600_000),
         ..Wish::default()
     };

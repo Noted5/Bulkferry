@@ -1,0 +1,5 @@
+.add { display: grid; align-items: start; gap: var(--space-3); grid-template-columns: 1fr auto; }
+/* In one line with the field, below its label */
+.add > button { margin-top: 26px; }
+.names { display: flex; flex-wrap: wrap; gap: 8px; }
+.names li { display: flex; min-width: 0; align-items: center; gap: 2px; border: 1px solid var(--border); border-radius: var(--radius-control); padding-left: 12px; }

@@ -58,9 +58,18 @@ FILES_FOLDER_2=/mnt/large/bulkshare
 
 Start again with `docker compose up -d`. On the website, **Settings, Storage** then shows every disk and asks where new files go: a disk and a folder for everything, and others for pictures, videos, music, documents, archives or programs.
 
-- **Files that are there already stay where they are.** Links go on working.
+- **Files that are there already stay where they are,** until you press "Move them" on the same page. Links go on working meanwhile.
 - **Do not take a disk away** while it holds files. Their downloads stop until it is back.
 - In these folders, files have names made of random letters. Their real names are in the database, so change nothing there by hand.
+
+### S3 storage
+
+If your disks are too small, files can lie at a company such as Backblaze B2, Cloudflare R2 or Amazon S3, or on an own server with Garage. Make a bucket there that is **not public**, and an access key that may only use this bucket. Then enter both under **Settings, Storage, Connect a storage**. The server tests them before it saves anything.
+
+- Choose it afterwards under "Where new files go". Uploads arrive on the first disk and go on from there, so that disk needs room for them.
+- Downloads go through your server and use its connection twice.
+- The company can read the files, and asks for money by its own prices.
+- To stop using it, choose a disk again, press "Move them", and then "Remove".
 
 ## Without HTTPS only at home
 
@@ -98,7 +107,7 @@ docker compose -f compose.relay.yml up -d
 1. On the website, open **Account** and choose **Connect a computer**.
 2. In the app, open **Settings**, then **Server**, and enter the address and the code.
 
-From then on, "Get a link" stands next to "Send to someone nearby", and the website can send files to this computer.
+From then on, "Get a link" stands next to "Send to someone nearby", and the website can send files to this computer. "My links" and "Receive files" appear on the main page of the app. More servers can be connected in the same place.
 
 ## Screenshots from ShareX, and scripts
 
@@ -111,6 +120,29 @@ curl -H "Authorization: Bearer bsk_..." --data-binary @photo.jpg "https://share.
 ```
 
 Use this for small files. Large ones go on after a break only on the website and in the app.
+
+## Email
+
+First set `TZ` in `docker/.env` to your time zone, for example `Europe/Berlin`. Emails name the time when a link ends. The backup at night follows it too.
+
+The server does not deliver emails by itself, because most of the internet refuses emails that come straight from a home. It hands them to an email account that you have already.
+
+1. Look up the values for sending ("SMTP") of your email provider: the name of the mail server, the port and the user name. Many providers want a password made only for apps, not your normal one.
+2. Open **Settings, Messages** and choose **Set up** next to Email.
+3. Enter the values and an address for a test. They are saved only if the test goes out.
+
+After that, **Send by email** stands next to every link, people can add their address under **Account** to hear about links that end, and "Email" can be chosen for the messages of the server.
+
+- Port 465 is encrypted from the start. With all others, the server insists on encryption before it sends the password. Only a mail server in your home network may do without.
+- One person can send 100 emails a day. Your provider may allow less.
+- Without a public address, a link in an email works only in your home network.
+
+## Who can read the files
+
+- **Normal links:** the way to and from the server is encrypted. On the server, the files lie as they are. Whoever runs it, or gets its disk, can read them.
+- **End-to-end encrypted links:** people can switch this on when they make a link. Then only somebody with the whole link can read the files. You cannot look into them as an admin, and nobody can help if the link is lost. It needs the `https://` address of your server.
+
+Even with encrypted links, visitors have to trust the server that shows them the page. The reasons and the limits are in [decision 0021](decisions/0021-encrypted-links.md). **Settings, Access** switches encrypted links off.
 
 ## Sign in with Google, Discord and others
 
@@ -129,7 +161,7 @@ Everybody then connects the service once under **Account**. If new people should
 
 **Settings, Health** shows problems with the disk, the way from the internet, the certificate and DuckDNS, with the likely reasons. A dot on **Settings** tells you to look there. It also shows how fast visitors can download, once somebody did.
 
-**Settings, Messages** sends the same warnings to Discord, Telegram, Slack, ntfy, Gotify or a program of your own. If you like, also when a link is ready, when somebody sent you files, or when a new version is out. Messages never contain passwords, links or names of files.
+**Settings, Messages** sends the same warnings to Discord, Telegram, Slack, ntfy, Gotify, a program of your own or by email. If you like, also when a link is ready, when somebody sent you files, or when a new version is out. Messages never contain passwords, links or names of files.
 
 For a service in your own network, switch on **Runs in my home network**. Otherwise the server refuses such addresses.
 
@@ -156,6 +188,8 @@ Run these in the `docker` folder.
 | Bring them back | `docker compose exec bulkshare /bulkshare-server restore /data/today.backup`, then `docker compose restart` |
 | Somebody else cannot sign in | On the website: **Settings, Users**, choose the person, **Make link** |
 | Is it working? | `docker compose ps` shows `healthy` |
+
+**Every night by itself:** choose a disk and a passphrase under Settings, Backup. The backups lie there in the folder `BulkShare backups`, and the server warns when one fails.
 
 A backup is encrypted with a passphrase that you choose. **It does not contain the uploaded files.** Without the passphrase, nobody can open it. Copy it to another computer, because in the data folder it would be lost together with the data.
 

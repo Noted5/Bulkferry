@@ -42,6 +42,9 @@ pub struct About {
     pub uploads: bool,
     /// Whether the name of a sender may be hidden
     pub anonymous: bool,
+    /// Whether it takes links that it cannot read. Servers before 0.2 do not.
+    #[serde(default)]
+    pub encrypted: bool,
     /// Milliseconds
     pub default_lifetime: Option<i64>,
     pub max_lifetime: Option<i64>,
@@ -67,6 +70,26 @@ pub struct Offer {
     pub accepted: bool,
     /// The server has everything.
     pub ready: bool,
+    /// They came through a link that this computer made, so nobody has to be asked.
+    #[serde(default)]
+    pub expected: bool,
+    /// The title of that link
+    #[serde(default)]
+    pub title: String,
+}
+
+/// Somebody has downloaded from a link of this account.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Pickup {
+    /// Later ones have higher numbers.
+    pub id: i64,
+    pub link: String,
+    pub title: String,
+    /// The first file in it
+    pub first: Option<String>,
+    pub files: usize,
+    /// How often that happened with this link lately
+    pub times: usize,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -77,6 +100,9 @@ pub struct News {
     /// Both are missing if nothing has changed.
     pub server: Option<About>,
     pub offers: Option<Vec<Offer>>,
+    /// The newest first. Servers before 0.2 do not have it.
+    #[serde(default)]
+    pub downloads: Vec<Pickup>,
 }
 
 /// Connects this computer with a code from the website. Returns the key.

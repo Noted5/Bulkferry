@@ -463,15 +463,6 @@ async fn statistics_legal_texts_and_backgrounds() {
             .code(),
         "invalid"
     );
-    assert!(
-        stranger
-            .post("/api/v1/qr", json!({ "text": "https://share.example.com" }))
-            .await
-            .ok()["size"]
-            .as_i64()
-            .unwrap()
-            > 20
-    );
     stop(server).await;
 }
 

@@ -126,6 +126,7 @@ pub(crate) fn invite(
         server: None,
         addresses: Vec::new(),
         wake: Vec::new(),
+        folder: None,
     };
     let room = Arc::new(Room {
         node,

@@ -99,3 +99,27 @@ test("a computer is connected, gets files, and is removed", async ({ page, ready
   await expect(page.getByText("Windows. Connected")).toBeHidden();
   computer.leave();
 });
+
+test("files from a phone go on to a computer", async ({ page, ready, browser }) => {
+  await page.goto(`${ready.url}/account`);
+  await page.getByRole("button", { name: "Connect a computer" }).click();
+  const code = await page.getByText(/^[a-z2-9]{5}-[a-z2-9]{5}$/).innerText();
+  const computer = await Computer.connect(ready, code, "Desk");
+  const made = await (await computer.ask("/requests", { title: "Photos", lifetime: null, to_me: true })).json();
+
+  const phone = await (await browser.newContext({ viewport: { width: 390, height: 800 } })).newPage();
+  await phone.goto(made.url);
+  await choose(phone, file("a.jpg", 5));
+  await phone.getByRole("button", { name: "Send files" }).click();
+  await expect(phone.getByRole("heading", { name: "Alex has your files" })).toBeVisible();
+  const offer = await computer.offer();
+  expect(offer.files.map((one) => one.path)).toEqual(["a.jpg"]);
+  const piece = await computer.ask(`/device/offers/${offer.id}/files/${offer.files[0].id}/pieces/0`);
+  expect((await piece.arrayBuffer()).byteLength).toBe(5);
+  await computer.ask(`/device/offers/${offer.id}/taken`, {});
+
+  await page.goto(`${ready.url}/links`);
+  await page.getByText("Receive", { exact: true }).click();
+  await expect(page.getByText("Everything goes on to the computer Desk")).toBeVisible();
+  computer.leave();
+});

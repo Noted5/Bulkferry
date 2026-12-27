@@ -2,7 +2,7 @@
 
 mod online;
 
-use self::online::{Kept, Online};
+use self::online::{Kept, Online, Shelf};
 use crate::server::{self, Window};
 use crate::transfers::{Job, Running, Source, file};
 use crate::waiting::{self, Waiting};
@@ -80,10 +80,18 @@ pub(crate) enum Input {
     /// Percent of the new version that are here.
     Loading(u8),
     Loaded(Result<(), String>),
-    /// The answer to [`Command::Connect`].
-    Paired(Result<(bs_client::Access, String), String>, oneshot::Sender<Reply>),
-    News(bs_client::News),
-    ServerAway(bs_client::Fail),
+    /// The answer to [`Command::Connect`], with the server that it takes the place of.
+    Paired(
+        Result<(bs_client::Access, String), String>,
+        Option<String>,
+        oneshot::Sender<Reply>,
+    ),
+    /// These begin with the ID of the server.
+    News(String, bs_client::News),
+    ServerAway(String, bs_client::Fail),
+    Links(String, Shelf),
+    /// A link was changed or made.
+    Changed(Result<Option<String>, String>, oneshot::Sender<Reply>),
     /// The link of an upload is there, with a fingerprint of its files.
     Uploading(String, bs_client::Reserved, String, Arc<bs_client::Monitor>),
     Shared(String, Result<bs_client::Done, bs_client::Fail>),
@@ -144,9 +152,14 @@ struct Agent<H> {
     shortcut_problem: Option<String>,
     update: Update,
     look_at: tokio::time::Instant,
-    online: Option<Online>,
-    /// The name of a server whose key is gone.
-    lost_server: Option<String>,
+    servers: Vec<Online>,
+    /// Somebody looks at the links.
+    looks_at_links: bool,
+    links_at: tokio::time::Instant,
+    /// What the servers have answered, by their ID
+    shelves: BTreeMap<String, Shelf>,
+    /// The transfer that all others wait for
+    first: Option<String>,
     /// The list on the disk, so uploads survive a restart.
     kept: Vec<Kept>,
     /// The last version that the person was told about.
@@ -204,8 +217,11 @@ pub async fn start(options: Options, host: impl Host) -> Result<Handle, Problem>
         shortcut_problem: None,
         update: Update::None,
         look_at: tokio::time::Instant::now() + FIRST_LOOK,
-        online: None,
-        lost_server: None,
+        servers: Vec::new(),
+        looks_at_links: false,
+        links_at: tokio::time::Instant::now(),
+        shelves: BTreeMap::new(),
+        first: None,
         kept: Vec::new(),
         announced: None,
         count: 0,
@@ -227,13 +243,14 @@ impl<H: Host> Agent<H> {
         // Not in `start`: on Windows this needs the message loop, which begins after it.
         self.shortcut_problem = self.host.set_shortcut(self.settings.shortcut).err();
         self.restore_waiting();
-        self.restore_server();
+        self.restore_servers();
         loop {
             self.tidy();
             self.publish();
             if self.starts_installer() {
                 break;
             }
+            let links = self.looks_at_links && !self.windows.is_empty();
             let looks = self.settings.updates && self.options.updates.is_some();
             let still = |stage: &Stage| stage.is_over() || *stage == Stage::Waiting;
             let running = self.transfers.iter().any(|transfer| !still(&transfer.shown.stage));
@@ -249,13 +266,15 @@ impl<H: Host> Agent<H> {
                 // Not a pause from now on: a running transfer comes by here all the time.
                 () = tokio::time::sleep_until(self.listen_at), if self.hushed => self.listen_again(),
                 () = tokio::time::sleep_until(self.look_at), if looks => self.look_for_update(false),
+                () = tokio::time::sleep_until(self.links_at), if links => self.fetch_links(),
             }
         }
         self.server.abort();
-        if let Some(online) = self.online.take() {
-            online.rest();
+        self.servers.drain(..).for_each(Online::rest);
+        // What has to do with the server goes on after the next start. Until then, nothing may touch the links.
+        for task in self.transfers.iter().filter_map(|transfer| transfer.task.as_ref()) {
+            task.abort();
         }
-        // What has to do with the server goes on after the next start.
         let ends = |transfer: &&Running| transfer.share.is_none() && transfer.shown.other.server.is_none();
         for transfer in self.transfers.iter().filter(ends) {
             transfer.cancel.iter().for_each(|cancel| cancel.cancel());
@@ -312,10 +331,47 @@ impl<H: Host> Agent<H> {
                 let result = Some(result.map(|check| speed(&check)).map_err(text));
                 self.check = Some(Check { device, result });
             }
-            Input::Do(Command::Connect { address, code }, reply) => self.connect(address, code, reply),
-            Input::Paired(result, reply) => self.paired(result, reply),
-            Input::News(news) => self.news(news),
-            Input::ServerAway(fail) => self.away(&fail),
+            Input::Do(Command::Connect { address, code, instead }, reply) => {
+                self.connect(address, code, instead, reply);
+            }
+            Input::Paired(result, instead, reply) => self.paired(result, instead, reply),
+            Input::News(server, news) => self.news(&server, news),
+            Input::ServerAway(server, fail) => self.away(&server, &fail),
+            Input::Do(Command::Change { server, link, what }, reply) => {
+                self.with_server(&server, reply, |server| async move {
+                    match what {
+                        bs_ipc::Change::Extend(lifetime) => server.extend(&link, lifetime).await?,
+                        bs_ipc::Change::Withdraw => server.take_back(&link).await?,
+                        bs_ipc::Change::Restore => server.bring_back(&link).await?,
+                    }
+                    Ok(None)
+                });
+            }
+            Input::Do(
+                Command::OpenInbox {
+                    server,
+                    title,
+                    lifetime,
+                },
+                reply,
+            ) => self.with_server(&server, reply, |server| async move {
+                server.open_inbox(&title, lifetime).await.map(Some)
+            }),
+            Input::Do(Command::CloseInbox { server, inbox }, reply) => {
+                self.with_server(&server, reply, |server| async move {
+                    server.close_inbox(&inbox).await.map(|()| None)
+                });
+            }
+            Input::Changed(result, reply) => {
+                self.fetch_links_again();
+                _ = reply.send(answer(result));
+            }
+            Input::Links(server, mut shelf) => {
+                if self.looks_at_links {
+                    self.complete(&mut shelf);
+                    self.shelves.insert(server, shelf);
+                }
+            }
             Input::Uploading(id, reserved, made, monitor) => self.uploading(&id, reserved, made, monitor),
             Input::Shared(id, result) => self.shared(&id, result),
             Input::Do(command, reply) => {
@@ -334,12 +390,13 @@ impl<H: Host> Agent<H> {
                 self.windows.insert(id, window);
                 self.started = None;
                 self.look_around();
-                self.greet_server();
+                self.greet_servers();
             }
             Input::Gone(id) => {
                 self.windows.remove(&id);
                 if self.windows.is_empty() {
-                    self.viewing = None;
+                    (self.viewing, self.looks_at_links) = (None, false);
+                    self.shelves.clear();
                     self.look_around();
                     if let Some((show, place, tries @ 1..)) = self.pending.take() {
                         self.pending = Some((show, place, tries - 1));
@@ -388,8 +445,10 @@ impl<H: Host> Agent<H> {
             }
             Command::Send { to, paths, zip } => return self.send(&to, &paths, zip),
             Command::Share {
+                server,
                 paths,
                 zip,
+                encrypt,
                 password,
                 lifetime,
             } => {
@@ -398,11 +457,39 @@ impl<H: Host> Agent<H> {
                     password: password.filter(|password| !password.is_empty()),
                     lifetime,
                     sender: None,
+                    encrypt,
                 };
-                return self.share(paths, wish);
+                return self.share(&server, paths, wish);
             }
             Command::CopyLink(id) => self.copy_link(&id)?,
-            Command::Disconnect => self.disconnect()?,
+            Command::Disconnect(server) => self.disconnect(&server)?,
+            Command::Links(on) => {
+                self.looks_at_links = on;
+                self.links_at = tokio::time::Instant::now();
+                if !on {
+                    self.shelves.clear();
+                }
+            }
+            Command::Pause(id) => {
+                let transfer = self.transfer(&id)?;
+                if !transfer.can_wait() {
+                    return Err("Only something that is being sent can be paused".into());
+                }
+                transfer.paused = true;
+            }
+            Command::Resume(id) => {
+                self.transfer(&id)?.paused = false;
+                // Whoever goes on with one that waits does not want it to wait.
+                self.first.take_if(|first| *first != id);
+            }
+            Command::First(id) => {
+                let transfer = self.transfer(&id)?;
+                if !transfer.can_wait() {
+                    return Err("Only something that is being sent can go first".into());
+                }
+                transfer.paused = false;
+                self.first = Some(id);
+            }
             Command::Wait(id) => {
                 self.host.withdraw(&id);
                 let transfer = self.transfer(&id)?;
@@ -525,6 +612,7 @@ impl<H: Host> Agent<H> {
             Command::InstallUpdate => self.load_update()?,
             // Handled before.
             Command::Quit | Command::Find(_) | Command::Text { .. } | Command::Connect { .. } => {}
+            Command::Change { .. } | Command::OpenInbox { .. } | Command::CloseInbox { .. } => {}
         }
         Ok(None)
     }
@@ -734,7 +822,7 @@ impl<H: Host> Agent<H> {
             self.go().await;
             self.look_around();
         }
-        self.greet_server();
+        self.greet_servers();
         Ok(())
     }
 
@@ -1017,6 +1105,7 @@ impl<H: Host> Agent<H> {
             self.look_around();
         }
         self.keep_uploads();
+        self.order();
         let guest = |person: &Person| person.guest && person.server.is_none();
         let from_guest = |transfer: &Running| guest(&transfer.shown.other) && !transfer.shown.stage.is_over();
         let busy = self.guest.as_ref().is_some_and(|(_, guest)| guest.busy)
@@ -1025,6 +1114,22 @@ impl<H: Host> Agent<H> {
         // Without a window, nobody can see that the page is open.
         if self.windows.is_empty() && !busy {
             self.guest = None;
+        }
+    }
+
+    /// Who may send and who waits. As soon as the first one is through or paused, all others go on.
+    fn order(&mut self) {
+        let goes = |id: &String| {
+            let found = self.transfers.iter().find(|transfer| transfer.shown.id == *id);
+            found.is_some_and(|transfer| transfer.can_wait() && !transfer.paused)
+        };
+        if !self.first.as_ref().is_some_and(goes) {
+            self.first = None;
+        }
+        for transfer in &mut self.transfers {
+            let other = self.first.as_ref().is_some_and(|first| *first != transfer.shown.id);
+            transfer.queued = other && transfer.can_wait();
+            transfer.hold();
         }
     }
 
@@ -1373,7 +1478,8 @@ impl<H: Host> Agent<H> {
     }
 
     fn sound(&mut self, what: Happening) {
-        if self.settings.sound && self.settings.sounds.get(what) {
+        // Downloads can happen all day.
+        if what != Happening::Downloaded && self.settings.sound && self.settings.sounds.get(what) {
             self.host.play(what, self.settings.volume);
         }
     }
@@ -1461,15 +1567,8 @@ impl<H: Host> Agent<H> {
             guest: self.guest.as_ref().map(|(_, guest)| guest.clone()),
             check: self.check.clone(),
             update: self.update.clone(),
-            server: self.online.as_ref().map(|online| online.shown.clone()).or_else(|| {
-                let name = self.lost_server.clone()?;
-                let problem = "The key for this server is missing on this computer. Connect again";
-                Some(bs_ipc::Server {
-                    name,
-                    way: bs_ipc::Way::Lost(problem.into()),
-                    ..bs_ipc::Server::default()
-                })
-            }),
+            servers: self.servers.iter().map(|online| online.shown.clone()).collect(),
+            links: self.shown_links(),
         }
     }
 

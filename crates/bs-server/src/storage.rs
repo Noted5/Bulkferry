@@ -1,11 +1,18 @@
 //! Where uploads lie. There can be several disks, and every type of file can have a folder of its own.
 
-use crate::app::App;
+use crate::app::{App, S};
 use crate::error::{Fail, Result};
+use crate::health::set_note;
+use crate::s3::{self, Account, S3};
+use crate::users::Admin;
+use crate::web::{In, Visitor, line};
+use axum::Json;
 use axum::http::StatusCode;
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use bs_core::filename::SafePath;
 use bs_core::kind::Kind;
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -29,6 +36,28 @@ pub struct At {
     pub folder: String,
 }
 
+/// Where a new file goes
+pub struct Home {
+    pub at: At,
+    /// It is brought there once it is complete.
+    pub goal: Option<At>,
+}
+
+/// The place of the data of one file
+#[derive(Clone, Debug, PartialEq)]
+pub enum Spot {
+    Disk(PathBuf),
+    /// Its name in the S3 storage
+    Cloud(String),
+}
+
+/// A stored file for a download. It can move while the download runs, so the ID comes along.
+#[derive(Clone, Debug)]
+pub struct Data {
+    pub id: String,
+    pub spot: Spot,
+}
+
 /// Missing types go where everything goes.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -38,6 +67,10 @@ pub struct Folders {
 }
 
 impl At {
+    pub fn is_cloud(&self) -> bool {
+        self.place == s3::PLACE
+    }
+
     fn check(&mut self) -> Result<(), String> {
         let typed = self.folder.trim().replace('\\', "/");
         let typed = typed.trim_matches('/');
@@ -75,13 +108,51 @@ impl App {
     }
 
     /// Where a new file goes. If a disk is gone from the settings of the container, the first one takes over.
-    pub fn home_for(&self, name: &str) -> At {
+    /// Parts come in any order, which the S3 storage does not take. So files wait on the first disk until they are whole.
+    pub fn home_for(&self, name: &str) -> Home {
         let settings = self.settings();
         let wanted = settings.folders.of(name);
         if self.place(&wanted.place).is_some() {
-            return wanted.clone();
+            return Home {
+                at: wanted.clone(),
+                goal: None,
+            };
         }
-        At::default()
+        Home {
+            at: At::default(),
+            goal: (wanted.is_cloud() && self.s3().is_some()).then(|| wanted.clone()),
+        }
+    }
+
+    pub fn spot(&self, at: &At, object: Option<&str>, share: &str, file: &str) -> Result<Spot> {
+        match object {
+            Some(object) => Ok(Spot::Cloud(object.to_owned())),
+            None => Ok(Spot::Disk(self.folder(at, share)?.join(file))),
+        }
+    }
+
+    /// Where a file lies right now
+    pub async fn locate(&self, file: &str) -> Result<Spot> {
+        #[derive(sqlx::FromRow)]
+        struct Lying {
+            share_id: String,
+            object: Option<String>,
+            #[sqlx(flatten)]
+            at: At,
+        }
+        let found: Option<Lying> = sqlx::query_as("SELECT share_id, object, place, folder FROM files WHERE id = ?")
+            .bind(file)
+            .fetch_optional(&self.db)
+            .await?;
+        let found = found.ok_or_else(Fail::not_found)?;
+        self.spot(&found.at, found.object.as_deref(), &found.share_id, file)
+    }
+
+    /// The small picture of a file. It always lies on a disk, because pages with many of them have to be fast.
+    pub fn thumb(&self, at: &At, share: &str, file: &str) -> Result<PathBuf> {
+        let first = At::default();
+        let at = if at.is_cloud() { &first } else { at };
+        Ok(self.folder(at, share)?.join(format!("{file}.thumb")))
     }
 
     /// The folder of one link at this place
@@ -102,12 +173,13 @@ impl App {
             .join(share))
     }
 
-    /// Every folder that holds something of this link. The first disk is always part of it.
+    /// Every folder on a disk that holds something of this link. The first disk is always part of it.
     pub async fn folders_of(&self, share: &str) -> Result<Vec<At>> {
-        let mut found: Vec<At> = sqlx::query_as("SELECT DISTINCT place, folder FROM files WHERE share_id = ?")
-            .bind(share)
-            .fetch_all(&self.db)
-            .await?;
+        let mut found: Vec<At> =
+            sqlx::query_as("SELECT DISTINCT place, folder FROM files WHERE share_id = ? AND object IS NULL")
+                .bind(share)
+                .fetch_all(&self.db)
+                .await?;
         if !found.contains(&At::default()) {
             found.push(At::default());
         }
@@ -204,12 +276,118 @@ pub async fn disks(app: &App) -> Result<Vec<Disk>> {
 
 /// The room for files that go where everything goes
 pub async fn usual_room(app: &App) -> Result<i64> {
-    let place = app.home_for("").place;
+    let place = app.home_for("").at.place;
     let disks = disks(app).await?;
     Ok(disks
         .iter()
         .find(|disk| disk.place == place)
         .map_or(0, |disk| disk.usable))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewS3 {
+    endpoint: String,
+    region: String,
+    bucket: String,
+    #[serde(default)]
+    folder: String,
+    key_id: String,
+    /// Missing: as before
+    secret: Option<String>,
+}
+
+async fn show_s3(app: &App) -> Result<Json<Value>> {
+    let account = app.s3().map(|cloud| cloud.account.clone());
+    Ok(Json(json!({ "s3": account.map(|a| json!({
+        "endpoint": a.endpoint, "region": a.region, "bucket": a.bucket, "folder": a.folder, "key_id": a.key_id,
+    })) })))
+}
+
+/// Never the secret
+pub async fn s3(app: S, _: Admin) -> Result<Json<Value>> {
+    show_s3(&app).await
+}
+
+async fn files_in_s3(app: &App) -> Result<i64> {
+    Ok(sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM files WHERE object IS NOT NULL) + (SELECT count(*) FROM leftovers WHERE object IS NOT NULL)",
+    )
+    .fetch_one(&app.db)
+    .await?)
+}
+
+/// Writes, reads and deletes a small file there before anything is saved.
+pub async fn set_s3(app: S, Admin(admin): Admin, visitor: Visitor, In(new): In<NewS3>) -> Result<Json<Value>> {
+    admin.confirmed()?;
+    visitor.needs_https()?;
+    let old = app.s3().map(|cloud| cloud.account.clone());
+    let secret = match (new.secret.as_deref().map(str::trim).filter(|s| !s.is_empty()), &old) {
+        (Some(secret), _) => URL_SAFE_NO_PAD.encode(app.key.seal("s3", secret.as_bytes())),
+        (None, Some(old)) => old.secret.clone(),
+        (None, None) => return Err(Fail::invalid("Enter the secret key")),
+    };
+    let base = bs_client::Base::parse(&new.endpoint)
+        .ok_or_else(|| Fail::invalid("Write the address like https://s3.example.com"))?;
+    let mut folder = At {
+        place: String::new(),
+        folder: new.folder,
+    };
+    folder.check().map_err(Fail::invalid)?;
+    let account = Account {
+        endpoint: base.to_string(),
+        region: Some(line(&new.region, 60))
+            .filter(|r| !r.is_empty())
+            .unwrap_or_else(|| "us-east-1".into()),
+        bucket: line(&new.bucket, 100),
+        folder: folder.folder,
+        key_id: line(&new.key_id, 200),
+        secret,
+    };
+    if account.bucket.is_empty() || account.bucket.contains('/') || account.key_id.is_empty() {
+        return Err(Fail::invalid("Enter the bucket and the access key"));
+    }
+    // Files that are there already would be lost for us in another bucket.
+    if let Some(old) = &old
+        && (&old.endpoint, &old.bucket) != (&account.endpoint, &account.bucket)
+        && files_in_s3(&app).await? > 0
+    {
+        return Err(Fail::conflict(
+            "in_use",
+            "There are files in this storage. Move them to a disk before you choose another bucket",
+        ));
+    }
+    let cloud = S3::new(&app, account)?;
+    cloud.check().await.map_err(|trouble| Fail::invalid(trouble.text))?;
+    set_note(&app, s3::NOTE, &cloud.account).await?;
+    let bucket = cloud.account.bucket.clone();
+    app.set_s3(Some(cloud));
+    app.work.notify_waiters();
+    app.audit(&admin, &visitor, "storage.s3", &bucket, "").await?;
+    show_s3(&app).await
+}
+
+pub async fn remove_s3(app: S, Admin(admin): Admin, visitor: Visitor) -> Result<Json<Value>> {
+    admin.confirmed()?;
+    if app.settings().folders.all().any(At::is_cloud) {
+        return Err(Fail::conflict(
+            "in_use",
+            "New files still go there. Choose another place for them first",
+        ));
+    }
+    if files_in_s3(&app).await? > 0 {
+        return Err(Fail::conflict(
+            "in_use",
+            "There are still files in this storage. Move them to a disk first",
+        ));
+    }
+    sqlx::query("DELETE FROM notes WHERE name = ?")
+        .bind(s3::NOTE)
+        .execute(&app.db)
+        .await?;
+    app.set_s3(None);
+    app.audit(&admin, &visitor, "storage.s3", "", "removed").await?;
+    show_s3(&app).await
 }
 
 #[cfg(test)]

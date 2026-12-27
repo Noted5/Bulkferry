@@ -107,6 +107,111 @@ Built on 27 December 2026, the reasons are in [decision 0016](decisions/0016-dis
 
 **Not tested:** two real disks (the tests used two folders and two Docker volumes), a second Windows account that tries to take the place of the app (tested with a pipe that belongs to Windows itself), and Safari and Firefox.
 
+## Third round of ideas, part 1: links and accounts
+
+Built on 27 December 2026, the reasons are in [decision 0017](decisions/0017-links-collections-backup.md): opening time (F47), own look for a link (F50), clean-up (F54), own sign-ins (F55), backup every night (F56), links for accounts (F59) and collections (F63).
+
+| Checked | Result |
+| --- | --- |
+| A link that opens later | Page, files, zip, preview, small pictures and live events stay closed until then. The page of a visitor opened by itself |
+| Links for accounts, or for some of them | The same doors. After signing in, visitors come back to the link. Others learn neither title nor names |
+| Look of one link | Colour and picture only there. The picture goes with the link |
+| Collection | A protected link shows its title only. A withdrawn one disappears |
+| Clean-up | The right order, and nobody can withdraw the links of others |
+| Backup every night | One each night, old ones go, foreign files stay, a missing disk is reported, and the backup opens again |
+| Update from the version before, in Docker | Account, link, file and settings are kept |
+
+189 Rust tests and 40 browser tests pass on Windows, and 114 tests of the server and its parts on Linux. An automatic check of contrast and names for screen readers found nothing on the new pages.
+
+**Not tested:** a night in real time (the tests choose the hour), a real second disk, Safari and Firefox, where the field for date and time looks different.
+
+## Third round of ideas, part 2: storage
+
+Built on 27 December 2026, the reasons are in [decision 0018](decisions/0018-storage.md): the same file only once (F61), moving files (F60) and S3 (F20).
+
+| Checked | Result |
+| --- | --- |
+| The same file again | Website and app send nothing of a 20 MB and a 30 MB file. One with the same size but other content is sent |
+| What others learn | Nothing, neither with an account nor through a link for receiving. Their files still share the room |
+| Moving while somebody downloads a zip | The download gets every byte. Copies share their room at the new place too |
+| Crash in the middle of a move | It goes on after the start, and no half file is left |
+| A file that has changed on the disk | Stays where it is, the others move, and the server says so |
+| S3 with Versity S3 Gateway 1.12, a server by somebody else | Large files in parts, ranges, zip, copies, wrong key, wrong bucket, and back to a disk |
+| S3 does not answer | Uploads go on, downloads from there break off instead of pretending to be complete, and everything goes on by itself |
+| Update from the version before, in Docker | Everything kept. Then all files went to the second disk, to S3 and back to the first disk, unchanged |
+| Speed with 20,000 files | As before: an upload needs 45 % of one core, 5 people watching it 55 % |
+
+197 Rust tests and 43 browser tests pass on Windows, and 122 tests of the server and its parts on Linux.
+
+**Not tested:** Amazon, Backblaze, Cloudflare and Garage themselves, a disk that knows no second names for a file, and the disks of Unraid.
+
+## Third round of ideas, part 3: app
+
+Built on 27 December 2026, the reasons are in [decision 0019](decisions/0019-app-and-servers.md): my links (F64), download alerts (F10), files from phones (F65), pause and order (F66) and several servers (F70).
+
+| Checked | Result |
+| --- | --- |
+| Two servers in the real window | Connected one after the other, chosen for each link, and both in one list of links |
+| The connection of the version before | Taken over at the first start |
+| Change, withdraw and bring back a link in the app | Works, and visitors see it at once |
+| Two files from a browser in the size of a phone | On the computer by themselves, in a folder with the name of the link, byte for byte the same |
+| Files sent while the computer is off | Arrive after the start, and nothing arrives twice |
+| Alerts | One for a visitor who loads two files. None for the owner, and none again after a restart |
+| Pause an upload and a transfer to another computer for 75 seconds | Both go on where they were. The other computer keeps the connection |
+| "Send this one first" | The others wait and go on by themselves |
+| The app with a server of the version before | Links work. "Receive files" says that the server has to be updated first, and works right after the update |
+| Update of the server from the version before, in Docker | Account, links, files and settings kept. 7.5 MB of memory |
+
+204 Rust tests and 44 browser tests pass on Windows, and 124 tests of the server and its parts on Linux. With two servers, the idle app needs 9 MB of memory and less than 0.1 % of one core.
+
+**Not tested:** a real phone, two servers in two different houses, a pause of many hours, and a click on a real notification.
+
+## Third round of ideas, part 4: email
+
+Built on 27 December 2026, the reasons are in [decision 0020](decisions/0020-email.md): email (F12).
+
+| Checked | Result |
+| --- | --- |
+| A mail server by somebody else (Mailpit 1.35.1), ports 465 and 587, with sign-in | Emails arrive. Encryption is used on both |
+| Wrong password, wrong certificate, wrong port, address that is not allowed | Each one is explained in words, and nothing is saved |
+| A mail server that hides its encryption | Gets no password |
+| A title with umlauts and HTML, a message with an emoji and a line with only a dot | Arrive as written, and nothing of it becomes part of the page or the head of the email |
+| A link for three people, of whom one does not exist | Two emails, and the owner sees which address failed |
+| The mail server is busy, and the server restarts | The emails wait and go out later. A link that was withdrawn meanwhile is not sent |
+| Warning before the end | One email for two links, once, and none after somebody has shortened a link |
+| The own address | Counts only with the code that was sent there |
+| Time zone in Docker | Emails and the nightly backup used UTC, because the image has no time zones. Now the server brings its own list, and `TZ` in `.env` chooses |
+| Update of the server from the version before, in Docker | Account, link, file and settings kept |
+
+211 Rust tests and 45 browser tests pass on Windows, and 131 tests of the server and its parts on Linux.
+
+**Not tested:** real providers such as Gmail, GMX or Outlook, whether emails land in the spam folder, how they look in real mail programs, and a warning after real days of waiting.
+
+## Third round of ideas, part 5: end-to-end encrypted links
+
+Built on 27 December 2026, the reasons are in [decision 0021](decisions/0021-encrypted-links.md) and the format in [Encrypted links](encrypted-links.md): F33.
+
+| Checked | Result |
+| --- | --- |
+| Files, names, title, message and key on the server | Not found in the stored files, in the database or in any request of the browser |
+| Single files, zip, pictures, text and a film in the browser | Decrypted and unchanged. The film also from the middle |
+| Chrome, Firefox 162 and WebKit 27.2, the engine of Safari | All tests of encrypted links pass in each of them |
+| A zip of 4.6 GB with a file above 4 GB | Saved in 17 seconds on one PC, with 306 MB of memory for the browser. Python, 7-Zip and the tar of Windows unpack it, and the content is the same |
+| A slow download of 7 minutes | Complete. Browsers like to stop such helpers after 5 minutes |
+| A changed byte on the disk of the server | The browser notices it, saves nothing and says so |
+| A link without its key, or with a wrong one | The page explains what is missing |
+| A browser without a service worker | Files are put together in the memory, without previews |
+| Going on after a reload and after a restart of the app | Same link, same content |
+| The app makes a link, a browser opens it over https | All ten files are the same |
+| Speed of the app | About 800 MB per second, encrypted, on one PC |
+| Update of the server from the version before, in Docker | Everything kept |
+
+While testing, two older mistakes came up. After "Quit", an upload could still run for a moment and withdraw a link that the restarted app had just finished. And the server got every link to draw its QR code, which now happens in the browser.
+
+216 Rust tests and 48 browser tests pass on Windows, and 135 tests of the server and its parts on Linux.
+
+**Not tested:** Safari itself and an iPhone, an encrypted link with thousands of files, and somebody from outside who checks the encryption.
+
 ## Not there yet
 
 - Tailscale Funnel, Cloudflare Tunnel and the direct way with a real public address.

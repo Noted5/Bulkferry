@@ -43,6 +43,8 @@ pub struct Settings {
     pub shortcut: Option<Shortcut>,
     /// Looks for a new version once a day.
     pub updates: bool,
+    /// The ID of this computer on the server that got the last link. The next one goes there too.
+    pub link_server: String,
 }
 
 impl Default for Settings {
@@ -66,6 +68,7 @@ impl Default for Settings {
             quiet: true,
             shortcut: Some(Shortcut::default()),
             updates: true,
+            link_server: String::new(),
         }
     }
 }
@@ -200,6 +203,8 @@ pub struct Events {
     pub sent: bool,
     pub link_ready: bool,
     pub failed: bool,
+    /// Somebody downloads from a link. It has no sound.
+    pub downloaded: bool,
 }
 
 impl Default for Events {
@@ -210,6 +215,7 @@ impl Default for Events {
             sent: true,
             link_ready: true,
             failed: true,
+            downloaded: true,
         }
     }
 }
@@ -222,6 +228,7 @@ pub enum Happening {
     Sent,
     LinkReady,
     Failed,
+    Downloaded,
 }
 
 impl Events {
@@ -232,6 +239,7 @@ impl Events {
             Happening::Sent => self.sent,
             Happening::LinkReady => self.link_ready,
             Happening::Failed => self.failed,
+            Happening::Downloaded => self.downloaded,
         }
     }
 }

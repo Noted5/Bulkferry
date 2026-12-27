@@ -21,7 +21,7 @@ import { SettingsPage } from "./pages/settings";
 import { Setup } from "./pages/setup";
 import { UploadPage, useSheets } from "./pages/upload";
 import { go, link, usePath } from "./router";
-import { StateContext, useServer } from "./state";
+import { BACK, StateContext, useServer } from "./state";
 
 const TABS = [
   { path: "/", text: "dock.upload", icon: Upload04Icon },
@@ -60,6 +60,13 @@ export function App() {
     return onSignedOut(reload);
   }, [reload]);
   const who = state?.user?.id;
+  // Somebody opened a link that is only for people with an account, and has signed in for it now.
+  useEffect(() => {
+    if (!who) return;
+    const back = sessionStorage.getItem(BACK);
+    sessionStorage.removeItem(BACK);
+    if (back && /^\/s\/\w+$/.test(back)) location.replace(back);
+  }, [who]);
   useEffect(() => forgetAll, [who]);
   const page = usePath();
   const value = useMemo(() => state && { state, reload }, [state, reload]);

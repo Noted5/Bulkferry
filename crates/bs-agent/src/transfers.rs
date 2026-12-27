@@ -29,6 +29,8 @@ pub struct Job {
 /// A link that was asked for
 #[derive(Clone)]
 pub struct Share {
+    /// The ID of the server
+    pub server: String,
     pub paths: Vec<PathBuf>,
     pub wish: Wish,
     /// Set as soon as the server has made the link, with a fingerprint of the files
@@ -48,6 +50,8 @@ pub struct Running {
     pub shown: Transfer,
     pub source: Source,
     pub cancel: Option<CancellationToken>,
+    /// An upload to a server. It ends with the program, and goes on after the next start.
+    pub task: Option<tokio::task::AbortHandle>,
     /// Paths of all files by ID, to name the current one.
     pub paths: Vec<(u32, String)>,
     /// Only for sending.
@@ -58,6 +62,11 @@ pub struct Running {
     pub saved: Option<PathBuf>,
     /// Counts how often its files were listed.
     pub round: u32,
+    /// Pauses what goes to another computer.
+    hold: Option<watch::Sender<bool>>,
+    /// Somebody paused it, or another one goes first.
+    pub paused: bool,
+    pub queued: bool,
     samples: VecDeque<(Instant, u64)>,
 }
 
@@ -81,11 +90,15 @@ impl Running {
             },
             source: Source::None,
             cancel: None,
+            task: None,
             paths: Vec::new(),
             job: None,
             share: None,
             saved: None,
             round: 0,
+            hold: None,
+            paused: false,
+            queued: false,
             samples: VecDeque::new(),
         }
     }
@@ -112,9 +125,26 @@ impl Running {
         self.paths = files.into_iter().map(|file| (file.id, file.path)).collect();
     }
 
+    /// Only what leaves this computer can wait. The other side of a transfer decides about its own part.
+    pub fn can_wait(&self) -> bool {
+        !self.shown.receiving && !self.shown.stage.is_over() && self.shown.stage != Stage::Waiting
+    }
+
+    /// Tells the transfer whether it has to wait.
+    pub fn hold(&self) {
+        let held = self.paused || self.queued;
+        let hold = match (&self.source, &self.hold) {
+            (Source::Uploading(monitor), _) => &monitor.hold,
+            (_, Some(hold)) => hold,
+            _ => return,
+        };
+        hold.send_if_modified(|now| std::mem::replace(now, held) != held);
+    }
+
     pub fn follow(&mut self, outgoing: &Outgoing) {
         self.source = Source::Sending(outgoing.progress.clone(), outgoing.current.clone());
         self.cancel = Some(outgoing.cancel.clone());
+        self.hold = Some(outgoing.hold.clone());
         self.samples.clear();
     }
 
@@ -147,11 +177,20 @@ impl Running {
             Source::Uploading(monitor) => {
                 let offline = monitor.offline.load(Ordering::Relaxed);
                 self.shown.stage = if offline { Stage::Paused } else { Stage::Running };
-                self.shown.bytes = monitor.bytes();
+                // Encrypted files are a little larger on their way.
+                self.shown.bytes = monitor.bytes().min(self.shown.total);
                 &monitor.current
             }
         };
         let id = current.load(Ordering::Relaxed);
+        // Before the other person has said yes, there is nothing to pause.
+        if matches!(self.shown.stage, Stage::Running | Stage::Paused) {
+            if self.paused {
+                self.shown.stage = Stage::Held;
+            } else if self.queued {
+                self.shown.stage = Stage::Queued;
+            }
+        }
         let running = self.shown.stage == Stage::Running;
         let place = self.paths.binary_search_by_key(&id, |(id, _)| *id);
         self.shown.current = place.ok().filter(|_| running).map(|at| self.paths[at].1.clone());
@@ -183,7 +222,8 @@ impl Running {
     pub fn end(&mut self, stage: Stage) {
         self.update(Instant::now());
         self.source = Source::None;
-        self.cancel = None;
+        (self.cancel, self.hold) = (None, None);
+        (self.paused, self.queued) = (false, false);
         self.paths = Vec::new();
         self.samples.clear();
         (self.shown.speed, self.shown.left, self.shown.current) = (0, None, None);

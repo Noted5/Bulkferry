@@ -557,3 +557,77 @@ async fn a_new_version_waits_for_the_person_and_for_transfers() {
     alex.hear(|heard| *heard == Heard::Quit);
     assert_eq!(*releases.installed.lock().unwrap(), Some(true), "the window was open");
 }
+
+/// Pauses a transfer to another computer for some time, and then looks whether everything arrives.
+async fn pause_for(time: Duration) {
+    let dir = tempfile::tempdir().unwrap();
+    let alex = Agent::start(dir.path().join("alex"), "Alex").await;
+    let sam = Agent::start(dir.path().join("sam"), "Sam").await;
+    let to = alex.find(&sam).await;
+    let mut window = alex.window();
+    let settings = window.until(|state| state.online).settings.clone();
+    let limited = |speed_limit| {
+        let settings = Settings {
+            speed_limit,
+            ..settings.clone()
+        };
+        alex.ask(Command::Save(Box::new(settings)))
+    };
+    limited(Some(10_000_000)).await.unwrap();
+    let id = alex
+        .send(&[&to], &[write(&dir.path().join("film.mp4"), 40_000_000)])
+        .await;
+    window.until(|state| stages(state) == [Stage::Asking]);
+    let mut other = sam.window();
+    let offer = other.until(|state| !state.offers.is_empty()).offers[0].id.clone();
+    let accept = Command::Accept {
+        offer,
+        files: None,
+        replace: None,
+    };
+    sam.ask(accept).await.unwrap();
+    window.until(|state| state.transfers[0].bytes > 5_000_000);
+    alex.ask(Command::Pause(id.clone())).await.unwrap();
+    window.until(|state| stages(state) == [Stage::Held]);
+    let read = |window: &mut Window| {
+        while let Ok(push) = window.pushes.try_recv() {
+            if let Push::State(state) = push {
+                window.state = *state;
+            }
+        }
+        (window.state.transfers[0].bytes, window.state.transfers[0].stage.clone())
+    };
+    // What was on its way still arrives.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let (before, _) = read(&mut other);
+    assert!(before < 40_000_000);
+    tokio::time::sleep(time).await;
+    assert_eq!(
+        read(&mut other),
+        (before, Stage::Running),
+        "nothing arrives, and nothing breaks"
+    );
+    assert_eq!(read(&mut window).1, Stage::Held);
+
+    // The receiving side decides about its own part only by cancelling.
+    let there = window.state.transfers[0].id.clone();
+    assert!(sam.ask(Command::Pause(there)).await.is_err());
+    limited(None).await.unwrap();
+    alex.ask(Command::Resume(id)).await.unwrap();
+    window.until(|state| stages(state) == [Stage::Done]);
+    other.until(|state| stages(state) == [Stage::Done]);
+    let arrived = std::fs::read(sam.home.join("downloads/film.mp4")).unwrap();
+    assert!(arrived.len() == 40_000_000 && arrived.iter().all(|byte| *byte == 7));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_transfer_can_pause() {
+    pause_for(Duration::from_secs(1)).await;
+}
+
+/// Longer than a computer waits for a silent connection. Too slow for every day.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "takes 80 seconds"]
+async fn a_pause_can_be_long() {
+    pause_for(Duration::from_secs(75)).await;
+}

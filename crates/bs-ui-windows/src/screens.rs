@@ -10,7 +10,7 @@ use bs_core::history::{CANCELLED, Direction, Entry};
 use bs_core::kind::Kind;
 use bs_core::settings::{Existing, Shortcut};
 use bs_core::text::{count, files, size, time_left, until, when};
-use bs_ipc::{Command, File, Offer, Person, Stage, Transfer, Update, Way};
+use bs_ipc::{Command, File, Offer, Person, Server, Stage, Transfer, Update, Way};
 use windows_reactor::*;
 
 type Context = ViewContext<Window>;
@@ -133,9 +133,13 @@ impl Window {
                 // Only one control can be the first. If there is something to type, it is that one.
                 if !matches!(
                     self.screen,
-                    Screen::Address | Screen::Write | Screen::Profile | Screen::Device(_)
-                ) && !self.is_connecting()
-                {
+                    Screen::Address
+                        | Screen::Write
+                        | Screen::Profile
+                        | Screen::Device(_)
+                        | Screen::Connect(_)
+                        | Screen::NewInbox
+                ) {
                     back = back.element_ref(&self.first);
                 }
                 StackPanel::new().spacing(4.0).children((back, heading)).into()
@@ -192,8 +196,15 @@ impl Window {
             Screen::Nearby => "Who gets it?".into(),
             Screen::Address => "Enter an address".into(),
             Screen::Link => "Get a link".into(),
-            Screen::Server if self.is_connecting() => "Connect a server".into(),
-            Screen::Server => "Server".into(),
+            Screen::Servers => "Servers".into(),
+            Screen::Server(id) => self.server_by(id).map_or("Server".into(), |server| server.name.clone()),
+            Screen::Connect(_) => "Connect a server".into(),
+            Screen::Links => "My links".into(),
+            Screen::MyLink(..) => self.my_link().map_or("Link".into(), |link| link.name.clone()),
+            Screen::Extend(..) => "Change the end".into(),
+            Screen::Inboxes => "Receive files".into(),
+            Screen::NewInbox => "New link".into(),
+            Screen::Inbox(..) => self.inbox().map_or("Link".into(), |inbox| inbox.title.clone()),
             Screen::Write => "Send a text".into(),
             Screen::Guest => match self.state.guest.as_ref().and_then(|guest| guest.browser.as_ref()) {
                 Some(browser) => format!("{browser} is connected"),
@@ -239,7 +250,15 @@ impl Window {
             Screen::Nearby => self.nearby(context),
             Screen::Address => self.address(context),
             Screen::Link => self.link(context),
-            Screen::Server => self.server(context),
+            Screen::Servers => self.servers(context),
+            Screen::Server(id) => self.server(context, id),
+            Screen::Connect(_) => self.connect(context),
+            Screen::Links => self.links(context),
+            Screen::MyLink(..) => self.one_link(context),
+            Screen::Extend(..) => self.extend(context),
+            Screen::Inboxes => self.inboxes(context),
+            Screen::NewInbox => self.new_inbox(context),
+            Screen::Inbox(..) => self.one_inbox(context),
             Screen::Write => self.write(context),
             Screen::Guest => self.guest(context),
             Screen::History => self.history(context),
@@ -270,11 +289,6 @@ impl Window {
             Screen::Text(id) => self.text(context, id),
             _ => self.settings(context),
         }
-    }
-
-    /// The page of the server asks for an address and a code.
-    fn is_connecting(&self) -> bool {
-        self.screen == Screen::Server && (self.connecting || self.state.server.is_none())
     }
 
     /// Something that can appear while the page is open.
@@ -376,8 +390,11 @@ impl Window {
         }
         let height = if now.is_empty() && before.is_empty() && state.nearby.is_empty() {
             168.0
-        } else {
+        } else if state.servers.is_empty() {
             132.0
+        } else {
+            // Everything that the servers add fits on the page.
+            96.0
         };
         let mut parts: Vec<View> = vec![self.drop_area(height).into()];
         if !now.is_empty() {
@@ -391,7 +408,7 @@ impl Window {
                 .grid_column(column)
                 .into()
         };
-        parts.push(
+        let mut tiles: Vec<View> = vec![
             Grid::new()
                 .columns([GridLength::STAR; 3])
                 .column_spacing(8.0)
@@ -401,7 +418,18 @@ impl Window {
                     tool(2, "\u{E81C}", "History", Message::Go(Screen::History)),
                 ])
                 .into(),
-        );
+        ];
+        if !state.servers.is_empty() {
+            let online = Grid::new()
+                .columns([GridLength::STAR; 2])
+                .column_spacing(8.0)
+                .children(vec![
+                    tool(0, "\u{E71B}", "My links", Message::Go(Screen::Links)),
+                    tool(1, "\u{E896}", "Receive files", Message::Go(Screen::Inboxes)),
+                ]);
+            tiles.push(online.into());
+        }
+        parts.push(StackPanel::new().spacing(8.0).children(tiles).into());
         if !before.is_empty() {
             parts.push(look.list(before, self.lively()).into());
         }
@@ -411,10 +439,12 @@ impl Window {
             (None, true) => format!("Online as {}", state.settings.shown_name()),
             (None, false) => "Offline. Others cannot send you files".into(),
         };
-        let note = match &state.server {
-            Some(server) if matches!(server.way, Way::Lost(_)) => format!("{note}\n{} is not reachable", server.name),
-            Some(server) => format!("{note}\nConnected to {}", server.name),
-            None => note,
+        let lost = |server: &&Server| matches!(server.way, Way::Lost(_));
+        let note = match (state.servers.as_slice(), state.servers.iter().find(lost)) {
+            ([], _) => note,
+            (_, Some(server)) => format!("{note}\n{} is not reachable", server.name),
+            ([server], None) => format!("{note}\nConnected to {}", server.name),
+            (all, None) => format!("{note}\nConnected to {} servers", all.len()),
         };
         let choose = look.primary("Choose files", pick(Pick::Files)).element_ref(&self.first);
         let buttons = Grid::new()
@@ -551,9 +581,9 @@ impl Window {
             Some(person) => look.primary(&format!("Send to {}", person.name), self.send_to(context, person)),
             None => look.primary("Send to someone nearby", context.message(Message::Go(Screen::Nearby))),
         };
-        let (label, screen) = match &self.state.server {
-            Some(_) => ("Get a link", Screen::Link),
-            None => ("Connect a server", Screen::Server),
+        let (label, screen) = match self.state.servers.is_empty() {
+            false => ("Get a link", Screen::Link),
+            true => ("Connect a server", Screen::Connect(None)),
         };
         let link = usable(look.secondary(label, context.message(Message::Go(screen))), !self.busy);
         let more = look.secondary("Add files", context.message(Message::Pick(Pick::Files)));
@@ -1006,7 +1036,7 @@ impl Window {
                     let what = format!("{}, {}", files(transfer.count), size(transfer.total));
                     match transfer.link.as_ref().map(|link| link.expires) {
                         Some(Some(end)) => format!("{what}. It works until {}", until(end)),
-                        Some(None) => format!("{what}. It works until you withdraw it on the website"),
+                        Some(None) => format!("{what}. It works until you withdraw it"),
                         None => what,
                     }
                 }
@@ -1089,10 +1119,36 @@ impl Window {
                     .text_trimming(TextTrimming::CharacterEllipsis)
                     .into(),
             );
-            buttons.push(
-                look.secondary("Cancel", does(Command::Cancel(id()), After::Nothing))
-                    .into(),
-            );
+            let cancel = look.secondary("Cancel", does(Command::Cancel(id()), After::Nothing));
+            let waits = matches!(transfer.stage, Stage::Held | Stage::Queued);
+            // Only the side that sends can pause, and only when it has begun.
+            if !transfer.receiving && (waits || matches!(transfer.stage, Stage::Running | Stage::Paused)) {
+                let pause = if waits {
+                    look.secondary("Go on", does(Command::Resume(id()), After::Nothing))
+                } else {
+                    look.secondary("Pause", does(Command::Pause(id()), After::Nothing))
+                };
+                let both = Grid::new()
+                    .columns([GridLength::STAR, GridLength::STAR])
+                    .column_spacing(8.0)
+                    .children((pause, cancel.grid_column(1)));
+                buttons.push(both.into());
+                let busy = |other: &&Transfer| {
+                    other.id != transfer.id
+                        && !other.receiving
+                        && matches!(other.stage, Stage::Running | Stage::Paused | Stage::Connecting)
+                };
+                if self.state.transfers.iter().any(|other| busy(&other)) {
+                    let first = does(
+                        Command::First(id()),
+                        After::Say("The others wait until this one is through"),
+                    );
+                    let first = look.link("Send this one first", "Send this one first", first);
+                    parts.push(first.horizontal_alignment(HorizontalAlignment::Center).into());
+                }
+            } else {
+                buttons.push(cancel.into());
+            }
         }
         if !transfer.failed.is_empty() {
             let rows = transfer.failed.iter().take(100).map(|(path, reason)| -> View {
@@ -1112,7 +1168,7 @@ impl Window {
     }
 
     /// The link itself, to see where it leads. A click copies it.
-    fn address_of(&self, url: &str, click: Callback<()>) -> View {
+    pub fn address_of(&self, url: &str, click: Callback<()>) -> View {
         let look = &self.look;
         let short = url.split_once("://").map_or(url, |(_, rest)| rest);
         let words = text(short, 14.0, MEDIUM, look.accent)
@@ -1236,6 +1292,8 @@ fn stage_words(stage: &Stage) -> String {
         Stage::Asking => "Waiting for the other person to accept".into(),
         Stage::Running => "Running".into(),
         Stage::Paused => "The connection broke. It goes on by itself".into(),
+        Stage::Held => "Paused".into(),
+        Stage::Queued => "Waits until another one is through".into(),
         Stage::Done => "Done".into(),
         Stage::Failed(reason) => reason.clone(),
         Stage::Cancelled => "Cancelled".into(),

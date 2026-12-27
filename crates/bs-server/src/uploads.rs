@@ -27,18 +27,20 @@ pub const PART_UNIT: i64 = 1 << 20;
 pub const MOST_PER_PART: i64 = 90 * PART_UNIT;
 
 #[derive(sqlx::FromRow)]
-struct Target {
-    share_id: String,
-    size: i64,
+pub struct Target {
+    pub share_id: String,
+    pub size: i64,
     /// Finished files cannot change any more.
-    done: bool,
+    pub done: bool,
+    /// It has the data of another file. Writing would change both.
+    pub shared: bool,
     #[sqlx(flatten)]
-    at: At,
+    pub at: At,
 }
 
-async fn target(app: &App, file: &str) -> Result<(Target, Share)> {
+pub async fn target(app: &App, file: &str) -> Result<(Target, Share)> {
     let target: Option<Target> =
-        sqlx::query_as("SELECT share_id, size, crc IS NOT NULL AS done, place, folder FROM files WHERE id = ?")
+        sqlx::query_as("SELECT share_id, size, crc IS NOT NULL AS done, origin IS NOT NULL AS shared, place, folder FROM files WHERE id = ?")
             .bind(file)
             .fetch_optional(&app.db)
             .await?;
@@ -47,7 +49,7 @@ async fn target(app: &App, file: &str) -> Result<(Target, Share)> {
     Ok((target, share))
 }
 
-fn over() -> Fail {
+pub fn over() -> Fail {
     Fail::new(
         StatusCode::GONE,
         "over",
@@ -134,6 +136,10 @@ async fn check(app: &App, user: Option<&User>, file: String, n: &str, headers: &
         return Err(over());
     }
     share.check_accepted()?;
+    if target.shared {
+        let message = "This file is complete already. Ask which parts are stored";
+        return Err(Fail::conflict("overlaps", message));
+    }
     let n: i64 = n
         .parse::<u32>()
         .map_err(|_| Fail::invalid("The number of the part is wrong"))?
@@ -212,14 +218,20 @@ pub async fn thumb(
     if target.done || !matches!(share.status, Status::Uploading | Status::Ready) {
         return Err(over());
     }
+    share.check_readable()?;
     if body.len() > LARGEST_THUMB || crate::pages::picture_kind(&body).is_none() {
         return Err(Fail::invalid(
             "A preview is a PNG, JPEG or WebP picture of at most 300 KB",
         ));
     }
-    let folder = app.folder(&target.at, &share.id)?;
-    tokio::fs::create_dir_all(&folder).await?;
-    tokio::fs::write(folder.join(format!("{file}.thumb")), &body).await?;
+    let _turn = app.placing.lock().await;
+    // It may have got another place since then.
+    let (target, _) = self::target(&app, &file).await?;
+    let path = app.thumb(&target.at, &share.id, &file)?;
+    if let Some(folder) = path.parent() {
+        tokio::fs::create_dir_all(folder).await?;
+    }
+    tokio::fs::write(path, &body).await?;
     sqlx::query("UPDATE files SET thumb = 1 WHERE id = ?")
         .bind(&file)
         .execute(&app.db)

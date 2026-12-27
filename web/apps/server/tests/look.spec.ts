@@ -260,9 +260,9 @@ test("users are added, found and managed by admins only", async ({ page, browser
   await page.getByLabel("Name").fill("Samira");
   await page.getByRole("button", { name: "Save changes" }).click();
   await expect(page.getByRole("heading", { name: "Samira" })).toBeVisible();
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
   await page.waitForTimeout(600);
-  await page.getByRole("group", { name: "Sign out everywhere?" }).getByRole("button", { name: "Sign out" }).click();
+  await page.getByRole("group", { name: "Sign out everywhere?" }).getByRole("button", { name: "Sign out", exact: true }).click();
   await expect(page.getByText("0 browsers are signed in")).toBeVisible();
   await sam.goto(ready.url);
   await expect(sam.getByRole("heading", { name: "Sign in" })).toBeVisible();

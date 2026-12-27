@@ -17,6 +17,7 @@ The libraries that BulkShare uses directly:
 | serde, serde_json | Messages and settings | MIT or Apache-2.0 |
 | zip, flate2, zlib-rs | Zip files | MIT, Apache-2.0 and Zlib |
 | jiff | Local time | MIT or Unlicense |
+| lettre | Emails | MIT |
 | clap, tempfile | Command line | MIT or Apache-2.0 |
 | interprocess, widestring, base64 | Messages between the parts of the app | 0BSD, MIT or Apache-2.0 |
 | unicode-normalization | File names | MIT or Apache-2.0 |
@@ -36,6 +37,7 @@ The libraries that BulkShare uses directly:
 | Hugeicons, free icons | Icons of the website | MIT |
 | Geist, Inter | Fonts of the website | OFL-1.1 |
 | hash-wasm | Checksums in the browser | MIT |
+| uqr | QR codes in the browser | MIT |
 | winresource | Icon and version in the Windows programs, only while building | MIT |
 | windows-sys, rustix, xattr | Files on Windows, Linux and macOS | MIT or Apache-2.0 |
 

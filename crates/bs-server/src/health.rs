@@ -41,14 +41,19 @@ pub enum Kind {
     Reach,
     Certificate,
     Duckdns,
+    Backup,
+    /// The S3 storage does not answer.
+    Cloud,
+    /// Files cannot get to their new place.
+    Move,
 }
 
 impl Kind {
     /// A short trouble is nobody's business.
     fn patience(self) -> i64 {
         match self {
-            Self::Reach | Self::Certificate => 5 * MINUTE,
-            Self::Disk | Self::Folder | Self::Duckdns => 0,
+            Self::Reach | Self::Certificate | Self::Cloud | Self::Move => 5 * MINUTE,
+            Self::Disk | Self::Folder | Self::Duckdns | Self::Backup => 0,
         }
     }
 
@@ -59,6 +64,9 @@ impl Kind {
             Self::Reach => "The server can be reached from the internet again",
             Self::Certificate => "The certificate is fine again",
             Self::Duckdns => "DuckDNS takes your address again",
+            Self::Backup => "The backup of the night works again",
+            Self::Cloud => "The S3 storage answers again",
+            Self::Move => "Files get to their new place again",
         }
     }
 }
@@ -151,7 +159,9 @@ pub async fn round(app: &App, now: i64) -> Result<()> {
         let better = match kind {
             Kind::Reach => health.reach == Reach::Works,
             Kind::Certificate => health.certificate.is_some(),
-            Kind::Disk | Kind::Folder | Kind::Duckdns => true,
+            Kind::Disk | Kind::Folder | Kind::Duckdns | Kind::Cloud | Kind::Move => true,
+            // Somebody may have switched it off instead.
+            Kind::Backup => crate::backup::is_on(app).await?,
         };
         if told.is_some() && better {
             let text = format!("The problem lasted {}.", span(now - since));
@@ -197,6 +207,40 @@ async fn look(app: &App, now: i64) -> Result<(Health, Vec<Problem>)> {
     let mut found = Vec::new();
     found.extend(disk(app).await?);
     found.extend(duckdns(app, now).await);
+    if let Some(cloud) = app.s3()
+        && let Err(trouble) = cloud.is_there().await
+    {
+        found.push(Problem::new(
+            Kind::Cloud,
+            "The S3 storage does not answer",
+            format!("{}. Files there cannot be downloaded right now.", trouble.text),
+            &[
+                "The service has a problem, or your internet connection is down.",
+                "The access key was changed or deleted. Enter the new one under Storage.",
+            ],
+        ));
+    }
+    let stuck = app.moving.lock().unwrap().problem.clone();
+    if let Some(why) = stuck {
+        found.push(Problem::new(
+            Kind::Move,
+            "Files cannot be moved",
+            format!("{why}. They stay where they are, and their links work. It is tried again every minute."),
+            &["The new place is full, not connected, or cannot be written to."],
+        ));
+    }
+    if let Some((why, made)) = crate::backup::problem(app).await? {
+        let last = made.map_or_else(
+            || "There is none yet.".into(),
+            |made| format!("The last one is {} old.", span(now - made)),
+        );
+        found.push(Problem::new(
+            Kind::Backup,
+            "The nightly backup failed",
+            format!("{why}. {last} It is tried again every hour."),
+            &["The disk for backups is not connected, full, or cannot be written to."],
+        ));
+    }
     if let Some(url) = &app.settings().public_url
         && let Some(base) = Base::parse(url)
     {
@@ -339,7 +383,7 @@ fn valid(der: &[u8]) -> Option<(i64, i64)> {
 
 /// All disks that hold uploads or get new ones
 async fn disk(app: &App) -> Result<Vec<Problem>> {
-    let used: Vec<String> = sqlx::query_scalar("SELECT DISTINCT place FROM files")
+    let used: Vec<String> = sqlx::query_scalar("SELECT DISTINCT place FROM files WHERE object IS NULL")
         .fetch_all(&app.db)
         .await?;
     let settings = app.settings();

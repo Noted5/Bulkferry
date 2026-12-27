@@ -27,6 +27,11 @@ pub const INVITE: Rule = Rule("invite", 20, QUARTER);
 pub const NEW_SHARE: Rule = Rule("new share", 600, QUARTER);
 pub const NEW_SHARE_ANYONE: Rule = Rule("new share anyone", 30, QUARTER);
 
+/// Letters with a link, each for up to 20 people
+pub const MAIL: Rule = Rule("mail", 30, QUARTER);
+/// Codes for the own address, sent and typed
+pub const MAIL_CODE: Rule = Rule("mail code", 10, QUARTER);
+
 #[derive(Default)]
 pub struct Limits(Mutex<HashMap<Key, (Instant, u32)>>);
 

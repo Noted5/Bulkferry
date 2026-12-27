@@ -13,7 +13,8 @@ static PLAYING: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 
 fn data(what: Happening) -> &'static [u8] {
     match what {
-        Happening::Incoming => include_bytes!("../../../../assets/sounds/incoming.wav"),
+        // Downloads are quiet, see `Agent::sound`.
+        Happening::Incoming | Happening::Downloaded => include_bytes!("../../../../assets/sounds/incoming.wav"),
         Happening::Received => include_bytes!("../../../../assets/sounds/received.wav"),
         Happening::Sent => include_bytes!("../../../../assets/sounds/sent.wav"),
         Happening::LinkReady => include_bytes!("../../../../assets/sounds/link-ready.wav"),

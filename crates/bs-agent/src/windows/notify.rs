@@ -69,6 +69,7 @@ fn command(argument: &str, id: String) -> Command {
         "offer" => Command::Open(Show::Offer(id), Place::Centre),
         "window" => Command::Open(Show::Home, Place::Centre),
         "update" => Command::Open(Show::Update, Place::Centre),
+        "links" => Command::Open(Show::Links, Place::Centre),
         "install" => Command::InstallUpdate,
         // Only the notification goes away.
         "later" => Command::Viewing(None),
@@ -97,7 +98,7 @@ fn plain(text: &str) -> String {
 
 fn xml(note: &Note) -> String {
     let buttons: &[(&str, &str)] = match note.buttons {
-        Buttons::None => &[],
+        Buttons::None | Buttons::Links => &[],
         Buttons::Offer => &[("Accept", "accept"), ("Decline", "decline"), ("Show", "offer")],
         Buttons::OpenFolder => &[("Open folder", "folder")],
         Buttons::Retry => &[("Try again", "retry")],
@@ -107,6 +108,7 @@ fn xml(note: &Note) -> String {
     let press = match note.buttons {
         Buttons::Offer => "offer",
         Buttons::Update => "update",
+        Buttons::Links => "links",
         _ if note.id == "window" => "window",
         _ => "show",
     };

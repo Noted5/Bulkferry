@@ -5,6 +5,7 @@ mod admin;
 mod app;
 pub mod backup;
 mod channels;
+mod collections;
 pub mod config;
 pub mod crypt;
 pub mod db;
@@ -16,9 +17,14 @@ pub mod health;
 mod hub;
 mod limit;
 mod log;
+mod look;
+mod mail;
+mod mover;
 mod pages;
 mod passkeys;
 mod requests;
+mod s3;
+mod sealed;
 pub mod session;
 mod settings;
 mod shares;
@@ -26,10 +32,12 @@ mod signin;
 mod simple;
 mod stats;
 mod storage;
-mod tidy;
+pub mod tidy;
+mod twins;
 mod updates;
 mod uploads;
 mod users;
+mod visit;
 mod web;
 mod zip;
 
@@ -88,9 +96,10 @@ fn router(app: Arc<App>) -> Router {
             get(pages::background).delete(pages::remove_background),
         )
         .route("/legal", get(pages::legal))
-        .route("/qr", post(pages::draw_qr))
         .route("/invites/accept", post(users::accept))
         .route("/account", get(account::overview))
+        .route("/account/sessions", delete(account::end_other_sessions))
+        .route("/account/sessions/{id}", delete(account::end_session))
         .route("/account/password", put(account::password))
         .route(
             "/account/authenticator",
@@ -98,6 +107,7 @@ fn router(app: Arc<App>) -> Router {
                 .put(account::add_authenticator)
                 .delete(account::remove_authenticator),
         )
+        .route("/account/mail", post(mail::set_own).delete(mail::remove_own))
         .route("/account/recovery-codes", post(account::new_recovery_codes))
         .route("/account/passkeys", post(passkeys::begin_new).put(passkeys::finish_new))
         .route("/account/passkeys/{id}", delete(passkeys::remove))
@@ -113,12 +123,18 @@ fn router(app: Arc<App>) -> Router {
                 .post(shares::create)
                 .layer(DefaultBodyLimit::max(16 << 20)),
         )
+        .route("/shares/withdraw", post(shares::withdraw_many))
         // The owner uses the ID, visitors the last part of the link.
         .route(
             "/shares/{id}",
             get(shares::show).patch(shares::change).delete(shares::withdraw),
         )
         .route("/shares/{id}/details", get(shares::show_own))
+        .route("/shares/{id}/sealed", get(sealed::show))
+        .route(
+            "/shares/{id}/background",
+            put(look::set).delete(look::clear).layer(DefaultBodyLimit::max(6 << 20)),
+        )
         .route("/shares/{id}/complete", post(shares::complete))
         .route("/shares/{id}/unlock", post(shares::unlock))
         .route("/shares/{id}/events", get(shares::events))
@@ -129,7 +145,16 @@ fn router(app: Arc<App>) -> Router {
         .route("/shares/{id}/files/{file}", delete(edit::remove_file))
         .route("/shares/{id}/files/{file}/restore", post(edit::restore_file))
         .route("/shares/{id}/restore", post(edit::restore))
+        .route("/shares/{id}/mail", get(mail::recipients).post(mail::share))
         .route("/shares/{id}/copy", post(edit::copy))
+        .route("/collections", get(collections::list).post(collections::create))
+        .route(
+            "/collections/{id}",
+            get(collections::show)
+                .patch(collections::change)
+                .delete(collections::remove),
+        )
+        .route("/collections/{id}/details", get(collections::show_own))
         .route("/requests", get(requests::list).post(requests::create))
         // As with shares: the owner uses the ID, others the last part of the link.
         .route("/requests/{id}", get(requests::show).delete(requests::close))
@@ -140,6 +165,7 @@ fn router(app: Arc<App>) -> Router {
         )
         .route("/files", post(simple::upload))
         .route("/uploads/{file}", get(uploads::stored))
+        .route("/uploads/{file}/same", post(twins::same))
         .route("/uploads/{file}/thumb", put(uploads::thumb))
         .route("/uploads/{file}/parts/{n}", put(uploads::part))
         .route("/devices", get(devices::list))
@@ -157,9 +183,15 @@ fn router(app: Arc<App>) -> Router {
         .route("/device/offers/{id}/taken", post(devices::taken))
         .route("/admin/settings", get(admin::settings).put(admin::save_settings))
         .route("/admin/storage", get(admin::storage))
+        .route("/admin/storage/move", post(mover::start).delete(mover::stop))
+        .route(
+            "/admin/storage/s3",
+            get(storage::s3).put(storage::set_s3).delete(storage::remove_s3),
+        )
         .route("/admin/statistics", get(stats::show))
         .route("/admin/health", get(health::show))
         .route("/admin/updates", post(updates::check_now))
+        .route("/admin/mail", get(mail::show).put(mail::set).delete(mail::remove))
         .route("/admin/channels", get(channels::list).post(channels::add))
         .route("/admin/channels/{id}", patch(channels::change).delete(channels::remove))
         .route("/admin/channels/{id}/test", post(channels::test))
@@ -178,7 +210,13 @@ fn router(app: Arc<App>) -> Router {
         .route("/admin/providers/{id}", patch(signin::change).delete(signin::remove))
         .route("/admin/invites", get(users::invites).post(users::invite))
         .route("/admin/invites/{id}", delete(users::withdraw_invite))
-        .route("/admin/backup", post(backup::download))
+        .route(
+            "/admin/backup",
+            get(backup::plan)
+                .post(backup::download)
+                .put(backup::set_plan)
+                .delete(backup::stop_plan),
+        )
         .route(
             "/admin/restore",
             post(backup::restore).layer(DefaultBodyLimit::max(1 << 30)),
@@ -189,7 +227,9 @@ fn router(app: Arc<App>) -> Router {
         .route("/s/{slug}/zip", get(downloads::all))
         .route("/s/{slug}/view/{id}", get(downloads::view))
         .route("/s/{slug}/thumb/{id}", get(downloads::thumb))
+        .route("/s/{slug}/background", get(look::show))
         .route("/s/{slug}", get(pages::share))
+        .route("/c/{slug}", get(pages::collection))
         .route("/r/{slug}", get(pages::request))
         .fallback(pages::other)
         .layer(middleware::from_fn_with_state(app.clone(), web::guard))
@@ -241,7 +281,11 @@ async fn run(app: Arc<App>, listener: TcpListener) {
             tokio::join!(
                 tidy::run(&app),
                 channels::run(&app),
+                mail::run(&app),
                 health::run(&app),
+                backup::run(&app),
+                mover::run(&app),
+                twins::run(&app),
                 health::measure(&app)
             )
         }

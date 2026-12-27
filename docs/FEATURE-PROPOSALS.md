@@ -24,9 +24,9 @@ Already in your brief, so not listed: passwords, expiry, zip, bulk sending, logs
 
 | Add | Feature | What it does for you | Seen in | Effort | Pick |
 | --- | --- | --- | --- | --- | --- |
-| [ ] | F10. Download alerts | The PC app tells you when someone downloads your link | Erugo, Pingvin X (both by email) | S | Yes |
+| [*] | F10. Download alerts | The PC app tells you when someone downloads your link | Erugo, Pingvin X (both by email) | S | Yes |
 | [x] | F11. Discord, ntfy, Gotify, Slack and webhooks | Send events to other services | Erugo | M | |
-| [ ] | F12. Email | Send links to people by email, warn before a link expires | Erugo, Pingvin X | M | |
+| [*] | F12. Email | Send links to people by email, warn before a link expires | Erugo, Pingvin X | M | |
 | [x] | F13. Statistics page | Storage, uploads and downloads over time, duplicates | chibisafe, Erugo | M | |
 
 ## Accounts and security
@@ -44,7 +44,7 @@ Already in your brief, so not listed: passwords, expiry, zip, bulk sending, logs
 
 | Add | Feature | What it does for you | Seen in | Effort | Pick |
 | --- | --- | --- | --- | --- | --- |
-| [ ] | F20. S3 storage | Keep files on S3-compatible storage instead of the server disk | Pingvin X, Palmr | L | |
+| [*] | F20. S3 storage | Keep files on S3-compatible storage instead of the server disk | Pingvin X, Palmr | L | |
 | [x] | F21. API keys and ShareX config | Upload screenshots from ShareX or your own scripts | chibisafe, Erugo (API keys) | S | |
 | [x] | F22. Themes and background slideshow | Your own look for the share page, several rotating backgrounds | Erugo | S | |
 | [x] | F23. Backup and restore | One-click copy of settings and database | Erugo | S | |
@@ -64,7 +64,7 @@ None of the four projects has a PC app like this one, so these are not taken fro
 | [x] | F30. Transfer history | What was sent and received, with "Send again" | S | |
 | [x] | F31. Speed limit | Cap uploads so a call or game does not suffer | S | |
 | [x] | F32. Send to several people at once | One offer, several receivers | M | |
-| [ ] | F33. End-to-end encrypted links | The server cannot read the files. Makes F6 previews and zip downloads harder | L | |
+| [*] | F33. End-to-end encrypted links | The server cannot read the files. Makes F6 previews and zip downloads harder | L | |
 
 ---
 
@@ -94,10 +94,10 @@ Added after your first choices. Nothing here is ticked yet.
 | --- | --- | --- | --- | --- |
 | [ ] | F45. Feedback on previews | Visitors place a comment on an image or PDF, or press "Approve". You see it in the WebUI | M | Yes |
 | [*] | F46. Nice link cards | Links show a title and picture in Discord, Telegram and other chats. Can be hidden for private shares (chibisafe has this) | S | Yes |
-| [ ] | F47. Opening time | The link shows a countdown and opens at the time you choose | S | |
+| [*] | F47. Opening time | The link shows a countdown and opens at the time you choose | S | |
 | [*] | F48. File versions | Replace a file but keep the older versions for a while. Builds on F7 | M | |
 | [*] | F49. More preview types | PSD, AI, HEIC and camera RAW previews. Builds on F6 | M | |
-| [ ] | F50. Own look per share | A different title, message and background for one share. Builds on F22 | S | |
+| [*] | F50. Own look per share | A different title, message and background for one share. Builds on F22 | S | |
 
 ### Server
 
@@ -130,34 +130,34 @@ Asked for directly, on 27 December 2026.
 
 ## Round 3: new ideas
 
-Added after the second round of wishes. Nothing here is ticked yet. Still open from before and small: F2 (readable links), F3 (own link names), F5 (download limit), F10 (download alerts), F47 (opening time).
+Added after the second round of wishes. Still open from before and small: F2 (readable links), F3 (own link names), F5 (download limit).
 
 ### Server and website
 
 | Add | Feature | What it does for you | Effort | Pick |
 | --- | --- | --- | --- | --- |
-| [ ] | F54. Clean-up helper | Lists the largest, oldest and never downloaded links, and removes the ones you mark in one go | S | Yes |
-| [ ] | F55. Where am I signed in | Everybody sees their own browsers with the last visit, and signs out a lost one | S | Yes |
-| [ ] | F56. Automatic backup | Saves settings and accounts every night to a disk you choose, and keeps the last ones | S | Yes |
+| [*] | F54. Clean-up helper | Lists the largest, oldest and never downloaded links, and removes the ones you mark in one go | S | Yes |
+| [*] | F55. Where am I signed in | Everybody sees their own browsers with the last visit, and signs out a lost one | S | Yes |
+| [*] | F56. Automatic backup | Saves settings and accounts every night to a disk you choose, and keeps the last ones | S | Yes |
 | [ ] | F57. Take the place out of photos | Phones write the place into every photo. This removes it before the upload, in the browser and in the app | S | Yes |
 | [ ] | F58. Usual limits for new users | Set storage, link size and longest time once. Every new account starts with them | S | |
-| [ ] | F59. Links only for users | A link that opens only for people with an account here, or for some of them | M | |
-| [ ] | F60. Move files to another disk | Moves existing links to the disk or folder that you choose now, while they go on working | M | |
-| [ ] | F61. Same file only once | If the server has a file already, the upload is done at once and needs no more room | M | |
+| [*] | F59. Links only for users | A link that opens only for people with an account here, or for some of them | M | |
+| [*] | F60. Move files to another disk | Moves existing links to the disk or folder that you choose now, while they go on working | M | |
+| [*] | F61. Same file only once | If the server has a file already, the upload is done at once and needs no more room | M | |
 | [ ] | F62. Shorter way to one file | A link to a single picture or video that opens it directly, for forums and chats | S | |
-| [ ] | F63. Collections | One page with several links, for example all albums of a trip | M | |
+| [*] | F63. Collections | One page with several links, for example all albums of a trip | M | |
 
 ### PC app
 
 | Add | Feature | What it does for you | Effort | Pick |
 | --- | --- | --- | --- | --- |
-| [ ] | F64. My links in the app | See your links with downloads and end date. Copy, extend or withdraw them without the website | M | Yes |
-| [ ] | F65. Files from phones arrive in the app | A link for receiving files, made in the app. What comes in is downloaded to your PC by itself | M | Yes |
-| [ ] | F66. Pause and order | Pause a transfer, and choose which one goes first | S | Yes |
+| [*] | F64. My links in the app | See your links with downloads and end date. Copy, extend or withdraw them without the website | M | Yes |
+| [*] | F65. Files from phones arrive in the app | A link for receiving files, made in the app. What comes in is downloaded to your PC by itself | M | Yes |
+| [*] | F66. Pause and order | Pause a transfer, and choose which one goes first | S | Yes |
 | [ ] | F67. Drop on the tray icon | Drag files to the icon near the clock, and the window opens with them | S | |
 | [ ] | F68. Speed by time of day | Slow during the day, full speed at night | S | |
 | [ ] | F69. Clipboard between your PCs | Copy on one of your computers, paste on the other. Only between trusted ones, and only if you switch it on | M | |
-| [ ] | F70. Several servers | Connect to your own server and one of a friend, and choose for each link | M | |
+| [*] | F70. Several servers | Connect to your own server and one of a friend, and choose for each link | M | |
 | [ ] | F71. Keep a folder the same | One folder on two of your PCs. Only changed files travel | L | |
 
 ## My short answer

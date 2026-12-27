@@ -19,7 +19,7 @@ import {
   UserMultipleIcon,
 } from "@hugeicons/core-free-icons";
 import { type ComponentType, type ReactNode, useEffect, useId, useRef, useState } from "react";
-import { api, explain, send } from "@/api";
+import { api, explain } from "@/api";
 import { Alert } from "@/components/arc/alert/alert";
 import { Badge } from "@/components/arc/badge/badge";
 import { Button } from "@/components/arc/button/button";
@@ -35,9 +35,9 @@ import { Switch } from "@/components/arc/switch/switch";
 import { Textarea } from "@/components/arc/textarea/textarea";
 import { UsageMeter } from "@/components/arc/usage-meter/usage-meter";
 import { bytes, count, t } from "@/lang";
-import { ColorPicker } from "@/parts/color-picker";
 import { Swap } from "@/parts/panel";
 import { useAction, useLoad } from "@/use";
+import { Accents, PictureButton } from "~/look";
 import { GB, Lifetime, Row, SizeField } from "~/parts";
 import { link } from "~/router";
 import { useServer } from "~/state";
@@ -47,6 +47,7 @@ import { CheckNow, HealthSection } from "./health";
 import { ServicesSection } from "./services";
 import { StatisticsSection } from "./statistics";
 import { LogSection } from "./logs";
+import { Cloud, Moves, type Moving } from "./places";
 import styles from "./settings.module.css";
 import { UsersSection } from "./users";
 
@@ -71,6 +72,7 @@ export type Settings = {
   lan_url: string | null;
   uploaders: "admin" | "users" | "anyone";
   anonymous: boolean;
+  encrypted: boolean;
   default_lifetime: number | null;
   max_lifetime: number | null;
   max_share_size: number | null;
@@ -193,8 +195,6 @@ function Editor({ children, onSaved }: { children: (edit: Edit) => ReactNode; on
   );
 }
 
-const ACCENTS = ["neutral", "violet", "blue", "green", "amber", "orange", "coral", "rose", "custom"] as const;
-
 function Appearance() {
   const { state } = useServer();
   const noted = useId();
@@ -218,34 +218,19 @@ function Appearance() {
         {({ value, set }) => (
           <>
             <Input label={t("settings.name")} maxLength={40} value={value.name} onChange={(event) => set({ name: event.target.value })} />
-            <fieldset className={styles.accents}>
-              <legend>{t("settings.accent")}</legend>
-              {ACCENTS.map((accent) => (
-                <label key={accent} className={styles.accent} data-accent={accent} data-color={value.accent_color}>
-                  <input
-                    type="radio"
-                    name="accent"
-                    checked={value.accent === accent}
-                    onChange={() => {
-                      document.documentElement.dataset.accent = accent;
-                      set({ accent });
-                    }}
-                  />
-                  <span className={styles.colour} style={accent === "custom" ? { background: value.accent_color } : undefined} aria-hidden="true" />
-                  {t(`settings.accent.${accent}`)}
-                </label>
-              ))}
-            </fieldset>
-            {value.accent === "custom" && (
-              <ColorPicker
-                label={t("settings.accentOwn")}
-                value={value.accent_color}
-                onChange={(accent_color) => {
-                  document.documentElement.dataset.color = accent_color;
-                  set({ accent_color });
-                }}
-              />
-            )}
+            <Accents
+              value={value.accent}
+              color={value.accent_color}
+              onAccent={(accent) => {
+                if (!accent) return;
+                document.documentElement.dataset.accent = accent;
+                set({ accent });
+              }}
+              onColor={(accent_color) => {
+                document.documentElement.dataset.color = accent_color;
+                set({ accent_color });
+              }}
+            />
             <div className="lines">
               <span className={styles.name}>{t("settings.theme")}</span>
               <SegmentedControl
@@ -315,33 +300,6 @@ function Appearance() {
   );
 }
 
-function PictureButton({ label, path, method, onDone }: { label: string; path: string; method: string; onDone: () => Promise<void> }) {
-  const input = useRef<HTMLInputElement>(null);
-  const save = useAction(async (file: File) => {
-    await send(method, path, { raw: file, headers: { "content-type": "application/octet-stream" } });
-    await onDone();
-  });
-  return (
-    <>
-      <Button variant="secondary" size="sm" loading={save.busy} onClick={() => input.current?.click()}>
-        {label}
-      </Button>
-      <input
-        ref={input}
-        type="file"
-        accept="image/png,image/jpeg,image/webp"
-        hidden
-        onChange={(event) => {
-          const file = event.target.files?.[0];
-          event.target.value = "";
-          if (file) save.run(file);
-        }}
-      />
-      {!!save.error && <Alert tone="danger" title={explain(save.error)} />}
-    </>
-  );
-}
-
 function Logo({ version }: { version: number | null }) {
   const { reload } = useServer();
   const remove = useAction(() => api("DELETE", "/look/logo").then(reload));
@@ -403,6 +361,7 @@ function Legal() {
 
 function Access() {
   const anonymous = useId();
+  const encrypted = useId();
   return (
     <Editor>
       {({ value, set }) => (
@@ -422,6 +381,9 @@ function Access() {
           <div className="group">
             <Row title={t("settings.anonymous")} hint={t("settings.anonymousHint")} id={anonymous}>
               <Switch aria-labelledby={anonymous} checked={value.anonymous} onCheckedChange={(on) => set({ anonymous: on })} />
+            </Row>
+            <Row title={t("secret.allow")} hint={t(value.type_rule === "all" ? "secret.allowHint" : "secret.allowTypes")} id={encrypted}>
+              <Switch aria-labelledby={encrypted} checked={value.encrypted && value.type_rule === "all"} disabled={value.type_rule !== "all"} onCheckedChange={(on) => set({ encrypted: on })} />
             </Row>
           </div>
         </>
@@ -484,11 +446,12 @@ type Storage = {
   links: number;
   limit: number | null;
   owners: { name: string | null; used: number; links: number }[];
+  moving: Moving;
 };
 
 function StorageSection() {
   const storage = useLoad<Storage>("/admin/storage");
-  const { disks, places, stored, owners } = storage.data ?? {};
+  const { disks, places, stored, owners, moving } = storage.data ?? {};
   const gb = (size: number) => Math.max(0, size) / GB;
   return (
     <div className="sections">
@@ -496,6 +459,13 @@ function StorageSection() {
       {disks && places && stored && owners && (
         <section className="section">
           {places.map((place) => {
+            if (place.id === "s3") {
+              return (
+                <div key={place.id} className="group">
+                  <Row title={place.name} hint={t("settings.diskStored", { size: bytes(stored[place.id] ?? 0) })} />
+                </div>
+              );
+            }
             const disk = disks.find((one) => one.place === place.id);
             if (!disk) return <Alert key={place.id} tone="warning" title={t("settings.diskGone", { name: place.name })} />;
             const links = (stored[place.id] ?? 0) - disk.promised;
@@ -537,11 +507,15 @@ function StorageSection() {
           </>
         )}
       </Editor>
+      {moving && <Moves moving={moving} reload={storage.reload} />}
+      <Cloud onChange={storage.reload} />
     </div>
   );
 }
 
 const TYPES = ["picture", "video", "audio", "document", "archive", "program"] as const;
+
+const usesCloud = ({ usual, types }: Settings["folders"]) => [usual, ...Object.values(types)].some((at) => at.place === "s3");
 
 /** Where new uploads go: a disk and a folder for everything, and others for some types */
 function Folders({ value, places, onChange }: { value: Settings["folders"]; places: Storage["places"]; onChange: (folders: Settings["folders"]) => void }) {
@@ -582,6 +556,7 @@ function Folders({ value, places, onChange }: { value: Settings["folders"]; plac
           </div>
         </div>
       )}
+      {usesCloud(value) && <p className="quiet small">{t("folders.cloud")}</p>}
       {places.length < 2 && <p className="quiet small">{t("folders.more")}</p>}
     </section>
   );

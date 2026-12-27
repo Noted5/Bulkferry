@@ -13,3 +13,8 @@
 .back:hover { background: var(--surface-muted); color: var(--foreground); }
 .get { display: grid; flex: none; width: 36px; height: 36px; border-radius: var(--radius-control); color: var(--text-secondary); place-items: center; }
 .get:hover { background: var(--surface-muted); color: var(--foreground); }
+.mark { display: grid; min-width: 0; gap: 2px; padding: 10px var(--space-4); overflow-wrap: anywhere; }
+/* Below the name, not below the box */
+.mark > .facts { padding-left: 39px; }
+.choices { overflow-y: auto; max-height: 320px; overscroll-behavior: contain; }
+.background { display: block; width: 100%; max-height: 220px; border-end-end-radius: inherit; border-end-start-radius: inherit; object-fit: cover; }

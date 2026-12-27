@@ -1,6 +1,7 @@
 //! Files on their way to the server. See "How an upload works" in `docs/api.md`.
 
 use crate::http::{Body, Line, Pulse};
+use crate::secret::{self, INSIDE, sealed_size};
 use crate::{Fail, Server};
 use bs_core::sources::Source;
 use hyper::Method;
@@ -13,7 +14,7 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
@@ -24,11 +25,17 @@ const SMALLEST: u64 = 8 * MIB;
 const LARGEST: u64 = 90 * MIB;
 /// Short enough for proxies, long enough to be worth a request
 const SECONDS: f64 = 10.0;
+/// An encrypted part has to be in the memory as a whole.
+const LARGEST_SEALED: u64 = 16 * MIB;
 const LANES: usize = 4;
 const READ: usize = 256 << 10;
 /// Limited data leaves in small pieces, so the connection stays smooth.
 const PIECE: usize = 64 << 10;
 const LONGEST_PAUSE: Duration = Duration::from_secs(15);
+const LONGEST_COMPARE: Duration = Duration::from_secs(120);
+/// Both sides give up a connection after a minute without a byte.
+const STILL_HERE: Duration = Duration::from_secs(15);
+const CRUMB: usize = 1024;
 
 /// Waits until so many bytes may leave, for the speed limit.
 pub type Pace = Arc<dyn Fn(usize) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
@@ -43,15 +50,24 @@ pub struct Wish {
     pub lifetime: Option<i64>,
     /// `None` hides who sends the files.
     pub sender: Option<String>,
+    /// Only the link has the key, not even the server.
+    pub encrypt: bool,
 }
 
 /// A link that waits for its files
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reserved {
     pub id: String,
+    /// With the key, if there is one
     pub url: String,
+    /// Encrypts the files
+    #[serde(default)]
+    pub secret: Option<String>,
     /// One ID for every file, in the same order
     pub files: Vec<String>,
+    /// The IDs of those that may be on the server already, from another link of the same person
+    #[serde(default)]
+    pub known: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,6 +89,14 @@ pub struct Monitor {
     pub finishing: AtomicBool,
     /// The file that is being sent, by its place in the list
     pub current: AtomicU32,
+    /// `true` pauses it. The server keeps what it has for a day.
+    pub hold: watch::Sender<bool>,
+}
+
+/// Waits as long as the upload is paused.
+async fn goes_on(monitor: &Monitor) {
+    // The other end lives as long as the monitor.
+    _ = monitor.hold.subscribe().wait_for(|held| !held).await;
 }
 
 impl Monitor {
@@ -153,6 +177,8 @@ impl Server {
         #[derive(Deserialize)]
         struct File {
             id: String,
+            #[serde(default)]
+            known: bool,
         }
         #[derive(Deserialize)]
         struct Answer {
@@ -162,21 +188,36 @@ impl Server {
         }
         // The best way first, because all parts will take it.
         self.find().await?;
+        let secret = wish.encrypt.then(secret::new_secret).transpose()?;
         let list: Vec<_> = files
             .iter()
-            .map(|file| json!({ "path": file.path, "size": file.size, "modified": file.modified }))
+            .zip(1_usize..)
+            .map(|(file, n)| match &secret {
+                None => json!({ "path": file.path, "size": file.size, "modified": file.modified }),
+                Some(_) => json!({ "path": n.to_string(), "size": sealed_size(file.size) }),
+            })
             .collect();
-        let body = json!({
+        let mut body = json!({
             "files": list, "as_zip": wish.zip, "password": wish.password, "lifetime": wish.lifetime,
             "sender": wish.sender.as_deref().unwrap_or_default(), "anonymous": wish.sender.is_none(),
         });
+        if let Some(secret) = &secret {
+            body["sealed"] = secret::seal_info(secret, files)?.into();
+        }
         let answer: Answer = self.ask(Method::POST, "/shares", Some(body)).await?.json()?;
         if answer.files.len() != files.len() {
             return Err(Fail::Local("The server answered with another number of files".into()));
         }
         Ok(Reserved {
             id: answer.id,
-            url: answer.url,
+            url: whole(answer.url, secret.as_ref()),
+            secret,
+            known: answer
+                .files
+                .iter()
+                .filter(|file| file.known)
+                .map(|file| file.id.clone())
+                .collect(),
             files: answer.files.into_iter().map(|file| file.id).collect(),
         })
     }
@@ -191,12 +232,13 @@ impl Server {
 impl Upload {
     pub fn new(server: Arc<Server>, reserved: Reserved, files: Vec<Source>, pace: Pace) -> Self {
         let monitor = Monitor {
-            total: files.iter().map(|file| file.size).sum(),
+            total: files.iter().map(|file| size_there(file, &reserved)).sum(),
             safe: AtomicU64::new(0),
             lanes: Default::default(),
             offline: AtomicBool::new(false),
             finishing: AtomicBool::new(false),
             current: AtomicU32::new(0),
+            hold: watch::Sender::new(false),
         };
         Self {
             server,
@@ -233,8 +275,12 @@ impl Upload {
 
     async fn send(self: &Arc<Self>, ask: bool) -> Result<Done, Fail> {
         self.monitor.finishing.store(false, Ordering::Relaxed);
-        let whole = self.files.iter().enumerate().filter(|(_, file)| file.size > 0);
-        let mut gaps: Gaps = whole.map(|(index, file)| (index, 0, file.size)).collect();
+        let sizes = self.files.iter().map(|file| size_there(file, &self.reserved));
+        let mut gaps: Gaps = (0..)
+            .zip(sizes)
+            .filter(|(_, size)| *size > 0)
+            .map(|(index, size)| (index, 0, size))
+            .collect();
         let mut safe = 0;
         if ask {
             match self.missing().await? {
@@ -243,6 +289,12 @@ impl Upload {
             }
         }
         self.monitor.safe.store(safe, Ordering::Relaxed);
+        for index in 0..self.files.len() {
+            if !ask && self.is_there(index).await? {
+                gaps.retain(|(file, ..)| *file != index);
+                self.monitor.safe.fetch_add(self.files[index].size, Ordering::Relaxed);
+            }
+        }
         let plan = Arc::new(Mutex::new(Plan { gaps, part: SMALLEST }));
         let mut lanes = JoinSet::new();
         for number in 0..LANES {
@@ -256,10 +308,43 @@ impl Upload {
         let path = format!("/shares/{}/complete", self.reserved.id);
         let answer = self.insist(Method::POST, &path, Some(json!({}))).await?;
         let details: Details = answer.json()?;
-        Ok(Done {
-            url: details.url,
+        Ok(self.done(details))
+    }
+
+    fn done(&self, details: Details) -> Done {
+        Done {
+            url: whole(details.url, self.reserved.secret.as_ref()),
             expires: details.expires,
-        })
+        }
+    }
+
+    /// Whether the server has the same file from another link. Then nothing has to be sent.
+    async fn is_there(&self, index: usize) -> Result<bool, Fail> {
+        #[derive(Deserialize)]
+        struct Same {
+            same: bool,
+            pending: bool,
+        }
+        let (file, id) = (&self.files[index], &self.reserved.files[index]);
+        if !self.reserved.known.contains(id) {
+            return Ok(false);
+        }
+        self.monitor.current.store(index as u32, Ordering::Relaxed);
+        let whole = Part {
+            file: index,
+            start: 0,
+            size: file.size,
+        };
+        let hash = self.hash(whole).await?.0;
+        let (path, start) = (format!("/uploads/{id}/same"), Instant::now());
+        loop {
+            let answer = self.insist(Method::POST, &path, Some(json!({ "hash": hash }))).await?;
+            let Same { same, pending } = answer.json()?;
+            // The server still compares. Sending a large file takes longer than that, but not for ever.
+            if !pending || start.elapsed() > LONGEST_COMPARE {
+                return Ok(same);
+            }
+        }
     }
 
     /// Bytes that are stored and what is not, or the end if the server has everything.
@@ -276,16 +361,14 @@ impl Upload {
         let path = format!("/shares/{}/details", self.reserved.id);
         let details: Details = self.insist(Method::GET, &path, None).await?.json()?;
         if details.status == "ready" {
-            return Ok(Known::All(Done {
-                url: details.url,
-                expires: details.expires,
-            }));
+            return Ok(Known::All(self.done(details)));
         }
         let mut safe = 0;
         let mut gaps = Gaps::new();
         for (index, (file, id)) in self.files.iter().zip(&self.reserved.files).enumerate() {
+            let size = size_there(file, &self.reserved);
             let stored = details.files.iter().find(|stored| stored.id == *id);
-            let Some(stored) = stored.filter(|stored| stored.size == file.size) else {
+            let Some(stored) = stored.filter(|stored| stored.size == size) else {
                 return Err(Fail::Refused {
                     status: 410,
                     code: "over".into(),
@@ -293,8 +376,8 @@ impl Upload {
                 });
             };
             if stored.received == 0 {
-                if file.size > 0 {
-                    gaps.push_back((index, 0, file.size));
+                if size > 0 {
+                    gaps.push_back((index, 0, size));
                 }
                 continue;
             }
@@ -308,8 +391,8 @@ impl Upload {
                 at = part.n * MIB + part.size;
                 safe += part.size;
             }
-            if at < file.size {
-                gaps.push_back((index, at, file.size));
+            if at < size {
+                gaps.push_back((index, at, size));
             }
         }
         Ok(Known::Some(safe, gaps))
@@ -347,21 +430,25 @@ impl Upload {
         let pulse = &self.monitor.lanes[number];
         let mut line: Option<Line> = None;
         loop {
+            goes_on(&self.monitor).await;
             let Some(part) = plan.lock().unwrap().next() else {
                 return Ok(());
             };
             self.monitor.current.store(part.file as u32, Ordering::Relaxed);
             let (mut pause, mut damaged) = (Pause::default(), 0);
             // Read again after a damaged one, because the file may have changed meanwhile.
-            let mut hash = None;
+            let mut ready = None;
             let taken = loop {
-                let known = match &hash {
-                    Some(hash) => hash,
-                    None => &*hash.insert(self.hash(part).await?),
+                let (hash, sealed) = match &ready {
+                    Some(ready) => ready,
+                    None => &*ready.insert(match &self.reserved.secret {
+                        Some(_) => self.seal(part).await?,
+                        None => self.hash(part).await?,
+                    }),
                 };
                 pulse.reset();
                 let start = Instant::now();
-                let answer = self.put(number, &mut line, part, known).await;
+                let answer = self.put(number, &mut line, part, hash, sealed.clone()).await;
                 let Err(fail) = answer else {
                     self.monitor.safe.fetch_add(part.size, Ordering::Relaxed);
                     pulse.reset();
@@ -373,7 +460,7 @@ impl Upload {
                     if damaged > 2 {
                         return Err(changed(&self.files[part.file]));
                     }
-                    hash = None;
+                    ready = None;
                 } else if !fail.may_pass() {
                     return Err(fail);
                 }
@@ -382,23 +469,36 @@ impl Upload {
                     plan.lock().unwrap().part = SMALLEST;
                 }
                 self.wait(&mut pause, &fail).await;
+                goes_on(&self.monitor).await;
             };
             self.monitor.offline.store(false, Ordering::Relaxed);
             if part.size >= SMALLEST {
                 let fitting = part.size as f64 / taken.as_secs_f64().max(0.001) * SECONDS;
-                plan.lock().unwrap().part = (fitting as u64 / MIB * MIB).clamp(SMALLEST, LARGEST);
+                let largest = if self.reserved.secret.is_some() {
+                    LARGEST_SEALED
+                } else {
+                    LARGEST
+                };
+                plan.lock().unwrap().part = (fitting as u64 / MIB * MIB).clamp(SMALLEST, largest);
             }
         }
     }
 
-    async fn put(&self, number: usize, line: &mut Option<Line>, part: Part, hash: &str) -> Result<(), Fail> {
+    async fn put(
+        &self,
+        number: usize,
+        line: &mut Option<Line>,
+        part: Part,
+        hash: &str,
+        sealed: Option<Bytes>,
+    ) -> Result<(), Fail> {
         let base = self.server.way().await?;
         line.take_if(|line| line.base != base);
         let line = line.get_or_insert_with(|| Line::new(self.server.http.clone(), base.clone()));
         let path = format!("/uploads/{}/parts/{}", self.reserved.files[part.file], part.start / MIB);
         let monitor = self.monitor.clone();
         let count = Box::new(move |bytes| monitor.lanes[number].add(bytes));
-        let body = Body::Pieces(self.pieces(part), part.size, count);
+        let body = Body::Pieces(self.pieces(part, sealed), part.size, count);
         let answer = line
             .put(&path, &self.server.token, hash, body, &self.monitor.lanes[number])
             .await;
@@ -409,12 +509,16 @@ impl Upload {
     }
 
     /// Reads a part in the background, as fast as the speed limit allows.
-    fn pieces(&self, part: Part) -> mpsc::Receiver<Bytes> {
+    fn pieces(&self, part: Part, sealed: Option<Bytes>) -> mpsc::Receiver<Bytes> {
         let (read, mut ready) = mpsc::channel::<Bytes>(4);
         let (pass, pieces) = mpsc::channel(1);
         let path = self.files[part.file].disk.clone();
         // An error ends the body early, and hashing it again finds out why.
         tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+            if let Some(sealed) = sealed {
+                _ = read.blocking_send(sealed);
+                return Ok(());
+            }
             let mut file = std::fs::File::open(path)?;
             file.seek(SeekFrom::Start(part.start))?;
             let mut left = part.size;
@@ -428,11 +532,17 @@ impl Upload {
             }
             Ok(())
         });
-        let pace = self.pace.clone();
+        let (pace, monitor) = (self.pace.clone(), self.monitor.clone());
         tokio::spawn(async move {
             while let Some(mut data) = ready.recv().await {
                 while !data.is_empty() {
-                    let piece = data.split_to(data.len().min(PIECE));
+                    // A paused part stays where it is. A few bytes now and then keep its connection alive.
+                    let most = tokio::select! {
+                        biased;
+                        () = goes_on(&monitor) => PIECE,
+                        () = tokio::time::sleep(STILL_HERE) => CRUMB,
+                    };
+                    let piece = data.split_to(data.len().min(most));
                     pace(piece.len()).await;
                     if pass.send(piece).await.is_err() {
                         return;
@@ -443,20 +553,37 @@ impl Upload {
         pieces
     }
 
-    /// Fails if the file is not the one that was chosen any more.
-    async fn hash(&self, part: Part) -> Result<String, Fail> {
+    /// Encrypts a part and keeps it, because a second try has to send the same bytes. It starts and ends between two
+    /// pieces, because the parts of an upload are whole MiB.
+    async fn seal(&self, part: Part) -> Result<(String, Option<Bytes>), Fail> {
         let file = self.files[part.file].clone();
-        let work = move || -> Result<String, Fail> {
-            let problem = |error: std::io::Error| {
-                let reason = bs_core::text::reason(&error);
-                Fail::Local(format!("{} cannot be read ({reason})", file.path))
-            };
-            let mut open = std::fs::File::open(&file.disk).map_err(problem)?;
-            let info = open.metadata().map_err(problem)?;
-            let time = info.modified().ok().map(bs_core::to_ms);
-            if info.len() != file.size || time != file.modified {
-                return Err(changed(&file));
+        let key = secret::file_key(self.reserved.secret.as_deref().unwrap_or_default(), part.file + 1)?;
+        let work = move || {
+            let mut open = unchanged(&file)?;
+            let mut out = Vec::with_capacity(part.size as usize);
+            let mut index = part.start / secret::PIECE;
+            open.seek(SeekFrom::Start(index * INSIDE))
+                .map_err(|error| unreadable(&file, &error))?;
+            let mut plain = vec![0; INSIDE as usize];
+            while (out.len() as u64) < part.size {
+                let length = INSIDE.min(file.size - index * INSIDE) as usize;
+                open.read_exact(&mut plain[..length])
+                    .map_err(|error| unreadable(&file, &error))?;
+                secret::seal_piece(&key, index, &plain[..length], &mut out)?;
+                index += 1;
             }
+            let hash = blake3::hash(&out).to_hex().to_string();
+            Ok((hash, Some(out.into())))
+        };
+        let result = tokio::task::spawn_blocking(work).await;
+        result.unwrap_or_else(|e| Err(Fail::Local(format!("BulkShare has a problem: {e}"))))
+    }
+
+    async fn hash(&self, part: Part) -> Result<(String, Option<Bytes>), Fail> {
+        let file = self.files[part.file].clone();
+        let work = move || {
+            let problem = |error: std::io::Error| unreadable(&file, &error);
+            let mut open = unchanged(&file)?;
             open.seek(SeekFrom::Start(part.start)).map_err(problem)?;
             let mut hash = blake3::Hasher::new();
             let mut buffer = vec![0; READ];
@@ -467,11 +594,41 @@ impl Upload {
                 hash.update(&buffer[..length]);
                 left -= length as u64;
             }
-            Ok(hash.finalize().to_hex().to_string())
+            Ok((hash.finalize().to_hex().to_string(), None))
         };
         let result = tokio::task::spawn_blocking(work).await;
         result.unwrap_or_else(|e| Err(Fail::Local(format!("BulkShare has a problem: {e}"))))
     }
+}
+
+/// The key stands behind the `#`, which no browser sends to a server.
+fn whole(url: String, secret: Option<&String>) -> String {
+    secret.map_or(url.clone(), |secret| format!("{url}#{secret}"))
+}
+
+/// How large a file is on the server
+fn size_there(file: &Source, reserved: &Reserved) -> u64 {
+    match reserved.secret {
+        Some(_) => sealed_size(file.size),
+        None => file.size,
+    }
+}
+
+/// Fails if the file is not the one that was chosen any more.
+fn unchanged(file: &Source) -> Result<std::fs::File, Fail> {
+    let problem = |error: std::io::Error| unreadable(file, &error);
+    let open = std::fs::File::open(&file.disk).map_err(problem)?;
+    let info = open.metadata().map_err(problem)?;
+    let time = info.modified().ok().map(bs_core::to_ms);
+    if info.len() != file.size || time != file.modified {
+        return Err(changed(file));
+    }
+    Ok(open)
+}
+
+fn unreadable(file: &Source, error: &std::io::Error) -> Fail {
+    let reason = bs_core::text::reason(error);
+    Fail::Local(format!("{} cannot be read ({reason})", file.path))
 }
 
 fn changed(file: &Source) -> Fail {

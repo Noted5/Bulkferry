@@ -26,6 +26,8 @@ Every call starts with `/api/v1` and speaks JSON. [`openapi.yaml`](openapi.yaml)
 
 An empty file has no parts.
 
+**A file that is here already** need not be sent. If a file in the answer to step 1 has `known`, the account has another one of the same size. Then send the BLAKE3 hash of the whole file to `POST /uploads/{file}/same`. With `same`, the file is complete. With `pending`, the server still compares, so ask again. Otherwise send the parts as usual.
+
 **After a break,** `GET /shares/{id}/details` lists the files, and `GET /uploads/{file}` the stored parts with their hashes. Send what is missing. An upload without any activity is removed after 24 hours.
 
 ## A small file in one request
@@ -36,13 +38,19 @@ An empty file has no parts.
 
 | Call | Answer |
 | --- | --- |
-| `GET /shares/{last part of the link}` | What visitors see. `status` is `locked`, `uploading`, `stalled` or `ready` |
+| `GET /shares/{last part of the link}` | What visitors see. `status` is `uploading`, `stalled` or `ready`. Somebody who may not see it yet gets `locked`, `users_only`, `not_for_you`, or `closed` with `opens_in`, the milliseconds until it opens |
 | `GET /shares/{…}/events` | The same as Server-Sent Events: `share` with every change, then `over` if the link ends. With more than 100 files, only the first and the last event list them. A comment every 20 seconds keeps the connection open. Where such events do not get through, ask the call above every few seconds |
 | `POST /shares/{…}/unlock` | Takes the password and sets a cookie for this link |
 | `GET /s/{…}/file/{id}` | One file, without `/api/v1` |
 | `GET /s/{…}/zip` | All files. The size is known from the start, and a download can go on in the middle |
 
 A link that is over answers 410 with the code `expired`, `revoked`, `failed` or `files_gone`. An unknown one answers 404.
+
+**Who and when:** `audience` is `anyone`, `users` for everybody with an account, or `some` together with `guests`, a list of names. `opens` is the time from which on visitors see the files. The lifetime counts from then. The owner sees everything at any time. Everybody else gets 401 `users_only`, 403 `not_for_you` or 403 `not_open` for files, pictures and events.
+
+## Pages with several links
+
+`POST /collections` with a `title` and `links`, the IDs of own links in their order. `GET /collections/{last part of the link}` is what visitors see. A link that asks for a password, an account or some patience has `closed` with the reason, and nothing about its files. Links that are over disappear by themselves.
 
 ## Changing a link
 
@@ -60,6 +68,10 @@ A link that is over answers 410 with the code `expired`, `revoked`, `failed` or 
 
 ## Computers
 
+**Encrypted links:** `POST /shares` with `sealed` makes a link that the server cannot read. The files are then called `1`, `2`, `3`, and `title` and `message` stay empty. [Encrypted links](encrypted-links.md) describes the format. Downloads with `?quiet=true` are not counted, for the second and later files of a zip.
+
+**Email:** `POST /shares/{id}/mail` with `to` and `message` sends a link to up to 20 people. It needs a session, because a stolen key must not be good for spam. `GET` on the same address says what became of each one. `mail` in `GET /session` says whether the server can send emails at all.
+
 **Connecting:** a signed-in person gets a code from `POST /devices/codes`. The app sends it to `POST /device/pair` with a name and `os`, and gets its key.
 
 **News:** `POST /device/wait` with `name`, `receiving` and the `version` of the last answer as `seen`. The server answers when something is new, or after 50 seconds without `server` and `offers`. `receiving: false` means that nobody can send files to it.
@@ -72,6 +84,10 @@ A link that is over answers 410 with the code `expired`, `revoked`, `failed` or 
 2. The computer sees the offer in its news and answers with `POST /device/offers/{id}`: `accept`, `decline`, `expire` or `fail`. With `files` it takes only some of them. Before `accept`, parts are refused with `not_accepted`.
 3. The sender uploads as usual. With `ready` in the news, the computer loads `GET /device/offers/{id}/files/{file}/pieces/{n}`, 8 MiB each, with the hash in `Part-Hash`.
 4. `POST /device/offers/{id}/taken` deletes the files on the server.
+
+**Files from others straight to a computer:** the computer makes a link with `POST /requests` and `"to_me": true`. Whatever comes through it appears in its news as an offer with `expected: true`, as soon as everything is there. Nobody has to accept it. The computer loads the pieces and calls `taken`. After that, the server keeps the files for one more day. While the computer is off, they wait. With `decline` or `fail` they stay on the server like other received files.
+
+**Downloads:** `downloads` in the news has the last 20 times that somebody else downloaded from links of the account, the newest first. Several downloads from one link within ten minutes count as one. `id` only grows, so remember the largest one.
 
 ## Previews
 

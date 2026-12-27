@@ -100,6 +100,8 @@ pub struct Peer {
     pub(crate) addresses: Vec<SocketAddr>,
     /// Hardware addresses, if this device may wake it.
     pub(crate) wake: Vec<String>,
+    /// Where its files go, if that was decided before
+    pub(crate) folder: Option<PathBuf>,
 }
 
 impl Peer {
@@ -738,6 +740,7 @@ impl Inner {
             os: bs_core::filename::local_name(&hello.os).chars().take(16).collect(),
             addresses: if offline { Vec::new() } else { addresses },
             wake: adapters::clean(&hello.wake),
+            folder: None,
         };
         self.note_place(&peer);
         Ok((control, peer))
@@ -972,12 +975,15 @@ impl Inner {
         if self.receiving.lock().unwrap().contains_key(&transfer) {
             return Ok(Err(Reason::Invalid));
         }
-        let Some(_counted) = Counted::new(&self.offers, peer.id, MAX_OFFERS_PER_DEVICE, MAX_OFFERS) else {
+        let counted = Counted::new(&self.offers, peer.id, MAX_OFFERS_PER_DEVICE, MAX_OFFERS);
+        // Files that somebody here has asked for wait for no answer, so they cannot fill the screen.
+        if counted.is_none() && peer.folder.is_none() {
             return Ok(Err(Reason::Busy));
-        };
+        }
         let mut place = {
             let settings = self.settings.lock().unwrap();
             let own = self.devices().get(peer.id).and_then(|device| device.folder.clone());
+            let own = peer.folder.clone().or(own);
             let folder = settings.folder_now();
             let mut kinds = BTreeMap::new();
             // Everything from a device with its own folder goes there.
