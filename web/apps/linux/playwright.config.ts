@@ -1,10 +1,12 @@
+import { availableParallelism } from "node:os";
 import { defineConfig } from "@playwright/test";
 
 /** The page of the Linux window in a normal Chrome, with a stand-in for the agent. Build it first. */
 export default defineConfig({
   testDir: "tests",
   fullyParallel: true,
-  workers: 4,
+  // More browsers than cores only make each other slow.
+  workers: Math.min(4, availableParallelism()),
   timeout: 30_000,
   outputDir: "../../node_modules/.cache/window-tests",
   reporter: "list",

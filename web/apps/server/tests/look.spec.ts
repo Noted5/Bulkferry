@@ -57,6 +57,9 @@ test("the theme of the admin counts until somebody chooses another one", async (
 });
 
 test("changing the tab moves the panel without a jump", async ({ page, ready }) => {
+  // The test turns the clock of the page, so a slow computer shows the same movement as a fast one.
+  await page.clock.install();
+  await page.goto(ready.url);
   await page.getByRole("button", { name: "Choose a folder" }).waitFor();
   const tab = (name: string) => page.getByRole("navigation", { name: "Main pages" }).getByRole("link", { name });
   // The first visit also loads the page.
@@ -64,30 +67,24 @@ test("changing the tab moves the panel without a jump", async ({ page, ready }) 
     await tab(name).click();
     await page.waitForTimeout(700);
   }
-  await page.evaluate(() => {
-    const place = () => document.querySelector("main [class*=_panel_]")!.getBoundingClientRect();
-    const film = [place()];
-    (window as any).film = film;
-    const start = performance.now();
-    const step = () => {
-      film.push(place());
-      if (performance.now() - start < 1200) requestAnimationFrame(step);
-    };
-    requestAnimationFrame(step);
-  });
+  const place = () =>
+    page.evaluate(() => {
+      const { y, width } = document.querySelector("main [class*=_panel_]")!.getBoundingClientRect();
+      return { y, width };
+    });
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 100));
+  const film = [await place()];
   await tab("Links").click();
-  await page.waitForTimeout(1300);
-  const film = await page.evaluate(() => (window as any).film.map((r: DOMRect) => [r.x, r.y, r.width]) as number[][]);
-  // Places on the way, at least 10 pixels from both ends
-  const between = (k: number) => {
-    const [from, to] = [film[0][k], film.at(-1)![k]].sort((a, b) => a - b);
-    return new Set(film.map((frame) => frame[k]).filter((at) => at > from + 10 && at < to - 10)).size;
-  };
-  expect(film.at(-1)![2] - film[0][2], "narrow, then wide").toBeGreaterThan(250);
-  // It used to be all at once: 300 pixels wider and 160 higher. A busy computer skips many frames, but never all.
-  expect(between(2)).toBeGreaterThan(3);
-  expect(between(1)).toBeGreaterThan(3);
-  void ready;
+  await page.getByRole("heading", { name: "Links", level: 1 }).waitFor();
+  for (let frame = 0; frame < 75; frame++) {
+    await page.clock.runFor(16);
+    film.push(await place());
+  }
+  const step = (of: "y" | "width") => Math.max(...film.slice(1).map((now, i) => Math.abs(now[of] - film[i][of])));
+  expect(film.at(-1)!.width - film[0].width, "narrow, then wide").toBeGreaterThan(250);
+  // It used to be all at once: 300 pixels wider and 160 higher.
+  expect(step("width")).toBeLessThan(60);
+  expect(step("y")).toBeLessThan(40);
 });
 
 test("what others send can be opened, also while it is on its way", async ({ page, ready }) => {
