@@ -1255,9 +1255,15 @@ impl Inner {
 
     fn remove_old_notes(&self) {
         let oldest = bs_core::now_ms() - KEEP_UNFINISHED.as_millis() as i64;
+        // A large transfer can take longer than that, so the last sign of life counts.
+        let last = |plan: &journal::Plan| {
+            let transfer = plan.offer.as_ref().map(|offer| offer.transfer);
+            let touched = transfer.map_or(0, |transfer| journal::Journal::new(&self.notes, transfer).touched());
+            plan.created.max(touched)
+        };
         for plan in journal::plans(&self.notes)
             .into_iter()
-            .filter(|plan| plan.created < oldest)
+            .filter(|plan| last(plan) < oldest)
         {
             if let Some(incoming) = Incoming::restore(plan, &self.notes) {
                 incoming.discard();

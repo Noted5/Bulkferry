@@ -538,12 +538,14 @@ async fn link_letter(app: &App, user: &User, visitor: &Visitor, share: &Share, m
         _ => &user.name,
     };
     let number = files_of(files.len());
+    // Without old versions, which `share.size` counts too
+    let size = files.iter().map(|file| file.size).sum();
     let what = match share.title.trim() {
         "" => number.clone(),
         title => format!("\"{title}\""),
     };
     let title = format!("{name} shares {what} with you");
-    let mut facts = vec![("Files".to_owned(), format!("{number}, {}", bytes(share.size)))];
+    let mut facts = vec![("Files".to_owned(), format!("{number}, {}", bytes(size)))];
     if let Some(opens) = share.opens.filter(|_| share.is_waiting()) {
         facts.push(("Opens".into(), date(opens)));
     }

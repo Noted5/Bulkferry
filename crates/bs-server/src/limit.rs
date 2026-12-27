@@ -62,6 +62,13 @@ impl Limits {
         self.0.lock().unwrap().remove(&(rule.0, who.to_owned()));
     }
 
+    /// Takes one try back, because it was no guess.
+    pub fn give_back(&self, rule: Rule, who: &str) {
+        if let Some((_, count)) = self.0.lock().unwrap().get_mut(&(rule.0, who.to_owned())) {
+            *count = count.saturating_sub(1);
+        }
+    }
+
     pub fn clean(&self) {
         self.0.lock().unwrap().retain(|_, (start, _)| start.elapsed() < QUARTER);
     }
@@ -135,6 +142,19 @@ mod tests {
         limits.count(SHARE, "a").unwrap();
         limits.forget(LOGIN, "a");
         limits.count(LOGIN, "a").unwrap();
+    }
+
+    #[test]
+    fn many_visitors_with_the_right_password_are_no_guessers() {
+        let limits = Limits::default();
+        for _ in 0..1000 {
+            limits.count(SHARE_TOTAL, "popular").unwrap();
+            limits.give_back(SHARE_TOTAL, "popular");
+        }
+        for _ in 0..200 {
+            limits.count(SHARE_TOTAL, "popular").unwrap();
+        }
+        assert!(limits.count(SHARE_TOTAL, "popular").is_err());
     }
 
     #[test]

@@ -65,7 +65,7 @@ export function App() {
     if (!who) return;
     const back = sessionStorage.getItem(BACK);
     sessionStorage.removeItem(BACK);
-    if (back && /^\/s\/\w+$/.test(back)) location.replace(back);
+    if (back && /^\/s\/\w+(#[\w-]*)?$/.test(back)) location.replace(back);
   }, [who]);
   useEffect(() => forgetAll, [who]);
   const page = usePath();

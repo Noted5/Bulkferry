@@ -8,7 +8,7 @@ use crate::devices::{self, Offer};
 use crate::error::{Fail, Result};
 use crate::limit;
 use crate::log::Category;
-use crate::settings::{self, Accent, DAY, Uploaders};
+use crate::settings::{self, Accent, DAY, LONGEST, Uploaders};
 use crate::storage::{self, At, Home};
 use crate::uploads::PART_UNIT;
 use crate::users::{Anybody, Role, Scope, User};
@@ -311,6 +311,11 @@ pub fn lifetime(app: &App, user: Option<&User>, wish: Option<Option<i64>>) -> Re
     if wish.is_some_and(|time| time < SHORTEST) {
         return Err(Fail::invalid("A link has to work for at least one minute"));
     }
+    if wish.is_some_and(|time| time > LONGEST) {
+        return Err(Fail::invalid(
+            "A link can work for at most 100 years, or without an end",
+        ));
+    }
     match most {
         Some(most) if wish.is_none_or(|time| time > most) => Err(Fail::invalid(format!(
             "On this server, a link can work for at most {}",
@@ -444,13 +449,13 @@ pub async fn check_space(app: &App, owner: Option<&User>, files: impl Iterator<I
     .fetch_one(&app.db)
     .await?;
     if let Some(limit) = owner.and_then(|u| u.storage_limit)
-        && own + size > limit
+        && own.saturating_add(size) > limit
     {
         let message = format!("The storage is full: {} of {} are used", bytes(own), bytes(limit));
         return Err(too_large("storage_full", message, limit));
     }
     if let Some(limit) = app.settings().storage_limit
-        && all + size > limit
+        && all.saturating_add(size) > limit
     {
         let message = "The storage of this server is full. Older links have to end first";
         return Err(too_large("storage_full", message.into(), limit));
@@ -806,6 +811,7 @@ pub async fn unlock(app: S, visitor: Visitor, Path(slug): Path<String>, In(unloc
         ));
     }
     app.limits.forget(limit::SHARE, &who);
+    app.limits.give_back(limit::SHARE_TOTAL, &share.id);
     let cookie = web::set_cookie(&visitor, &cookie_name(&slug), &value, 24 * 3600);
     Ok((cookie, Json(json!({ "ok": true }))).into_response())
 }
@@ -943,8 +949,17 @@ async fn answer(app: &App, visitor: &Visitor, user: Option<&User>, share: &Share
             "guests",
             "opens",
             "look",
+            "card",
+            "password",
+            "purge",
+            "old",
+            "adding",
         ] {
             view.as_object_mut().map(|view| view.remove(secret));
+        }
+        // From now on, the link belongs to somebody else, who can change what is in it.
+        if share.status != Status::Uploading {
+            view["files"] = json!([]);
         }
     }
     Ok(Json(view))
@@ -992,6 +1007,16 @@ struct Listed {
     stored: i64,
 }
 
+/// The database knows only a to z as capital and small letters, so it gets the other ones in every likely way.
+fn spellings(typed: &str) -> Vec<String> {
+    let typed = typed.trim();
+    let mut all = vec![typed.to_lowercase(), typed.to_uppercase(), typed.to_owned()];
+    all.iter_mut().for_each(|one| one.make_ascii_lowercase());
+    all.retain(|one| !one.is_empty());
+    all.dedup();
+    all
+}
+
 pub async fn list(app: S, user: User, visitor: Visitor, Query(search): Query<Search>) -> Result<Json<Value>> {
     user.may(Scope::Read)?;
     if search.all && !user.is_admin() {
@@ -1009,8 +1034,8 @@ pub async fn list(app: S, user: User, visitor: Visitor, Query(search): Query<Sea
                 CASE s.status WHEN 'uploading' THEN (SELECT coalesce(sum(p.size), 0) FROM parts p JOIN files f ON f.id = p.file_id WHERE f.share_id = s.id) ELSE s.size END AS stored
          FROM shares s LEFT JOIN users u ON u.id = s.owner
          WHERE (?1 OR s.owner = ?2) AND s.deleted IS NULL AND s.offer IS NULL AND (s.status <> 'revoked' OR s.purge IS NOT NULL) AND s.created < ?3
-           AND (?4 = '' OR instr(lower(s.title), ?4) OR instr(s.slug, ?4)
-                OR EXISTS (SELECT 1 FROM files WHERE share_id = s.id AND instr(lower(path), ?4)))
+           AND (?4 = '[]' OR EXISTS (SELECT 1 FROM json_each(?4) WHERE instr(lower(s.title), value) OR instr(s.slug, value)
+                OR EXISTS (SELECT 1 FROM files WHERE share_id = s.id AND instr(lower(path), value))))
            AND (?5 IS NULL OR s.request_id = ?5) AND (?6 IS NULL OR s.owner = ?6) {only}
          ORDER BY {order} LIMIT 100"
     );
@@ -1018,7 +1043,7 @@ pub async fn list(app: S, user: User, visitor: Visitor, Query(search): Query<Sea
         .bind(search.all)
         .bind(&user.id)
         .bind(search.before.unwrap_or(i64::MAX))
-        .bind(search.search.trim().to_lowercase())
+        .bind(json!(spellings(&search.search)).to_string())
         .bind(&search.request)
         .bind(&search.owner)
         .fetch_all(&app.db)
@@ -1330,8 +1355,17 @@ pub async fn complete(
     share.check_uploader(user.as_ref(), &headers)?;
     share.check_accepted()?;
     let files = match share.status {
-        // Files were added, or the answer to the first try was lost.
-        Status::Ready => share.pending(&app).await?,
+        // Files were added, or the answer to the first try was lost. What somebody broke off earlier must not hold
+        // up what is there now, so it only waits.
+        Status::Ready => {
+            let pending = share.pending(&app).await?;
+            let there: Vec<File> = pending
+                .iter()
+                .filter(|file| file.stored == file.size)
+                .cloned()
+                .collect();
+            if there.is_empty() { pending } else { there }
+        }
         Status::Uploading => share.files(&app).await?,
         _ => {
             return Err(Fail::new(
@@ -1457,7 +1491,7 @@ async fn finish(app: &App, share: &Share, files: &[File]) -> Result<()> {
     let mut tx = db::write(&app.db).await?;
     for (file, crc) in files.iter().zip(sums) {
         // A new file with the same name replaces the one before, which becomes an old version.
-        sqlx::query("UPDATE files SET replaced = ? WHERE share_id = ? AND path = ? AND id <> ? AND replaced IS NULL")
+        sqlx::query("UPDATE files SET replaced = ? WHERE share_id = ? AND path = ? AND id <> ? AND replaced IS NULL AND crc IS NOT NULL")
             .bind(now)
             .bind(&share.id)
             .bind(&file.path)
@@ -1484,7 +1518,7 @@ async fn finish(app: &App, share: &Share, files: &[File]) -> Result<()> {
     if done.rows_affected() == 0 {
         return Err(Fail::new(StatusCode::GONE, "over", "This upload was cancelled"));
     }
-    sqlx::query("DELETE FROM parts WHERE file_id IN (SELECT id FROM files WHERE share_id = ?)")
+    sqlx::query("DELETE FROM parts WHERE file_id IN (SELECT id FROM files WHERE share_id = ? AND crc IS NOT NULL)")
         .bind(&share.id)
         .execute(&mut *tx)
         .await?;

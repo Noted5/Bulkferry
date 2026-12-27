@@ -335,6 +335,19 @@ async fn a_link_goes_to_people() {
     assert!(!text.contains("tell nobody") && !text.contains("sam@example.com"));
     assert!(letters[0].raw.contains("Alex via BulkShare") && !letters[0].raw.contains("Auto-Submitted"));
 
+    // Old versions take room on the server, but nobody gets them.
+    let added = format!("/api/v1/shares/{}", share["id"].as_str().unwrap());
+    let wish = json!({ "files": [{ "path": "Trip/a.txt", "size": 5 }] });
+    let newer = admin.post(&format!("{added}/files"), wish).await.ok();
+    let file = newer["files"][0]["id"].as_str().unwrap();
+    admin.part(file, 0, b"newer").await.ok();
+    admin.post(&format!("{added}/complete"), json!({})).await.ok();
+    admin
+        .post(&mail_of(&share), json!({ "to": ["eve@example.com"] }))
+        .await
+        .ok();
+    assert!(post.wait_for(3).await[2].text().contains("1 file, 5 bytes"));
+
     // Nobody else sees who got it, and an API key cannot send anything.
     assert_eq!(stranger.get(&mail_of(&share)).await.status, 401);
     let key = json!({ "name": "Script", "scopes": ["read", "upload", "manage"] });

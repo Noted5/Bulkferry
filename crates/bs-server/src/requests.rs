@@ -5,6 +5,7 @@ use crate::crypt;
 use crate::error::{Fail, Result};
 use crate::limit;
 use crate::log::Category;
+use crate::settings::LONGEST;
 use crate::shares::{self, New, hash_share_password};
 use crate::users::{Scope, User, Via};
 use crate::web::{self, In, Visitor, given};
@@ -150,8 +151,10 @@ pub async fn create(
     if [new.max_size, new.max_uploads].iter().flatten().any(|limit| *limit < 1) {
         return Err(Fail::invalid("A limit must be larger than zero"));
     }
-    if new.lifetime.is_some_and(|time| time < 60_000) {
-        return Err(Fail::invalid("A link has to work for at least one minute"));
+    if new.lifetime.is_some_and(|time| !(60_000..=LONGEST).contains(&time)) {
+        return Err(Fail::invalid(
+            "A link works for one minute to 100 years, or until you close it",
+        ));
     }
     let device = match (&user.via, new.to_me) {
         (_, false) => None,
@@ -279,6 +282,7 @@ pub async fn unlock(app: S, visitor: Visitor, Path(slug): Path<String>, In(unloc
         ));
     }
     app.limits.forget(limit::SHARE, &who);
+    app.limits.give_back(limit::SHARE_TOTAL, &request.id);
     let cookie = web::set_cookie(&visitor, &request.cookie(), &value, 24 * 3600);
     Ok((cookie, Json(json!({ "ok": true }))).into_response())
 }

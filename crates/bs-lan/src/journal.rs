@@ -115,6 +115,12 @@ impl Journal {
         bytes.as_chunks::<NOTE>().0.iter().map(read).collect()
     }
 
+    /// When something last arrived, in milliseconds. 0 if there are no notes.
+    pub fn touched(&self) -> i64 {
+        let changed = std::fs::metadata(&self.log).and_then(|log| log.modified());
+        changed.map_or(0, bs_core::to_ms)
+    }
+
     pub fn delete(&mut self) {
         self.writer = None;
         _ = std::fs::remove_file(&self.log);

@@ -17,7 +17,7 @@
 
 ## Files from phones
 
-- **Nobody is asked before they arrive.** Whoever makes a link for receiving has said yes already. The files go into a folder with the title of the link and never replace anything, unless the settings say so.
+- **Nobody is asked before they arrive.** Whoever makes a link for receiving has said yes already. The app remembers the links that it made, and asks about everything else, whatever the server says. The files go into a folder with the title of the link and never replace anything, unless the settings say so.
 - Only a connected computer can make such a link, and only for itself. An API key or a person cannot send files to somebody else's computer this way.
 - The files are loaded when everything is on the server. A half upload never appears on the computer.
 - **The server keeps them until the computer has them, and one day longer.** So a computer that is off loses nothing, and a mistake can be repaired.

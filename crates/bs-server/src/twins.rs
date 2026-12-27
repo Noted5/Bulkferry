@@ -154,6 +154,10 @@ pub async fn same(
 
 /// Gives a file that waits for its upload the content of another one. `false` if that does not work here.
 async fn adopt(app: &App, file: &str, share: &str, now_at: &At, twin: &Row) -> Result<bool> {
+    // Ends parts that are on their way, and lets no new one in. They would change the data of the other file too.
+    let Some(_writing) = app.hub.write(share, file, 0, u64::MAX).await else {
+        return Ok(false);
+    };
     let _turn = app.placing.lock().await;
     // On another disk, it could not share the room. So the new file goes where the old one is.
     let at = At {

@@ -105,6 +105,17 @@ pub struct Standing {
     pub name_taken: bool,
 }
 
+/// A name as eyes see it: without letters that show nothing, and with one kind of gap.
+fn seen(name: &str) -> String {
+    let nothing = |c: char| {
+        matches!(c, '\u{AD}' | '\u{34F}' | '\u{115F}' | '\u{1160}' | '\u{17B4}' | '\u{17B5}' | '\u{180B}'..='\u{180F}'
+            | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{2800}' | '\u{3164}'
+            | '\u{FE00}'..='\u{FE0F}' | '\u{FEFF}' | '\u{FFA0}' | '\u{FFF0}'..='\u{FFFB}' | '\u{E0000}'..='\u{E0FFF}')
+    };
+    let kept: String = name.chars().filter(|c| !nothing(*c)).collect();
+    kept.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
 pub struct Devices {
     path: PathBuf,
     list: BTreeMap<String, Device>,
@@ -130,7 +141,8 @@ impl Devices {
 
     pub fn standing(&self, id: DeviceId, name: &str) -> Standing {
         let device = self.list.get(&id.to_string());
-        let same = |other: &str| other.trim().to_lowercase() == name.trim().to_lowercase();
+        let name = seen(name);
+        let same = |other: &str| seen(other) == name;
         Standing {
             known: device.is_some(),
             trust: device.map_or(Trust::Ask, |device| device.trust),
@@ -247,6 +259,10 @@ mod tests {
             }
         );
         assert!(!devices.standing(mac, "Mac").name_taken);
+        for trick in ["Mac\u{200B}", "M\u{2060}ac", "\u{3164}Mac", "Mac\u{A0}"] {
+            assert!(devices.standing(fake, trick).name_taken, "{trick:?} looks the same");
+        }
+        assert!(!devices.standing(fake, "Mac 2").name_taken);
 
         let mut devices = devices;
         devices.rename(mac, " My Mac ").unwrap();

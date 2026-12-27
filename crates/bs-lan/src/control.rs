@@ -7,12 +7,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _, ReadHalf, WriteHalf};
-use tokio::sync::mpsc;
+use tokio::sync::{Semaphore, mpsc};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
 const PING_EVERY: Duration = Duration::from_secs(5);
 const SILENCE: Duration = Duration::from_secs(20);
+/// Lists with thousands of files. Many of them at once would fill the memory, and strangers can send them too.
+static LONG: Semaphore = Semaphore::const_new(3);
 
 pub struct Control {
     outbox: Option<mpsc::Sender<Message>>,
@@ -118,6 +120,11 @@ async fn read_message(stream: &mut (impl AsyncRead + Unpin), limit: impl Fn() ->
     if length > limit() {
         return Err(Error::protocol(format!("a message of {length} bytes is too long")));
     }
+    let _turn = if length > SMALL {
+        Some(LONG.acquire().await.map_err(Error::lost)?)
+    } else {
+        None
+    };
     // The buffer grows with what really arrives, so a false length costs nothing.
     let mut body = Vec::new();
     let read = stream

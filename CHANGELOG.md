@@ -96,10 +96,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - An upload or request that sends nothing for a minute ends. Before, it could hold its connection for ever.
 - Long lists of files from strangers are read only after the link, its password and the limit were checked.
 - How long a failed sign-in takes no longer tells whether an account has a password.
+- The app saves files without a question only if they came through a link for receiving that it made itself. Before, it believed any connected server that said so.
+- While the server recognised a file that is there already, a second request at the same moment could have changed the data that several links share.
+- Whoever sent files to somebody learned from the server what became of them: how often they were loaded, and which files were added later.
+- A new password also ends an open link for setting another one. The live log ends when its admin is signed out.
+- Small pictures of files count against the free room of the disk, and several very long lists of files at once no longer fill the memory of the app.
+- The warning about a known name also comes if a new device hides letters in it that nobody can see. Names in encrypted links cannot turn their ending around any more.
 - The app talks only to a background program of the same Windows account. Before, another account on the same computer could have taken its place and seen paths and passwords of links.
 
 ### Fixed
 
+- Files could not be added to a link any more for a day after somebody had broken off an earlier addition.
+- After signing in for an encrypted link, its key was lost and the link did not open.
+- A link with a password let nobody in for a while after 200 visitors with the right one.
+- Searching links did not find titles and names with letters such as Æ, Ø or Ü.
+- Somebody new could not sign in with another service if their name had such a letter and was taken.
+- Emails about a link counted old versions of its files too.
+- A nightly backup that was switched off while it ran switched itself on again.
+- Transfers between computers that took longer than a day started again from the beginning after a restart.
+- A link with an impossible lifetime could never be finished.
 - Names with letters such as Ä or É could not sign in with their password.
 - While somebody uploaded thousands of files, every visitor who watched cost a large part of a processor. Five of them now cost almost nothing.
 - One file that could not be deleted stopped the whole clean-up of the server.

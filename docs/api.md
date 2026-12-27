@@ -57,7 +57,7 @@ A link that is over answers 410 with the code `expired`, `revoked`, `failed` or 
 `PATCH /shares/{id}` changes texts, password, lifetime and options. For files:
 
 1. `POST /shares/{id}/files` reserves room for more files and returns a new upload token.
-2. Send their parts as above, then `POST /shares/{id}/complete`. Until then, visitors see the old state.
+2. Send their parts as above, then `POST /shares/{id}/complete`. Until then, visitors see the old state. Files that still miss parts do not appear and stay in `adding`, where they can be finished later. Only if none is whole, the answer is `incomplete`.
 3. A new file with the name of an old one replaces it. The old one becomes a version that `POST /shares/{id}/files/{file}/restore` brings back.
 
 `DELETE /shares/{id}` can be undone for 24 hours with `POST /shares/{id}/restore`. With `?now=true` it cannot.
@@ -85,7 +85,7 @@ A link that is over answers 410 with the code `expired`, `revoked`, `failed` or 
 3. The sender uploads as usual. With `ready` in the news, the computer loads `GET /device/offers/{id}/files/{file}/pieces/{n}`, 8 MiB each, with the hash in `Part-Hash`.
 4. `POST /device/offers/{id}/taken` deletes the files on the server.
 
-**Files from others straight to a computer:** the computer makes a link with `POST /requests` and `"to_me": true`. Whatever comes through it appears in its news as an offer with `expected: true`, as soon as everything is there. Nobody has to accept it. The computer loads the pieces and calls `taken`. After that, the server keeps the files for one more day. While the computer is off, they wait. With `decline` or `fail` they stay on the server like other received files.
+**Files from others straight to a computer:** the computer makes a link with `POST /requests` and `"to_me": true`. Whatever comes through it appears in its news as an offer with `expected: true`, as soon as everything is there. Nobody has to accept it, but the computer should check that it really made a link with this title. The computer loads the pieces and calls `taken`. After that, the server keeps the files for one more day. While the computer is off, they wait. With `decline` or `fail` they stay on the server like other received files.
 
 **Downloads:** `downloads` in the news has the last 20 times that somebody else downloaded from links of the account, the newest first. Several downloads from one link within ten minutes count as one. `id` only grows, so remember the largest one.
 

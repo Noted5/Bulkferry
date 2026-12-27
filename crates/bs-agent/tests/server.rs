@@ -489,6 +489,25 @@ async fn files_from_a_phone_come_by_themselves() {
     assert!(std::fs::read(folder.join("c.jpg")).unwrap() == small);
     assert_eq!(window.state.transfers.len(), 1, "the first ones do not come twice");
 
+    // A server that only says that somebody here waits for files changes nothing. The person is asked.
+    let key = SECRETS.lock().unwrap()[&device].clone();
+    let computer = Client::new(home.server.address).token(&json!(key));
+    let wish = json!({ "title": "Not from here", "to_me": true });
+    let other = computer.post("/api/v1/requests", wish).await.ok();
+    home.phone(other["url"].as_str().unwrap(), &[("d.jpg", &small)]).await;
+    let state = window.until(|state| !state.offers.is_empty());
+    assert_eq!(state.offers[0].from.name, "Phone");
+    assert_eq!(downloads.read_dir().unwrap().count(), 1, "nothing is saved yet");
+    let offer = state.offers[0].id.clone();
+    let accept = Command::Accept {
+        offer,
+        files: None,
+        replace: None,
+    };
+    agent.ask(accept).await.unwrap();
+    window.until(|state| state.transfers.len() == 2 && last(state).stage == Stage::Done);
+    assert!(std::fs::read(downloads.join("d.jpg")).unwrap() == small);
+
     // A closed link takes nothing.
     let close = Command::CloseInbox { server: device, inbox };
     agent.ask(close).await.unwrap();

@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 
 pub const HOUR: i64 = 3_600_000;
 pub const DAY: i64 = 24 * HOUR;
+/// Whatever should stay longer can stay without an end.
+pub const LONGEST: i64 = 100 * 365 * DAY;
 
 /// Who may upload.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -193,6 +195,9 @@ impl Settings {
             .transpose()?;
         if self.default_lifetime.is_some_and(|t| t < HOUR / 60) || self.max_lifetime.is_some_and(|t| t < HOUR / 60) {
             return Err("A link has to work for at least one minute".into());
+        }
+        if self.default_lifetime.max(self.max_lifetime) > Some(LONGEST) {
+            return Err("A link can work for at most 100 years, or without an end".into());
         }
         if let Some(max) = self.max_lifetime
             && self.default_lifetime.is_none_or(|t| t > max)

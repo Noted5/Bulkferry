@@ -92,6 +92,8 @@ pub(crate) enum Input {
     Links(String, Shelf),
     /// A link was changed or made.
     Changed(Result<Option<String>, String>, oneshot::Sender<Reply>),
+    /// A link for receiving was made, with this title.
+    Opened(String, String, Result<String, String>, oneshot::Sender<Reply>),
     /// The link of an upload is there, with a fingerprint of its files.
     Uploading(String, bs_client::Reserved, String, Arc<bs_client::Monitor>),
     Shared(String, Result<bs_client::Done, bs_client::Fail>),
@@ -354,10 +356,10 @@ impl<H: Host> Agent<H> {
                     lifetime,
                 },
                 reply,
-            ) => self.with_server(&server, reply, |server| async move {
-                server.open_inbox(&title, lifetime).await.map(Some)
-            }),
+            ) => self.open_inbox(server, title, lifetime, reply),
+            Input::Opened(server, title, result, reply) => self.opened(&server, &title, result, reply),
             Input::Do(Command::CloseInbox { server, inbox }, reply) => {
+                self.forget_inbox(&server, &inbox);
                 self.with_server(&server, reply, |server| async move {
                     server.close_inbox(&inbox).await.map(|()| None)
                 });

@@ -595,9 +595,19 @@ async fn old_leftovers_disappear_even_while_offline() {
     let mut value: serde_json::Value = serde_json::from_slice(&std::fs::read(&plan).unwrap()).unwrap();
     value["created"] = 0.into();
     std::fs::write(&plan, value.to_string()).unwrap();
-    let mut config = bs_lan::Config::new(home.join("data"), Default::default());
-    config.listen = bs_lan::Listen::Off;
-    let _node = bs_lan::Node::start(config).await.unwrap();
+    let start = async || {
+        let mut config = bs_lan::Config::new(home.join("data"), Default::default());
+        config.listen = bs_lan::Listen::Off;
+        bs_lan::Node::start(config).await.unwrap().0
+    };
+    // Something came just now, so it is a large transfer that takes days and not a leftover.
+    let node = start().await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!list(&notes).is_empty() && !list(&home.join("downloads")).is_empty());
+    drop(node);
+    let log = std::fs::File::options().write(true).open(plan.with_extension("log"));
+    log.unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
+    let _node = start().await;
     for _ in 0..50 {
         if list(&notes).is_empty() && list(&home.join("downloads")).is_empty() {
             return;

@@ -459,9 +459,8 @@ async fn enter(app: &App, visitor: &Visitor, provider: &Provider, who: &Who) -> 
 async fn new_account(app: &App, provider: &Provider, who: &Who) -> Result<String> {
     let mut tx = db::write(&app.db).await?;
     let wished = users::check_name(&who.name.chars().take(30).collect::<String>()).unwrap_or_else(|_| "Guest".into());
-    let taken: Vec<String> = sqlx::query_scalar("SELECT lower(name) FROM users")
-        .fetch_all(&mut *tx)
-        .await?;
+    let taken: Vec<String> = sqlx::query_scalar("SELECT name FROM users").fetch_all(&mut *tx).await?;
+    let taken: Vec<String> = taken.iter().map(|name| name.to_lowercase()).collect();
     let free = |name: &String| !taken.contains(&name.to_lowercase());
     let mut names = std::iter::once(wished.clone()).chain((2..).map(|n| format!("{wished} {n}")));
     let name = names.find(free).expect("numbers do not end");

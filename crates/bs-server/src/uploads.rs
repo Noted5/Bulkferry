@@ -57,6 +57,11 @@ pub fn over() -> Fail {
     )
 }
 
+fn complete_already() -> Fail {
+    let message = "This file is complete already. Ask which parts are stored";
+    Fail::conflict("overlaps", message)
+}
+
 #[derive(Serialize, sqlx::FromRow)]
 struct Part {
     n: i64,
@@ -137,8 +142,7 @@ async fn check(app: &App, user: Option<&User>, file: String, n: &str, headers: &
     }
     share.check_accepted()?;
     if target.shared {
-        let message = "This file is complete already. Ask which parts are stored";
-        return Err(Fail::conflict("overlaps", message));
+        return Err(complete_already());
     }
     let n: i64 = n
         .parse::<u32>()
@@ -227,6 +231,16 @@ pub async fn thumb(
     let _turn = app.placing.lock().await;
     // It may have got another place since then.
     let (target, _) = self::target(&app, &file).await?;
+    // Nobody has reserved room for it.
+    let disks = crate::storage::disks(&app).await?;
+    let full = |disk: &crate::storage::Disk| disk.place == target.at.place && disk.usable < body.len() as i64;
+    if disks.iter().any(full) {
+        return Err(Fail::new(
+            StatusCode::INSUFFICIENT_STORAGE,
+            "disk_full",
+            "The disk of the server is full",
+        ));
+    }
     let path = app.thumb(&target.at, &share.id, &file)?;
     if let Some(folder) = path.parent() {
         tokio::fs::create_dir_all(folder).await?;
@@ -253,14 +267,18 @@ struct Place {
 /// Makes room in the database. `true` if exactly this part is there already.
 async fn announce(app: &App, share: &str, place: &Place) -> Result<bool> {
     let mut tx = db::write(&app.db).await?;
-    let open: Option<bool> = sqlx::query_scalar(
-        "SELECT f.crc IS NULL AND s.status IN ('uploading', 'ready') FROM files f JOIN shares s ON s.id = f.share_id WHERE f.id = ?",
+    let state: Option<(bool, bool)> = sqlx::query_as(
+        "SELECT f.crc IS NULL AND s.status IN ('uploading', 'ready'), f.origin IS NOT NULL
+         FROM files f JOIN shares s ON s.id = f.share_id WHERE f.id = ?",
     )
     .bind(&place.file)
     .fetch_optional(&mut *tx)
     .await?;
-    if open != Some(true) {
-        return Err(over());
+    match state {
+        Some((true, false)) => {}
+        // It got the data of another file while this part was waiting.
+        Some((true, true)) => return Err(complete_already()),
+        _ => return Err(over()),
     }
     let near: Vec<Part> =
         sqlx::query_as("SELECT n, size, hash FROM parts WHERE file_id = ?1 AND n * ?2 < ?3 AND n * ?2 + size > ?4")

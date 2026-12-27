@@ -13,7 +13,7 @@ use bs_core::text::files;
 use bs_ipc::{Life, Reply, Stage, Way};
 use bs_lan::{BoxFuture, Error, OfferedFile, Outside, Parcel, Reason};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -53,6 +53,9 @@ pub struct Online {
     pub shown: bs_ipc::Server,
     /// The last download that the person has heard of
     heard: Option<i64>,
+    /// The links for receiving that this computer has made, by their ID, with their title. Only what comes through
+    /// one of them is saved without a question. A server alone cannot decide that.
+    inboxes: BTreeMap<String, String>,
     /// Name, and whether others may send files here
     hello: watch::Sender<(String, bool)>,
     /// Ends a break between two tries
@@ -123,6 +126,7 @@ struct Saved {
     access: Access,
     /// The last download that the person has heard of
     heard: Option<i64>,
+    inboxes: BTreeMap<String, String>,
 }
 
 impl<H: Host> Agent<H> {
@@ -136,7 +140,7 @@ impl<H: Host> Agent<H> {
         if moves {
             servers.push(Saved {
                 access: before,
-                heard: None,
+                ..Saved::default()
             });
         }
         for saved in servers {
@@ -196,6 +200,7 @@ impl<H: Host> Agent<H> {
         let servers = self.servers.iter().map(|online| Saved {
             access: online.server.access(),
             heard: online.heard,
+            inboxes: online.inboxes.clone(),
         });
         store::save(&file(&self.data_dir), &servers.collect::<Vec<_>>())
             .map_err(|error| format!("The connection cannot be saved ({})", bs_core::text::reason(&error)))
@@ -226,6 +231,7 @@ impl<H: Host> Agent<H> {
             has_key,
             shown,
             heard: saved.heard,
+            inboxes: saved.inboxes,
             hello,
             hurry,
             task: task.abort_handle(),
@@ -290,7 +296,11 @@ impl<H: Host> Agent<H> {
             let place = old.and_then(|old| self.forget_server(&old));
             let id = access.device.clone();
             self.host.set_secret(&id, Some(&key))?;
-            self.use_server(Saved { access, heard: None }, Some(key), place)?;
+            let saved = Saved {
+                access,
+                ..Saved::default()
+            };
+            self.use_server(saved, Some(key), place)?;
             self.save_servers()?;
             Ok(Some(id))
         });
@@ -392,7 +402,7 @@ impl<H: Host> Agent<H> {
                     .iter()
                     .map(|f| (f.path.clone(), f.size, f.modified))
                     .collect(),
-                expected: offer.expected.then(|| {
+                expected: (offer.expected && online.inboxes.values().any(|title| *title == offer.title)).then(|| {
                     // Everything that comes through one link stays together.
                     match offer.title.trim() {
                         "" => folder.clone(),
@@ -534,6 +544,56 @@ impl<H: Host> Agent<H> {
             let result = work.await.map_err(|fail| fail.to_string());
             _ = inputs.send(Input::Changed(result, reply));
         });
+    }
+
+    /// A link where others send files to this computer
+    pub(super) fn open_inbox(
+        &mut self,
+        server: String,
+        title: String,
+        lifetime: Option<i64>,
+        reply: oneshot::Sender<Reply>,
+    ) {
+        let access = match self.online(&server) {
+            Ok(online) => online.server.clone(),
+            Err(problem) => {
+                _ = reply.send(answer(Err(problem)));
+                return;
+            }
+        };
+        let inputs = self.inputs.clone();
+        tokio::spawn(async move {
+            let result = access.open_inbox(&title, lifetime).await;
+            let result = result.map_err(|fail| fail.to_string());
+            _ = inputs.send(Input::Opened(server, title, result, reply));
+        });
+    }
+
+    pub(super) fn opened(
+        &mut self,
+        server: &str,
+        title: &str,
+        result: Result<String, String>,
+        reply: oneshot::Sender<Reply>,
+    ) {
+        if let (Ok(id), Ok(online)) = (&result, self.online(server)) {
+            // As the server keeps it
+            let title: String = title.chars().filter(|c| !c.is_control()).take(200).collect();
+            online.inboxes.insert(id.clone(), title.trim().to_owned());
+            // Without it, the person is asked after a restart.
+            _ = self.save_servers();
+        }
+        self.fetch_links_again();
+        _ = reply.send(answer(result.map(Some)));
+    }
+
+    /// What still comes through it needs a yes again.
+    pub(super) fn forget_inbox(&mut self, server: &str, inbox: &str) {
+        if let Ok(online) = self.online(server)
+            && online.inboxes.remove(inbox).is_some()
+        {
+            _ = self.save_servers();
+        }
     }
 
     // Links
@@ -921,6 +981,7 @@ async fn carry(
         Err(Err(_)) => return,
     };
     let work = async {
+        // The server waits for no answer about files that came through a link.
         if !offer.accepted && !offer.expected {
             let wanted = parcel.wanted();
             let ids: Vec<String> = wanted.iter().map(|id| offer.files[*id as usize].id.clone()).collect();

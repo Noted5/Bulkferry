@@ -121,7 +121,8 @@ function Savings({ list }: { list: Saving[] }) {
 
 function ForUsers() {
   const signIn = () => {
-    sessionStorage.setItem(BACK, location.pathname);
+    // With the key of an encrypted link
+    sessionStorage.setItem(BACK, location.pathname + location.hash);
     location.assign("/");
   };
   return (

@@ -212,6 +212,17 @@ While testing, two older mistakes came up. After "Quit", an upload could still r
 
 **Not tested:** Safari itself and an iPhone, an encrypted link with thousands of files, and somebody from outside who checks the encryption.
 
+## Second review
+
+On 27 December 2026, the server, the transfers, the background program, the encryption of the website, the Docker files and the scripts were read again. The user interface was only searched for risky spots. 9 mistakes and 9 weak spots were fixed, the list is in the [changelog](../CHANGELOG.md).
+
+- 11 new tests and 5 longer ones look at them. 13 of these were also run against the old code, and 12 failed there. The other one was for a suspicion that was wrong: a part of an upload that is longer than announced was always refused before anything is written.
+- All 472 packages of the programs and 133 of the fuzz tests were compared with the public list of known holes (OSV). There is one entry: `chrono` has no maintainer any more. It is only in the list of versions and in none of the programs. `npm audit` finds nothing.
+
+226 Rust tests and 49 browser tests pass on Windows, and 189 tests of the server, the transfers and their parts on Linux.
+
+**Not tested:** what the limit for long lists changes under a real attack, and the fuzz tests, which run on GitHub.
+
 ## Not there yet
 
 - Tailscale Funnel, Cloudflare Tunnel and the direct way with a real public address.

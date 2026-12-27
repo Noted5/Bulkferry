@@ -172,22 +172,38 @@ pub async fn logs(app: S, _: Admin, Query(filter): Query<Filter>) -> Result<Json
 }
 
 /// New entries as they happen. The page filters them itself.
-pub async fn live_logs(app: S, _: Admin) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
-    let start = (app.live_log.subscribe(), app.stop.clone());
-    let stream = futures_util::stream::unfold(start, |(mut entries, stop)| async move {
+pub async fn live_logs(app: S, Admin(admin): Admin) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>> {
+    let start = (app.live_log.subscribe(), app.0.clone(), admin.session()?.to_vec());
+    let stream = futures_util::stream::unfold(start, |(mut entries, app, session)| async move {
         loop {
-            let entry = tokio::select! { () = stop.cancelled() => return None, entry = entries.recv() => entry };
+            let entry = tokio::select! { () = app.stop.cancelled() => return None, entry = entries.recv() => entry };
             match entry {
                 Ok(entry) => {
+                    // The page can stay open for days. Meanwhile, somebody may have been signed out.
+                    if !is_admin_still(&app, &session).await {
+                        return None;
+                    }
                     let event = Event::default().event("entry").json_data(&entry).ok()?;
-                    return Some((Ok(event), (entries, stop)));
+                    return Some((Ok(event), (entries, app, session)));
                 }
                 Err(RecvError::Lagged(_)) => {}
                 Err(RecvError::Closed) => return None,
             }
         }
     });
-    Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(20)))
+    Ok(Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(20))))
+}
+
+async fn is_admin_still(app: &App, session: &[u8]) -> bool {
+    let found: Result<i64, _> = sqlx::query_scalar(
+        "SELECT count(*) FROM sessions s JOIN users u ON u.id = s.user_id
+         WHERE s.hash = ? AND s.expires > ? AND u.active AND u.role = 'admin'",
+    )
+    .bind(session)
+    .bind(now_ms())
+    .fetch_one(&app.db)
+    .await;
+    found.is_ok_and(|found| found == 1)
 }
 
 pub async fn export_logs(app: S, _: Admin, Query(filter): Query<Filter>) -> Result<Response> {

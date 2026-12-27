@@ -264,6 +264,11 @@ async fn carry_out(app: &App, plan: &mut Plan, now: &Zoned) -> Result<()> {
         }
         Err(problem) => plan.problem = Some(problem),
     }
+    // Somebody may have switched it off or changed it in the meantime. Then this one no longer counts.
+    let same = |now: Plan| (now.lock, now.place, now.keep) == (plan.lock.clone(), plan.place.clone(), plan.keep);
+    if !note::<Plan>(app, PLAN).await?.is_some_and(same) {
+        return Ok(());
+    }
     set_note(app, PLAN, &*plan).await
 }
 

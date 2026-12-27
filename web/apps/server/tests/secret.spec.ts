@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
 import AxeBuilder from "@axe-core/playwright";
 import { type Browser, expect, type Page } from "@playwright/test";
-import { choose, type file, linkOn, type Server, signIn, test } from "./server";
+import { choose, type file, linkOn, PASSWORD, type Server, signIn, test } from "./server";
 
 /** Bytes without a pattern, but the same every time */
 function noise(size: number, seed: number) {
@@ -217,3 +217,16 @@ async function cookie(page: Page) {
   return (await page.context().cookies()).map(({ name, value }) => `${name}=${value}`).join("; ");
 }
 const settings = async (page: Page) => (await page.request.get(`${new URL(page.url()).origin}/api/v1/admin/settings`).then((r) => r.json())).settings;
+
+test("the key survives signing in", async ({ page, ready, browser }) => {
+  const url = await makeLink(page, named("for members.txt", Buffer.from("hello")));
+  const { shares } = await page.request.get(`${ready.url}/api/v1/shares`).then((r) => r.json());
+  await page.request.patch(`${ready.url}/api/v1/shares/${shares[0].id}`, { headers: { origin: ready.url }, data: { audience: "users" } });
+  const guest = await visit(browser, url);
+  await guest.getByRole("button", { name: "Sign in" }).click();
+  await guest.getByLabel("Name").fill("Alex");
+  await guest.getByRole("textbox", { name: "Password" }).fill(PASSWORD);
+  await guest.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(guest.getByText("for members.txt")).toBeVisible();
+  expect(guest.url()).toBe(url);
+});

@@ -299,6 +299,16 @@ async fn an_account_of_another_service() {
         .await;
     assert_eq!(answer.status, 200);
 
+    // The database sees no capital letter in Æ, and still two people cannot have one name.
+    for (number, name) in [("79", "Ærø"), ("80", "Ærø")] {
+        service.state.lock().unwrap().who = json!({ "sub": number, "name": name });
+        let answer = travel(&visitor, &service, &id, "").await;
+        let inside = visitor.with("Cookie", &answer.cookie());
+        let state = inside.get("/api/v1/session").await.ok();
+        let expected = if number == "79" { "Ærø" } else { "Ærø 2" };
+        assert_eq!(state["user"]["name"], expected);
+    }
+
     at_home.send("DELETE", &format!("{providers}/{id}"), b"").await.ok();
     assert_eq!(alex.get("/api/v1/account").await.ok()["services"], json!([]));
     stop(server).await;

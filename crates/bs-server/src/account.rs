@@ -164,6 +164,11 @@ pub async fn password(app: S, user: User, visitor: Visitor, In(change): In<NewPa
         .bind(session)
         .execute(&mut *tx)
         .await?;
+    // Otherwise, an old link for a new password would still work.
+    sqlx::query("DELETE FROM resets WHERE user_id = ?")
+        .bind(&user.id)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     app.log(Category::Auth, "A password was changed")
         .user(Some(&user.id))
