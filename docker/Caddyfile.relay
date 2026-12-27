@@ -1,0 +1,22 @@
+{
+	servers {
+		# The relay carries TCP only, so HTTP/3 stays off.
+		protocols h1 h2
+		listener_wrappers {
+			# The real address of a visitor comes from the tunnel, which has no fixed address in this network.
+			proxy_protocol {
+				allow 172.30.50.0/24
+			}
+			tls
+		}
+	}
+}
+
+# Must be written out: Caddy's automatic redirect ignores the settings above.
+http://{$SHARE_DOMAIN} {
+	redir https://{host}{uri} permanent
+}
+
+https://{$SHARE_DOMAIN} {
+	reverse_proxy bulkshare:8080
+}

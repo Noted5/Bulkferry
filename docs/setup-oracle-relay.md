@@ -10,7 +10,7 @@ Your home server connects out to the Oracle server. Visitors reach Oracle, and O
 
 The same files work on any other server with a public IP address and Ubuntu.
 
-> The `relay/home` part shows a test page for now. BulkShare will replace it.
+> `relay/home` shows a test page, to check the connection first. Step 9 puts BulkShare in its place.
 
 ## Do you need this?
 
@@ -148,6 +148,20 @@ No ports are used on the home server, so this does not clash with the Unraid web
 
 Turn off Wi-Fi on your phone and open `https://share.example.com`. You should see "The relay works" and the phone's IP address, without a security warning.
 
+## 9. Replace the test page with BulkShare
+
+You need the whole repository on the home server now, not only `relay/home`.
+
+1. Stop the test page. In its folder, run `docker compose down`.
+2. In the folder `docker` of the repository, copy `.env.example` to `.env`. Fill in `SHARE_DOMAIN`, `RELAY_IP` and `FRP_TOKEN` with the values from the test page, and `BULKSHARE_LAN_URL` with the address of the server at home, such as `http://HOME_IP:8080`.
+3. On Unraid, also set the folders and the user, so that everything lies in appdata: `DATA_FOLDER`, `FILES_FOLDER`, `CADDY_DATA`, `PUID=99` and `PGID=100`. If another container uses port 8080 already, choose another `BULKSHARE_PORT`.
+4. Start it, and read the setup code in the log:
+   ```bash
+   docker compose -f compose.relay.yml up -d --build
+   docker compose -f compose.relay.yml logs bulkshare
+   ```
+5. Open `https://share.example.com` and set up the server.
+
 ## Problems
 
 | What you see | Likely reason |
@@ -158,7 +172,7 @@ Turn off Wi-Fi on your phone and open `https://share.example.com`. You should se
 | A Cloudflare error page | The record is not set to "DNS only" |
 | Security warning | The certificate is not ready. See `docker compose logs web` |
 | No connection to the relay | See `docker compose logs tunnel`. "token doesn't match" means `FRP_TOKEN` is wrong |
-| "Pool overlaps with other one on this address space" | Your network already uses `172.30.50.0/24`. Change it to another private range in both `compose.yml` and `Caddyfile` |
+| "Pool overlaps with other one on this address space" | Your network already uses `172.30.50.0/24`. Change it to another private range in the compose file and in the Caddyfile |
 
 ## Good to know
 

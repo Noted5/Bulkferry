@@ -1,0 +1,58 @@
+# BulkShare Server on the internet through your own router.
+# It needs a public IP address, and the ports 80 and 443 forwarded to this computer.
+# In .env: SHARE_DOMAIN, and DUCKDNS_TOKEN if the name ends with duckdns.org
+# Start it with: docker compose -f compose.direct.yml up -d
+name: bulkshare
+
+services:
+  bulkshare:
+    extends: { file: compose.yml, service: bulkshare }
+    environment:
+      BULKSHARE_PUBLIC_URL: https://${SHARE_DOMAIN:?Add SHARE_DOMAIN to .env}
+      BULKSHARE_TRUSTED_PROXIES: 172.30.50.200
+    networks: [web]
+
+  web:
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    command: caddy reverse-proxy --from ${SHARE_DOMAIN} --to bulkshare:8080
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ${CADDY_DATA:-caddy_data}:/data
+    networks:
+      web:
+        # The server believes only this address what it says about visitors.
+        ipv4_address: 172.30.50.200
+
+  # Tells DuckDNS when your address changes. Without a token it stops at once, which is fine.
+  duckdns:
+    image: curlimages/curl:8.24.0
+    restart: on-failure
+    environment:
+      DOMAIN: ${DUCKDNS_NAME:-${SHARE_DOMAIN}}
+      TOKEN: ${DUCKDNS_TOKEN:-}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        [ -n "$$TOKEN" ] || { echo "No DUCKDNS_TOKEN, nothing to do"; exit 0; }
+        while true; do
+          answer=$$(printf 'url = "https://www.duckdns.org/update?domains=%s&token=%s&ip="\n' "$${DOMAIN%.duckdns.org}" "$$TOKEN" | curl -sS -m 30 -K - || true)
+          [ "$$answer" = OK ] || echo "DuckDNS did not take the address. Check SHARE_DOMAIN and DUCKDNS_TOKEN"
+          sleep 300
+        done
+
+networks:
+  web:
+    ipam:
+      config:
+        - subnet: 172.30.50.0/24
+          # Docker gives out addresses from this half. The fixed one lies in the other.
+          ip_range: 172.30.50.0/25
+
+volumes:
+  data:
+  files:
+  caddy_data:

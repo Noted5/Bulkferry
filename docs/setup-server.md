@@ -35,7 +35,36 @@ The simple start above has no encryption. Everybody in the same network could re
 - lets people sign in without HTTPS only from private addresses,
 - accepts only an `https://` address as its public address.
 
-For the internet it needs a proxy such as Caddy that adds HTTPS. Set `BULKSHARE_TRUSTED_PROXIES` to the address or network of this proxy. Otherwise all visitors look like one, and the limits against guessing count them together. Ready files for this come with milestone 5.
+## Online
+
+First stop the simple version with `docker compose down`. Your data stays. Then fill in `.env` and start one of these files instead. You can change to another way later, also without losing anything.
+
+| Way | File | You need | Good to know |
+| --- | --- | --- | --- |
+| Own relay | `compose.relay.yml` | A small server with a public address, such as Oracle Cloud Always Free | Works behind every router, and only you can read the files. See [the guide](setup-oracle-relay.md) |
+| Direct | `compose.direct.yml` | A public address on your router, and the ports 80 and 443 forwarded | The fastest way. Shows your home address. A free name from DuckDNS is enough |
+| Tailscale Funnel | `compose.tailscale.yml` | A free Tailscale account | No domain and no open port. Tailscale limits the speed |
+| Cloudflare Tunnel | `compose.cloudflare.yml` | A domain at Cloudflare | For small files only. Their free plans restrict large ones |
+
+**The relay and the direct way were tested on one computer with a replacement for the internet. The other two are untested.** They count as experimental.
+
+```
+cp .env.example .env
+docker compose -f compose.relay.yml up -d
+```
+
+- `SHARE_DOMAIN` is the address that people open. If you have a domain, use a name of your own, such as `share.example.com`. Then links stay the same when the way changes. Changing it later breaks old links and passkeys.
+- Set `BULKSHARE_LAN_URL` to the address at home, such as `http://192.168.1.10:8080`. The app uses it at home, and uploads skip the tunnel.
+- **"Pool overlaps with other one on this address space":** your network already uses `172.30.50.0/24`. Change it everywhere in the compose file, and in `Caddyfile.relay`.
+
+**With a proxy of your own,** use `compose.yml` and set `BULKSHARE_TRUSTED_PROXIES` to the address of that proxy. Otherwise all visitors look like one, and the limits against guessing count them together.
+
+## Connect the app
+
+1. On the website, open **Account** and choose **Connect a computer**.
+2. In the app, open **Settings**, then **Server**, and enter the address and the code.
+
+From then on, "Get a link" stands next to "Send to someone nearby", and the website can send files to this computer.
 
 ## Help with problems
 

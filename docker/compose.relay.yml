@@ -1,0 +1,51 @@
+# BulkShare Server on the internet through your own relay (docs/setup-oracle-relay.md).
+# This side dials out, so no port of your router is opened. HTTPS ends here, not on the relay.
+# In .env: SHARE_DOMAIN, RELAY_IP and FRP_TOKEN
+# Start it with: docker compose -f compose.relay.yml up -d
+name: bulkshare
+
+services:
+  bulkshare:
+    extends: { file: compose.yml, service: bulkshare }
+    environment:
+      BULKSHARE_PUBLIC_URL: https://${SHARE_DOMAIN:?Add SHARE_DOMAIN to .env}
+      BULKSHARE_TRUSTED_PROXIES: 172.30.50.200
+    networks: [web]
+
+  web:
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    environment:
+      SHARE_DOMAIN: ${SHARE_DOMAIN}
+    volumes:
+      - ./Caddyfile.relay:/etc/caddy/Caddyfile:ro
+      - ${CADDY_DATA:-caddy_data}:/data
+    networks:
+      web:
+        # The server believes only this address what it says about visitors.
+        ipv4_address: 172.30.50.200
+
+  tunnel:
+    image: fatedier/frpc:v0.72.1
+    command: ["-c", "/etc/frp/frpc.toml"]
+    restart: unless-stopped
+    depends_on: [web]
+    environment:
+      FRP_TOKEN: ${FRP_TOKEN:?Add FRP_TOKEN to .env}
+      RELAY_IP: ${RELAY_IP:?Add RELAY_IP to .env}
+    volumes:
+      - ../relay/home/frpc.toml:/etc/frp/frpc.toml:ro
+    networks: [web]
+
+networks:
+  web:
+    ipam:
+      config:
+        - subnet: 172.30.50.0/24
+          # Docker gives out addresses from this half. The fixed one lies in the other.
+          ip_range: 172.30.50.0/25
+
+volumes:
+  data:
+  files:
+  caddy_data:

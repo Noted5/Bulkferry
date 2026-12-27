@@ -2,7 +2,7 @@
 *.sh text eol=lf
 *.toml text eol=lf
 *.yml text eol=lf
-Caddyfile text eol=lf
+Caddyfile* text eol=lf
 
 # Dockerfiles run on Linux
 *.svg text eol=lf
