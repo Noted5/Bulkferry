@@ -71,3 +71,5 @@ The entries in all four file managers were clicked: GNOME Files with the extensi
 - `crates/bs-agent/tests/linux.rs` starts the real program with an own D-Bus and a stand-in for the desktop: icon, entries, receiving a file by a click on the notification, "Open folder", quitting from the menu, and removing everything.
 - `web/apps/linux/tests` runs the page of the window in Chrome with a stand-in for the agent: 10 flows, and 14 screens in light and dark with checks for accessibility and for parts that are cut off.
 - `docker build -f packaging/linux/Dockerfile --output target/linux .` builds both files on any computer with Docker.
+
+The checks on GitHub had failed since M1 without anybody looking. Most tests that failed depended on the computer: on room on its disk, on an account without extra rights, on its speed, and on what Apple asks of certificates. Nothing in the programs was wrong, apart from the missing line above.
