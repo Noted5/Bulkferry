@@ -86,7 +86,7 @@ A webhook gets a `POST` with JSON. The token, if there is one, comes as `Authori
 { "event": "health", "title": "The disk is almost full", "text": "There is room for 8.1 GB more. …", "server": "BulkShare", "time": 1798329600000 }
 ```
 
-`event` is `link`, `received`, `health`, `update` or `test`.
+Telegram and the other services get the same words. `event` is `link`, `received`, `health`, `update` or `test`.
 
 ## Errors
 

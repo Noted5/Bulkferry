@@ -544,3 +544,44 @@ async fn a_full_disk_is_told_once_and_again_when_it_is_fine() {
     assert!(service.heard.lock().unwrap().len() <= 2);
     stop(server).await;
 }
+
+#[tokio::test]
+async fn telegram_finds_the_chat_by_itself() {
+    let root = tempfile::tempdir().unwrap();
+    let telegram = Service::new().await;
+    let mut settings = config(root.path());
+    settings.telegram = telegram.url("");
+    let (server, _, admin) = ready(settings).await;
+    let channels = "/api/v1/admin/channels";
+    let wish = |token: &str, chat: &str| json!({ "kind": "telegram", "name": "Telegram", "url": chat, "token": token, "near": true, "events": ["link"] });
+    assert_eq!(admin.post(channels, wish("", "")).await.code(), "invalid");
+    assert_eq!(admin.post(channels, wish("12:abc/../x", "")).await.code(), "invalid");
+    assert_eq!(admin.post(channels, wish("12:abc", "somebody")).await.code(), "invalid");
+    *telegram.answer.lock().unwrap() = r#"{"ok":true,"result":[]}"#.into();
+    assert_eq!(admin.post(channels, wish("12:abc", "")).await.code(), "no_chat");
+    *telegram.answer.lock().unwrap() = json!({ "ok": true, "result": [
+        { "update_id": 1, "message": { "chat": { "id": 5 } } }, { "update_id": 2, "message": { "chat": { "id": -100777 } } },
+    ] })
+    .to_string();
+    let id = admin.post(channels, wish("12:abc", "")).await.ok()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    telegram.heard.lock().unwrap().clear();
+    link(&admin, "a").await;
+    let heard = telegram.wait_for(1).await;
+    assert!(heard[0].0.starts_with("post /bot12:abc/sendmessage "));
+    assert!(!heard[0].0.contains("authorization"));
+    assert_eq!(heard[0].1["chat_id"], "-100777");
+    assert!(heard[0].1["text"].as_str().unwrap().contains("Alex shared 1 file"));
+
+    telegram.status.store(400, Ordering::Relaxed);
+    *telegram.answer.lock().unwrap() =
+        r#"{"ok":false,"error_code":400,"description":"Bad Request: chat not found"}"#.into();
+    let answer = admin.post(&format!("{channels}/{id}/test"), json!({})).await;
+    let text = String::from_utf8_lossy(&answer.body).into_owned();
+    assert!(text.contains("chat not found") && !text.contains("12:abc"), "{text}");
+    let list = admin.get(channels).await;
+    assert!(!String::from_utf8_lossy(&list.body).contains("12:abc"));
+    stop(server).await;
+}

@@ -3,11 +3,12 @@ use std::path::Path;
 use std::time::Duration;
 
 /// Every step brings the database to the next version. Never change one that was released.
-const STEPS: [&str; 4] = [
+const STEPS: [&str; 5] = [
     include_str!("schema.sql"),
     include_str!("step2.sql"),
     include_str!("step3.sql"),
     include_str!("step4.sql"),
+    include_str!("step5.sql"),
 ];
 
 pub type Db = SqlitePool;
@@ -89,5 +90,38 @@ mod tests {
             assert_eq!(kept, (5, true, None));
             db.close().await;
         }
+    }
+
+    #[tokio::test]
+    async fn waiting_messages_survive_the_change_for_telegram() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("old.db");
+        let old = SqliteConnectOptions::new().filename(&file).create_if_missing(true);
+        let db = SqlitePool::connect_with(old).await.unwrap();
+        for step in &STEPS[..4] {
+            sqlx::raw_sql(*step).execute(&db).await.unwrap();
+        }
+        sqlx::raw_sql(
+            "PRAGMA user_version = 4;
+             INSERT INTO channels (id, kind, name, url, host, near, events, created) VALUES ('c', 'ntfy', 'n', x'01', 'h', 0, '[]', 1);
+             INSERT INTO messages (channel_id, event, title, text, created, next) VALUES ('c', 'link', 't', 'x', 1, 1);",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+        db.close().await;
+        let db = open(&file).await.unwrap();
+        let count = || {
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM messages m JOIN channels c ON c.id = m.channel_id")
+                .fetch_one(&db)
+        };
+        assert_eq!(count().await.unwrap(), 1);
+        sqlx::raw_sql("DELETE FROM channels").execute(&db).await.unwrap();
+        assert_eq!(count().await.unwrap(), 0);
+        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM messages")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        assert_eq!(left, 0, "they still belong together");
     }
 }

@@ -8,7 +8,7 @@ import { t } from "@/lang";
 import styles from "./panel.module.css";
 import { smoothRect } from "./smooth";
 
-type Look = Pick<State, "name" | "logo" | "backgrounds" | "slideshow" | "imprint" | "privacy">;
+type Look = Pick<State, "name" | "logo" | "backgrounds" | "slideshow" | "imprint" | "privacy" | "note">;
 
 /** The pictures of the admin, or quiet sheets in the colours of the theme. */
 export function Backdrop({ look, children }: { look?: Look; children: ReactNode }) {
@@ -26,10 +26,15 @@ export function Backdrop({ look, children }: { look?: Look; children: ReactNode 
         </svg>
       )}
       {children}
-      {(look?.imprint || look?.privacy) && (
-        <footer className={styles.legal}>
-          {look.imprint && <a href="/legal/imprint">{t("legal.imprint")}</a>}
-          {look.privacy && <a href="/legal/privacy">{t("legal.privacy")}</a>}
+      {(look?.note || look?.imprint || look?.privacy) && (
+        <footer className={styles.foot}>
+          {look.note && <p className={styles.note}>{look.note}</p>}
+          {(look.imprint || look.privacy) && (
+            <div className={styles.legal}>
+              {look.imprint && <a href="/legal/imprint">{t("legal.imprint")}</a>}
+              {look.privacy && <a href="/legal/privacy">{t("legal.privacy")}</a>}
+            </div>
+          )}
         </footer>
       )}
     </div>
@@ -89,22 +94,42 @@ export function Brand({ look, href }: { look?: Look; href?: string }) {
   );
 }
 
+/** Pages lie inside of pages, but only the outermost glides to a new height. Two at once get in each other's way. */
+const Inside = createContext(0);
+
+const NARROW = 460;
+const WIDE = 760;
+/** How wide the page in the panel is. A page keeps its width while the panel around it changes, so no line breaks anew. */
+const Width = createContext(NARROW);
+
+/** The free room above and below the panel. With `full`, pages with one job stand in the middle, long ones at the top. */
+export function Room({ full }: { full: boolean }) {
+  const reduce = useReducedMotion();
+  return <motion.div aria-hidden="true" initial={false} style={{ flexBasis: 0 }} animate={{ flexGrow: full ? 1 : 0 }} transition={reduce ? { duration: 0 } : motionTokens.spring.smooth} />;
+}
+
 /** One panel for the whole job. The sheets below it show how much is in it: none, or up to three. */
 export function Panel({ children, sheets = 0, wide = false }: { children: ReactNode; sheets?: number; wide?: boolean }) {
   const reduce = useReducedMotion();
+  const width = wide ? WIDE : NARROW;
+  const glide = reduce ? { duration: 0 } : motionTokens.spring.smooth;
   return (
-    <div className={styles.stack} data-wide={wide || undefined}>
-      {[3, 2, 1].map((n) => (
-        <motion.span
-          key={n}
-          className={styles.sheet}
-          aria-hidden="true"
-          initial={false}
-          animate={{ y: n <= sheets ? n * 9 : 0, scaleX: n <= sheets ? 1 - n * 0.035 : 0.96, opacity: n <= sheets ? 1 : 0 }}
-          transition={reduce ? { duration: 0 } : motionTokens.spring.smooth}
-        />
-      ))}
-      <div className={styles.panel}>{children}</div>
+    <div className={styles.measure}>
+      <motion.div className={styles.stack} initial={false} animate={{ maxWidth: width }} transition={glide}>
+        {[3, 2, 1].map((n) => (
+          <motion.span
+            key={n}
+            className={styles.sheet}
+            aria-hidden="true"
+            initial={false}
+            animate={{ y: n <= sheets ? n * 9 : 0, scaleX: n <= sheets ? 1 - n * 0.035 : 0.96, opacity: n <= sheets ? 1 : 0 }}
+            transition={glide}
+          />
+        ))}
+        <div className={styles.panel}>
+          <Width value={width}>{children}</Width>
+        </div>
+      </motion.div>
     </div>
   );
 }
@@ -115,6 +140,8 @@ export function Panel({ children, sheets = 0, wide = false }: { children: ReactN
  */
 function Face({ children, onHeight }: { children: ReactNode; onHeight: (height: number) => void }) {
   const present = useIsPresent();
+  const inside = useContext(Inside);
+  const [width] = useState(useContext(Width));
   const element = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const face = element.current;
@@ -124,14 +151,11 @@ function Face({ children, onHeight }: { children: ReactNode; onHeight: (height: 
     return () => measure.disconnect();
   }, [present, onHeight]);
   return (
-    <div ref={element} className={styles.content} inert={!present}>
+    <div ref={element} className={styles.content} style={inside === 1 ? { width: `min(${width - 2}px, 100cqw - 2px)` } : undefined} inert={!present}>
       {children}
     </div>
   );
 }
-
-/** Pages lie inside of pages, but only the outermost glides to a new height. Two at once get in each other's way. */
-const Inside = createContext(false);
 
 /**
  * Changes what a panel shows. Old and new lie on top of each other while they fade, so there is no empty moment,
@@ -164,7 +188,7 @@ export function Swap({ id, way = 0, children }: { id: string; way?: number; chil
           exit="leave"
           transition={reduce ? { duration: 0 } : motionTokens.spring.smooth}
         >
-          <Inside value>
+          <Inside value={inside + 1}>
             <Face onHeight={setHeight}>{children}</Face>
           </Inside>
         </motion.div>

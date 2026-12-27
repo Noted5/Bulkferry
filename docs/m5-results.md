@@ -76,6 +76,18 @@ After the extra features, 169 Rust tests and 22 browser tests pass on Windows. T
 
 **Not tested:** the real Discord, Slack, ntfy and Gotify, and the ShareX program. The messages follow the documentation of the services. The file for ShareX follows its documentation and source code, and a test sends exactly the request that it describes.
 
+## After the first days with a real server
+
+The owner used the server and asked for changes. Built on 27 December 2026, the reasons are in [decision 0015](decisions/0015-signing-in-and-look.md).
+
+- **Fixed:** passkeys needed the exact name, and one that never worked could lock its owner out. Changing the tab made the panel jump by 300 pixels in one picture. Now the largest step is 24.
+- **New:** a way back in for admins and members, signing in with Google, Discord and other services (F16, planned for 1.1), Telegram, the place of the page and the menu bar, a note at the bottom, and received files that can be opened, also while they arrive.
+- **In the app:** a click on a link copies it, and panels and buttons have smooth corners.
+
+174 Rust tests and 28 browser tests pass on Windows, and the tests of the server also on Linux.
+
+**Not tested:** signing in with a real Google or Discord account and a real Telegram bot, because that needs accounts. The server reads the public descriptions of Google, Discord and Microsoft and sends people to the right page. The way back was tested with a small service of our own.
+
 ## Not there yet
 
 - Tailscale Funnel, Cloudflare Tunnel and the direct way with a real public address.

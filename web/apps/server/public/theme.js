@@ -12,7 +12,8 @@
     }
     // The admin may have chosen one for everybody.
     const usual = ["light", "dark"].includes(root.dataset.look) ? root.dataset.look : null;
-    root.dataset.theme = chosen ?? usual ?? (dark.matches ? "dark" : "light");
+    const wish = chosen ?? usual ?? "system";
+    root.dataset.theme = wish === "system" ? (dark.matches ? "dark" : "light") : wish;
     // Larger controls for fingers
     if (touch.matches) root.dataset.arcDensity = "comfortable";
     else delete root.dataset.arcDensity;

@@ -83,9 +83,8 @@ paths:
           application/json:
             schema:
               type: object
-              required: [name]
               properties:
-                name: { type: string }
+                name: { type: string, description: Only for devices that do not know the account themselves }
       responses:
         "200": { description: Done }
         default: { $ref: "#/components/responses/Error" }
@@ -104,6 +103,63 @@ paths:
       responses:
         "200": { description: Done }
         default: { $ref: "#/components/responses/Error" }
+  /session/forgot:
+    post:
+      summary: Print a code for a new admin password in the log of the container
+      security: []
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      summary: Set a new admin password with that code, and sign in
+      description: Removes passkeys, authenticator app and all sessions of this account.
+      security: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, name, password]
+              properties:
+                code: { type: string }
+                name: { type: string }
+                password: { type: string }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /session/reset:
+    put:
+      summary: Set a new password with a link from an admin, and sign in
+      security: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, password]
+              properties:
+                token: { type: string }
+                password: { type: string }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /session/with/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      summary: Sign in with another service. For browsers
+      description: With `?link=true`, it connects the service with the account that is signed in.
+      security: []
+      responses:
+        "303": { description: The browser goes on to another page }
+  /session/with/{id}/back:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      summary: Where that service sends the browser back to
+      security: []
+      responses:
+        "303": { description: The browser goes on to another page }
   /look/logo:
     get:
       summary: The logo of this server
@@ -289,6 +345,23 @@ paths:
       responses:
         "200": { description: Done }
         default: { $ref: "#/components/responses/Error" }
+  /account/services/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Begin to connect a service. `go` is the page for the browser
+      description: After the password was entered in the last 10 minutes.
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Disconnect a service
+      description: After the password was entered in the last 10 minutes.
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
   /account/keys:
     post:
       summary: Create an API key. It is shown once
@@ -324,6 +397,7 @@ paths:
         - { name: search, in: query, schema: { type: string } }
         - { name: before, in: query, schema: { type: integer } }
         - { name: all, in: query, schema: { type: boolean } }
+        - { name: request, in: query, description: Only what came through this link for receiving, schema: { type: string } }
       responses:
         "200": { description: Done }
         default: { $ref: "#/components/responses/Error" }
@@ -791,9 +865,9 @@ paths:
               type: object
               required: [kind, name, url, events]
               properties:
-                kind: { type: string, enum: [discord, slack, ntfy, gotify, webhook] }
+                kind: { type: string, enum: [discord, slack, ntfy, gotify, telegram, webhook] }
                 name: { type: string }
-                url: { type: string, description: The webhook of Discord or Slack, the topic of ntfy, or the address of Gotify or another program }
+                url: { type: string, description: The webhook of Discord or Slack, the topic of ntfy, the address of Gotify or another program, or the chat of Telegram. If that is empty, the server finds it }
                 token: { type: string, description: Needed for Gotify. For ntfy and webhooks it is sent as a bearer token }
                 near: { type: boolean, description: The service is in the home network. Without it, such addresses are refused }
                 events: { type: array, items: { type: string, enum: [link, received, health, update] } }
@@ -971,6 +1045,71 @@ paths:
       responses:
         "200": { description: Done }
         default: { $ref: "#/components/responses/Error" }
+  /admin/users/{id}/reset:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      summary: A link with which somebody sets a new password. It works once, for a day
+      description: Admins only, after the password was entered in the last 10 minutes.
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /admin/providers:
+    get:
+      summary: Services for signing in, and the return address for the next one
+      description: Admins only.
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      summary: Add a service that speaks OpenID Connect
+      description: Admins only, after the password was entered in the last 10 minutes.
+      security: [{ session: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, name, issuer, client_id, secret]
+              properties:
+                id: { type: string, description: From `next` }
+                name: { type: string }
+                issuer: { type: string }
+                client_id: { type: string }
+                secret: { type: string }
+                signup: { type: boolean, description: Whether strangers get an account }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /admin/providers/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    patch:
+      summary: Change it
+      description: Admins only, after the password was entered in the last 10 minutes.
+      security: [{ session: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, signup]
+              properties:
+                name: { type: string }
+                signup: { type: boolean }
+                secret: { type: string }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Remove it. The accounts stay
+      description: Admins only, after the password was entered in the last 10 minutes.
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
   /admin/invites:
     get:
       summary: Open invitations
@@ -1076,6 +1215,9 @@ components:
         type_rule: { type: string, enum: [all, except, only] }
         types: { type: array, items: { type: string } }
         theme: { type: string, enum: [system, light, dark] }
+        side: { type: string, enum: [left, center, right] }
+        note: { type: string, description: A few words below the panel }
+        show_note: { type: boolean }
         slideshow: { type: integer, description: Seconds per background picture. 0 for one per visit }
         imprint: { type: string }
         privacy: { type: string }

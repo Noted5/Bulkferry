@@ -33,19 +33,25 @@ h2 { font-size: var(--text-lg); font-weight: 500; }
 
 /* Where a page lies: in the middle, with room for the dock */
 .place {
-  display: grid;
+  display: flex;
   min-width: 0;
-  align-content: center;
-  justify-items: center;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
   padding: 24px max(16px, env(safe-area-inset-right)) calc(32px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
 }
 .place[data-dock] { padding-bottom: calc(120px + env(safe-area-inset-bottom)); }
 /* On a phone, the dock would cover the button that comes next. */
 @media (max-width: 640px) {
-  .place[data-busy] { row-gap: 48px; padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
-  .place[data-busy] > nav { position: relative; bottom: auto; left: auto; translate: none; }
+  .place[data-busy] { padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
+  .place[data-busy] > nav { position: relative; bottom: auto; left: auto; margin-top: 48px; translate: none; }
 }
-.place[data-top] { align-content: start; }
+/* On a large screen, an admin can move everything to one side, for example to show more of the background. */
+@media (min-width: 1000px) {
+  :root[data-side="left"] { --at: start; --edge: clamp(24px, 6vw, 110px); }
+  :root[data-side="right"] { --at: end; --edge: clamp(24px, 6vw, 110px); }
+  :root:is([data-side="left"], [data-side="right"]) .place { padding-inline: var(--edge); }
+}
 
 .quiet { color: var(--text-secondary); }
 .small { font-size: var(--text-xs); }

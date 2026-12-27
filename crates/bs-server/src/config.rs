@@ -28,6 +28,7 @@ pub struct Config {
     pub status: Option<PathBuf>,
     /// Where to ask for new versions
     pub releases: String,
+    pub telegram: String,
 }
 
 impl Config {
@@ -80,6 +81,7 @@ impl Config {
                 })
                 .transpose()?,
             status: get("BULKSHARE_STATUS").map(Into::into),
+            telegram: get("BULKSHARE_TELEGRAM").unwrap_or_else(|| "https://api.telegram.org".into()),
             releases: get("BULKSHARE_RELEASES").unwrap_or_else(|| crate::updates::RELEASES.into()),
         })
     }

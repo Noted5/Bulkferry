@@ -13,6 +13,8 @@ export class Server {
   readonly folder = mkdtempSync(join(tmpdir(), "bulkshare-web-"));
   port = 0;
   code = "";
+  /** What the container log would show */
+  log = "";
   private child?: ChildProcess;
 
   async start(more: Record<string, string> = {}) {
@@ -29,15 +31,14 @@ export class Server {
       stdio: ["ignore", "pipe", "inherit"],
     });
     this.child = child;
-    let text = "";
     await new Promise<void>((resolve, reject) => {
       child.on("error", reject);
       child.stdout.on("data", (data) => {
-        text += data;
-        const address = /started on 127\.0\.0\.1:(\d+)/.exec(text);
+        this.log += data;
+        const address = /started on 127\.0\.0\.1:(\d+)/.exec(this.log);
         if (!address) return;
         this.port = Number(address[1]);
-        this.code = /setup code is:\s*(\S+)/.exec(text)?.[1] ?? "";
+        this.code = /setup code is:\s*(\S+)/.exec(this.log)?.[1] ?? "";
         resolve();
       });
     });
@@ -147,7 +148,7 @@ export async function signIn(page: Page, url: string, name = "Alex", password = 
   await page.goto(url);
   await page.getByLabel("Name").fill(name);
   await page.getByRole("textbox", { name: "Password" }).fill(password);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page.getByRole("heading", { name: "Share files" }).waitFor();
 }
 

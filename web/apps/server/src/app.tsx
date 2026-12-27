@@ -1,6 +1,6 @@
 import { Link01Icon, Settings01Icon, Upload04Icon, UserCircleIcon } from "@hugeicons/core-free-icons";
 import { motion, useReducedMotion } from "motion/react";
-import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { type FormEvent, type ReactNode, useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
 import { api, explain, get, onPasswordNeeded, onSignedOut, type State } from "@/api";
 import { Alert } from "@/components/arc/alert/alert";
 import { Button } from "@/components/arc/button/button";
@@ -8,14 +8,14 @@ import { Icon } from "@/components/arc/lib/icons";
 import { motionTokensV2 as motionTokens } from "@/components/arc/lib/motion-tokens";
 import { PasswordField } from "@/components/arc/password-field/password-field";
 import { t } from "@/lang";
-import { Backdrop, Brand, Panel, Swap } from "@/parts/panel";
+import { Backdrop, Brand, Panel, Room, Swap } from "@/parts/panel";
 import { Sheet } from "@/parts/sheet";
-import { useAction } from "@/use";
+import { forgetAll, useAction } from "@/use";
 import styles from "./app.module.css";
 import { AccountPage } from "./pages/account";
 import { LegalPage } from "./pages/legal";
 import { RequestPage } from "./pages/request";
-import { Invite, SignIn } from "./pages/enter";
+import { Invite, Reset, SignIn } from "./pages/enter";
 import { LinksPage } from "./pages/links";
 import { SettingsPage } from "./pages/settings";
 import { Setup } from "./pages/setup";
@@ -41,6 +41,7 @@ export function App() {
         (next) => {
           const look = document.documentElement.dataset;
           look.accent = next.accent;
+          look.side = next.side;
           if (look.look !== next.theme) {
             look.look = next.theme;
             dispatchEvent(new Event("bulkshare-theme"));
@@ -57,6 +58,8 @@ export function App() {
     reload();
     return onSignedOut(reload);
   }, [reload]);
+  const who = state?.user?.id;
+  useEffect(() => forgetAll, [who]);
   const value = useMemo(() => state && { state, reload }, [state, reload]);
   return (
     <Backdrop look={state}>
@@ -86,7 +89,9 @@ export function App() {
 
 function Pages() {
   const { state } = useServer();
-  const path = usePath();
+  const wanted = usePath();
+  // The dock answers at once. A new page may take a moment to be built, and must not hold up what moves already.
+  const path = useDeferredValue(wanted);
   const sheets = useSheets();
   const tab = tabOf(path);
   // Pages lie next to each other like their buttons in the dock.
@@ -94,13 +99,15 @@ function Pages() {
   if (at !== tab) setPlace({ at: tab, way: Math.sign(tab - at) });
 
   const frame = (id: string, page: ReactNode, wide = false, dock = false) => (
-    <main className="place" data-dock={dock || undefined} data-busy={(id === "upload" && sheets > 0) || undefined} data-top={wide || undefined}>
+    <main className="place" data-dock={dock || undefined} data-busy={(id === "upload" && sheets > 0) || undefined}>
+      <Room full={!wide} />
       <Panel wide={wide} sheets={id === "upload" ? sheets : 0}>
         <Swap id={id} way={way}>
           {page}
         </Swap>
       </Panel>
-      {dock && <Dock at={tab} />}
+      {dock && <Dock at={tabOf(wanted)} />}
+      <Room full />
     </main>
   );
 
@@ -108,6 +115,7 @@ function Pages() {
   if (path.startsWith("/legal/")) return frame(path, <LegalPage which={path.endsWith("privacy") ? "privacy" : "imprint"} />, true);
   if (path.startsWith("/r/")) return frame("request", <RequestPage slug={path.split("/")[2] ?? ""} />);
   if (path === "/invite") return frame("invite", <Invite />);
+  if (path === "/reset") return frame("reset", <Reset />);
   const open = state.uploaders === "anyone" && path === "/";
   if (!state.user && !open) return frame("sign-in", <SignIn />);
   if (tab === 1) return frame("links", <LinksPage path={path} />, true, true);
@@ -173,6 +181,7 @@ function Dock({ at }: { at: number }) {
 
 /** Asks for the password whenever the server wants it before a sensitive change, then the change goes on. */
 function PasswordGate() {
+  const { state } = useServer();
   const [waiting, setWaiting] = useState<(ok: boolean) => void>();
   const [password, setPassword] = useState("");
   useEffect(
@@ -201,8 +210,8 @@ function PasswordGate() {
     if (password) confirm.run();
   };
   return (
-    <Sheet open={!!waiting} onClose={() => end(false)} title={t("confirm.title")} description={t("confirm.hint")}>
-      <form className="fields" onSubmit={submit}>
+    <Sheet open={!!waiting} onClose={() => end(false)} title={t("confirm.title")} description={t(state.has_password ? "confirm.hint" : "confirm.noPassword")}>
+      {state.has_password && <form className="fields" onSubmit={submit}>
         <PasswordField
           label={t("common.password")}
           autoComplete="current-password"
@@ -213,7 +222,7 @@ function PasswordGate() {
         <Button type="submit" loading={confirm.busy}>
           {t("confirm.button")}
         </Button>
-      </form>
+      </form>}
     </Sheet>
   );
 }

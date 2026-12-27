@@ -817,6 +817,9 @@ pub struct Search {
     /// Admins only: the shares of everybody
     #[serde(default)]
     all: bool,
+    /// Only what came through this link for receiving
+    #[serde(default)]
+    request: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -826,6 +829,8 @@ struct Listed {
     owner_name: Option<String>,
     files: i64,
     first: Option<String>,
+    /// In finished parts
+    stored: i64,
 }
 
 pub async fn list(app: S, user: User, visitor: Visitor, Query(search): Query<Search>) -> Result<Json<Value>> {
@@ -835,24 +840,29 @@ pub async fn list(app: S, user: User, visitor: Visitor, Query(search): Query<Sea
     }
     let shares: Vec<Listed> = sqlx::query_as(
         "SELECT s.*, u.name AS owner_name, (SELECT count(*) FROM files WHERE share_id = s.id AND replaced IS NULL) AS files,
-                (SELECT path FROM files WHERE share_id = s.id AND replaced IS NULL ORDER BY position LIMIT 1) AS first
+                (SELECT path FROM files WHERE share_id = s.id AND replaced IS NULL ORDER BY position LIMIT 1) AS first,
+                CASE s.status WHEN 'uploading' THEN (SELECT coalesce(sum(p.size), 0) FROM parts p JOIN files f ON f.id = p.file_id WHERE f.share_id = s.id) ELSE s.size END AS stored
          FROM shares s LEFT JOIN users u ON u.id = s.owner
          WHERE (?1 OR s.owner = ?2) AND s.deleted IS NULL AND s.offer IS NULL AND (s.status <> 'revoked' OR s.purge IS NOT NULL) AND s.created < ?3
            AND (?4 = '' OR instr(lower(s.title), ?4) OR instr(s.slug, ?4)
                 OR EXISTS (SELECT 1 FROM files WHERE share_id = s.id AND instr(lower(path), ?4)))
+           AND (?5 IS NULL OR s.request_id = ?5)
          ORDER BY s.created DESC LIMIT 100",
     )
     .bind(search.all)
     .bind(&user.id)
     .bind(search.before.unwrap_or(i64::MAX))
     .bind(search.search.trim().to_lowercase())
+    .bind(&search.request)
     .fetch_all(&app.db)
     .await?;
     let base = app.base(&visitor);
     let shares: Vec<Value> = shares
         .into_iter()
-        .map(|Listed { share, owner_name, files, first }| {
+        .map(|Listed { share, owner_name, files, first, stored }| {
+            let writing: u64 = app.hub.progress(&share.id).0.values().sum();
             json!({
+                "received": (stored + writing as i64).min(share.size),
                 "id": share.id, "url": format!("{base}/s/{}", share.slug), "status": share.status, "title": share.title,
                 "sender": share.sender, "owner": owner_name, "files": files, "first": first, "size": share.size,
                 "password": share.password.is_some(), "purge": share.purge, "received_files": share.request_id.is_some(), "created": share.created, "expires": share.expires, "downloads": share.downloads,

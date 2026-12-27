@@ -9,6 +9,7 @@ use crate::limit::Limits;
 use crate::log::{Category, Entry};
 use crate::passkeys::Pending;
 use crate::settings::Settings;
+use crate::signin::Travellers;
 use crate::web::Visitor;
 use bs_client::Http;
 use ipnet::IpNet;
@@ -16,6 +17,7 @@ use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::time::Instant;
 use tokio::sync::{Notify, broadcast};
 use tokio_util::sync::CancellationToken;
 
@@ -33,6 +35,9 @@ pub struct App {
     pub live_log: broadcast::Sender<Entry>,
     /// Printed in the container log until an admin exists
     pub setup_code: Mutex<Option<String>>,
+    /// For an admin who cannot sign in any more. Printed in the container log, like the first one.
+    pub reset_code: Mutex<Option<(String, Instant)>>,
+    pub travellers: Travellers,
     pub pending: Pending,
     /// Only one new share at a time, so two cannot take the same free space.
     pub reserving: tokio::sync::Mutex<()>,
@@ -91,6 +96,8 @@ impl App {
             devices: Presence::default(),
             live_log: broadcast::channel(256).0,
             setup_code: Mutex::new(None),
+            reset_code: Mutex::new(None),
+            travellers: Travellers::default(),
             pending: Pending::default(),
             reserving: tokio::sync::Mutex::new(()),
             tidy: Notify::new(),

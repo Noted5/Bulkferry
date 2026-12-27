@@ -492,6 +492,33 @@ pub async fn remove(app: S, Admin(admin): Admin, visitor: Visitor, Path(id): Pat
     Ok(Json(json!({ "ok": true })))
 }
 
+/// For somebody who has lost the password, the passkey or the phone. The admin never learns the new password.
+/// Until the link is used, the old ways to sign in go on working.
+pub async fn reset(app: S, Admin(admin): Admin, visitor: Visitor, Path(id): Path<String>) -> Result<Json<Value>> {
+    admin.confirmed()?;
+    let name: Option<String> = sqlx::query_scalar("SELECT name FROM users WHERE id = ? AND active")
+        .bind(&id)
+        .fetch_optional(&app.db)
+        .await?;
+    let name = name.ok_or_else(Fail::not_found)?;
+    let (token, expires) = (crypt::token("bsr_"), now_ms() + DAY);
+    let mut tx = db::write(&app.db).await?;
+    sqlx::query("DELETE FROM resets WHERE user_id = ?")
+        .bind(&id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("INSERT INTO resets (hash, user_id, expires) VALUES (?, ?, ?)")
+        .bind(crypt::fingerprint(&token))
+        .bind(&id)
+        .bind(expires)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    app.audit(&admin, &visitor, "user.reset", &name, "").await?;
+    let url = format!("{}/reset#{token}", app.base(&visitor));
+    Ok(Json(json!({ "url": url, "expires": expires })))
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Invite {

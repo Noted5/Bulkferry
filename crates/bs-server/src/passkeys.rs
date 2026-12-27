@@ -31,6 +31,8 @@ pub struct Pending(Mutex<HashMap<String, (Instant, String, Question)>>);
 enum Question {
     New(PasskeyRegistration),
     SignIn(PasskeyAuthentication),
+    /// The browser shows all passkeys that it has for this server.
+    Anybody(DiscoverableAuthentication),
 }
 
 impl Pending {
@@ -109,14 +111,29 @@ pub async fn begin_new(app: S, user: User, visitor: Visitor) -> Result<Json<Valu
         .iter()
         .map(|(_, key)| key.cred_id().clone())
         .collect();
-    // The browser needs a number for the account that says nothing about it.
-    let number = blake3::hash(user.id.as_bytes());
-    let number = Uuid::from_slice(&number.as_bytes()[..16]).expect("16 bytes");
     let (options, state) = party
-        .start_passkey_registration(number, &user.name, &user.name, Some(known))
+        .start_passkey_registration(number(&user.id), &user.name, &user.name, Some(known))
         .map_err(refused)?;
     let id = app.pending.ask(&user.id, Question::New(state))?;
+    let mut options = json!(options);
+    // The device has to keep the passkey together with the account. Otherwise it could not offer it without a name.
+    let choice = &mut options["publicKey"]["authenticatorSelection"];
+    choice["residentKey"] = "required".into();
+    choice["requireResidentKey"] = true.into();
     Ok(Json(json!({ "id": id, "options": options })))
+}
+
+/// The browser needs a number for the account that says nothing about it.
+fn number(user: &str) -> Uuid {
+    Uuid::from_slice(&blake3::hash(user.as_bytes()).as_bytes()[..16]).expect("16 bytes")
+}
+
+/// The account that belongs to such a number
+async fn whose(app: &App, wanted: Uuid) -> Result<Option<String>> {
+    let users: Vec<String> = sqlx::query_scalar("SELECT DISTINCT user_id FROM passkeys")
+        .fetch_all(&app.db)
+        .await?;
+    Ok(users.into_iter().find(|user| number(user) == wanted))
 }
 
 #[derive(Deserialize)]
@@ -181,27 +198,29 @@ pub async fn remove(app: S, user: User, visitor: Visitor, Path(id): Path<String>
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Name {
+    /// Only for devices that keep no list of their passkeys. Usually, the browser knows the account itself.
+    #[serde(default)]
     name: String,
 }
 
 pub async fn begin_sign_in(app: S, visitor: Visitor, In(Name { name }): In<Name>) -> Result<Json<Value>> {
     let party = relying_party(&app, &visitor)?;
-    app.limits.count(limit::LOGIN, &limit::who(visitor.ip))?;
+    app.limits.count(limit::PASSKEY, &limit::who(visitor.ip))?;
     let user: Option<String> = sqlx::query_scalar("SELECT id FROM users WHERE name = ? AND active")
         .bind(name.trim())
         .fetch_optional(&app.db)
         .await?;
     let user = user.unwrap_or_default();
     let keys: Vec<Passkey> = load(&app, &user).await?.into_iter().map(|(_, key)| key).collect();
-    if keys.is_empty() {
-        return Err(Fail::new(
-            StatusCode::NOT_FOUND,
-            "no_passkey",
-            "There is no passkey for this name. Sign in with the password",
-        ));
-    }
-    let (options, state) = party.start_passkey_authentication(&keys).map_err(refused)?;
-    let id = app.pending.ask(&user, Question::SignIn(state))?;
+    // A name without a passkey is no reason to stop. It may only be mistyped.
+    let (options, question) = if keys.is_empty() {
+        let (options, state) = party.start_discoverable_authentication().map_err(refused)?;
+        (options, Question::Anybody(state))
+    } else {
+        let (options, state) = party.start_passkey_authentication(&keys).map_err(refused)?;
+        (options, Question::SignIn(state))
+    };
+    let id = app.pending.ask(&user, question)?;
     Ok(Json(json!({ "id": id, "options": options })))
 }
 
@@ -214,10 +233,31 @@ pub struct Answer {
 
 pub async fn finish_sign_in(app: S, visitor: Visitor, In(answer): In<Answer>) -> Result<Response> {
     let party = relying_party(&app, &visitor)?;
-    let (user, Question::SignIn(state)) = app.pending.take(&answer.id)? else {
-        return Err(Fail::invalid("This took too long. Try again"));
+    let unknown = || {
+        Fail::new(
+            StatusCode::NOT_FOUND,
+            "unknown_passkey",
+            "This server does not know this passkey. Perhaps it was removed. Sign in with your password",
+        )
     };
-    let result = match party.finish_passkey_authentication(&answer.credential, &state) {
+    let (user, result) = match app.pending.take(&answer.id)? {
+        (user, Question::SignIn(state)) => {
+            let result = party.finish_passkey_authentication(&answer.credential, &state);
+            (user, result)
+        }
+        (_, Question::Anybody(state)) => {
+            let (wanted, id) = party
+                .identify_discoverable_authentication(&answer.credential)
+                .map_err(|_| unknown())?;
+            let user = whose(&app, wanted).await?.ok_or_else(unknown)?;
+            let mut keys = load(&app, &user).await?.into_iter().map(|(_, key)| key);
+            let key = keys.find(|key| key.cred_id().as_slice() == id).ok_or_else(unknown)?;
+            let result = party.finish_discoverable_authentication_v2(&answer.credential, state, &key);
+            (user, result)
+        }
+        _ => return Err(Fail::invalid("This took too long. Try again")),
+    };
+    let result = match result {
         Ok(result) => result,
         Err(e) => {
             app.log(Category::Auth, "A passkey was refused")

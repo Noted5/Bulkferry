@@ -12,14 +12,14 @@ import SegmentedControl from "@/components/arc/segmented-control/segmented-contr
 import { Skeleton } from "@/components/arc/skeleton/skeleton";
 import { bytes, count, date, t } from "@/lang";
 import { Swap } from "@/parts/panel";
-import { useAction, useDelayed, useLoad } from "@/use";
+import { useAction, useAgain, useDelayed, useLoad } from "@/use";
 import { go, link } from "~/router";
 import { useServer } from "~/state";
 import { LinkPage } from "./link";
 import styles from "./links.module.css";
-import { Requests } from "./requests";
+import { RequestedPage, Requests } from "./requests";
 
-type Listed = {
+export type Listed = {
   id: string;
   url: string;
   status: Status;
@@ -29,6 +29,8 @@ type Listed = {
   owner: string | null;
   files: number;
   size: number;
+  /** Of an upload that is still running */
+  received: number;
   password: boolean;
   created: number;
   expires: number | null;
@@ -50,11 +52,15 @@ function nameOf(link: Listed): string {
 export function LinksPage({ path }: { path: string }) {
   const id = path.split("/")[2];
   const requests = id === "requests";
+  const request = requests ? path.split("/")[3] : undefined;
+  const page = request ?? (requests ? undefined : id);
   return (
     <div className={styles.flush}>
-      <Swap id={id && !requests ? id : "lists"} way={id && !requests ? 1 : -1}>
-        {id && !requests ? (
-          <LinkPage id={id} />
+      <Swap id={page ?? "lists"} way={page ? 1 : -1}>
+        {request ? (
+          <RequestedPage id={request} />
+        ) : page ? (
+          <LinkPage id={page} />
         ) : (
           <>
             <div className="head">
@@ -80,7 +86,8 @@ function List() {
   const [all, setAll] = useState(false);
   const query = useDelayed(search.trim(), 250);
   const path = `/shares?search=${encodeURIComponent(query)}&all=${all}`;
-  const links = useLoad<{ shares: Listed[] }>(path);
+  const links = useLoad<{ shares: Listed[] }>(path, true);
+  useAgain(links.reload, !!links.data?.shares.some((one) => one.status === "uploading"));
   const list = links.data?.shares ?? [];
   const more = useAction(async () => {
     const next = await get<{ shares: Listed[] }>(`${path}&before=${list[list.length - 1].created}`);
@@ -114,29 +121,7 @@ function List() {
         ) : (
           <ul className="group" aria-busy={links.loading}>
             {list.map((one) => (
-              <li key={one.id} className={styles.row}>
-                <a className={styles.open} {...link(`/links/${one.id}`)}>
-                  <span className={`cut ${styles.name}`}>{nameOf(one)}</span>
-                  <span className={`quiet small numbers ${styles.facts}`}>
-                    <Facts link={one} owner={all} />
-                  </span>
-                </a>
-                {one.password && (
-                  <span className="quiet" title={t("links.locked")}>
-                    <Icon icon={LockPasswordIcon} />
-                    <span className="hidden">{t("links.locked")}</span>
-                  </span>
-                )}
-                {one.received_files && one.status === "ready" && <Badge tone="info">{t("links.received")}</Badge>}
-                {one.status !== "ready" && <Badge tone={TONES[one.status]}>{t(`links.status.${one.status as "uploading"}`)}</Badge>}
-                {one.status === "revoked" ? (
-                  <span className={styles.arrow}>
-                    <Icon icon={ArrowRight01Icon} />
-                  </span>
-                ) : (
-                  <CopyButton iconOnly variant="plain" value={one.url} label={t("links.copy")} />
-                )}
-              </li>
+              <Entry key={one.id} one={one} owner={all} />
             ))}
           </ul>
         ))}
@@ -149,10 +134,40 @@ function List() {
   );
 }
 
-function Facts({ link: one, owner }: { link: Listed; owner: boolean }) {
+/** One link, or one upload that somebody sent. A click opens what is in it. */
+export function Entry({ one, owner = false, title }: { one: Listed; owner?: boolean; title?: string }) {
+  return (
+    <li className={styles.row}>
+      <a className={styles.open} {...link(`/links/${one.id}`)}>
+        <span className={`cut ${styles.name}`}>{title ?? nameOf(one)}</span>
+        <span className={`quiet small numbers ${styles.facts}`}>
+          <Facts link={one} owner={owner} sender={!title} />
+        </span>
+      </a>
+      {one.password && (
+        <span className="quiet" title={t("links.locked")}>
+          <Icon icon={LockPasswordIcon} />
+          <span className="hidden">{t("links.locked")}</span>
+        </span>
+      )}
+      {one.received_files && one.status === "ready" && <Badge tone="info">{t("links.received")}</Badge>}
+      {one.status !== "ready" && <Badge tone={TONES[one.status]}>{t(`links.status.${one.status as "uploading"}`)}</Badge>}
+      {one.status === "revoked" ? (
+        <span className={styles.arrow}>
+          <Icon icon={ArrowRight01Icon} />
+        </span>
+      ) : (
+        <CopyButton iconOnly variant="plain" value={one.url} label={t("links.copy")} />
+      )}
+    </li>
+  );
+}
+
+function Facts({ link: one, owner, sender }: { link: Listed; owner: boolean; sender: boolean }) {
   const facts: ReactNode[] = [t("users.uses", { links: count("files", one.files), size: bytes(one.size) })];
-  if (one.received_files) facts.push(t("share.from", { name: one.sender }));
-  else facts.push(count("downloads", one.downloads));
+  if (one.status === "uploading") facts.push(t("links.arrived", { percent: one.size ? Math.floor((one.received / one.size) * 100) : 0 }));
+  if (one.received_files && sender) facts.push(t("share.from", { name: one.sender }));
+  else if (!one.received_files || one.status === "ready") facts.push(count("downloads", one.downloads));
   if (one.status === "ready") facts.push(one.expires ? t("links.until", { date: date(one.expires) }) : t("links.forever"));
   if (owner && one.owner) facts.push(t("links.by", { name: one.owner }));
   return facts.map((fact, i) => <span key={i}>{fact}</span>);

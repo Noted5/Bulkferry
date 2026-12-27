@@ -68,12 +68,15 @@ pub async fn overview(app: S, user: User) -> Result<Json<Value>> {
     Ok(Json(json!({
         "name": user.name, "role": user.role, "used": used, "storage_limit": user.storage_limit,
         "authenticator": authenticator, "recovery_codes": codes, "passkeys": passkeys, "keys": keys,
+        "services": crate::signin::own(&app, &user.id).await?,
     })))
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NewPassword {
+    /// Not needed as long as there is no password
+    #[serde(default)]
     old: String,
     new: String,
 }
@@ -82,7 +85,15 @@ pub struct NewPassword {
 pub async fn password(app: S, user: User, visitor: Visitor, In(change): In<NewPassword>) -> Result<Json<Value>> {
     visitor.needs_https()?;
     let session = user.session()?;
-    session::check_own_password(&app, &user, &visitor, &change.old).await?;
+    let has_one: bool = sqlx::query_scalar("SELECT password <> '' FROM users WHERE id = ?")
+        .bind(&user.id)
+        .fetch_one(&app.db)
+        .await?;
+    if has_one {
+        session::check_own_password(&app, &user, &visitor, &change.old).await?;
+    } else {
+        user.confirmed()?;
+    }
     users::check_new_password(&change.new)?;
     let hash = crypt::hash_password(&change.new).await;
     let mut tx = db::write(&app.db).await?;

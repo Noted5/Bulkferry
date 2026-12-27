@@ -1,5 +1,5 @@
-import { ArrowLeft01Icon, Delete02Icon } from "@hugeicons/core-free-icons";
-import { useEffect, useId, useState } from "react";
+import { ArrowLeft01Icon, Delete02Icon, Download04Icon } from "@hugeicons/core-free-icons";
+import { lazy, Suspense, useEffect, useId, useState } from "react";
 import { api, ApiError, explain, type OwnShare } from "@/api";
 import { Alert } from "@/components/arc/alert/alert";
 import { Button } from "@/components/arc/button/button";
@@ -7,14 +7,15 @@ import { ConfirmMorph } from "@/components/arc/confirm-morph/confirm-morph";
 import { Input } from "@/components/arc/input/input";
 import { Icon } from "@/components/arc/lib/icons";
 import { PasswordField } from "@/components/arc/password-field/password-field";
+import { Progress } from "@/components/arc/progress/progress";
 import SegmentedControl from "@/components/arc/segmented-control/segmented-control";
 import { Select } from "@/components/arc/select/select";
 import { Skeleton } from "@/components/arc/skeleton/skeleton";
 import { Switch } from "@/components/arc/switch/switch";
 import { Textarea } from "@/components/arc/textarea/textarea";
-import { bytes, count, date, span, t } from "@/lang";
+import { bytes, count, date, duration, span, t } from "@/lang";
 import { FileList } from "@/parts/file-list";
-import { useAction, useLoad } from "@/use";
+import { useAction, useAgain, useLoad } from "@/use";
 import { DAY, HOUR, Row, smallest } from "~/parts";
 import { go, link } from "~/router";
 import { useServer } from "~/state";
@@ -23,12 +24,17 @@ import { addTo, clear, useUpload } from "~/upload/store";
 import styles from "./links.module.css";
 import { Choose, Failed, LinkBox, Sending, useDrop } from "./upload";
 
+/** Loaded with the first look at a file */
+const Viewer = lazy(() => import("~/share/viewer"));
+
 const nameOf = (share: OwnShare) => share.title || share.files[0]?.path.split("/")[0] || t("links.title");
 
 /** Everything about one link. What changes files works at once, texts and options are saved together. */
 export function LinkPage({ id }: { id: string }) {
   const loaded = useLoad<OwnShare>(`/shares/${id}/details`);
   const share = loaded.data;
+  const running = share?.status === "uploading" || share?.status === "stalled";
+  useAgain(loaded.reload, running);
   return (
     <>
       <header className={styles.title}>
@@ -80,6 +86,13 @@ function Live({ share, onChange, reload }: { share: OwnShare; onChange: (share: 
   return (
     <div className="sections">
       <div className="section">
+        {share.received_files && (
+          <div className="lines">
+            <p>{t("share.sentFiles", { name: share.sender, files: count("files", share.files.length) })}</p>
+            {share.message && <p className="quiet wrap">{share.message}</p>}
+          </div>
+        )}
+        {share.status !== "ready" && <Arriving share={share} />}
         <LinkBox url={share.url} />
         <p className="quiet small numbers">
           {t("share.summary", { files: count("files", share.files.length), size: bytes(share.size) })}, {count("downloads", share.downloads)}
@@ -112,6 +125,21 @@ function Live({ share, onChange, reload }: { share: OwnShare; onChange: (share: 
   );
 }
 
+/** How far an upload is that somebody else sends, or this account from another device */
+function Arriving({ share }: { share: OwnShare }) {
+  const received = share.received ?? 0;
+  const stalled = share.status === "stalled";
+  const facts = [t("share.progress", { done: bytes(received), total: bytes(share.size) })];
+  if (!stalled && share.speed) facts.push(t("share.speed", { speed: bytes(share.speed) }));
+  if (!stalled && share.seconds_left != null) facts.push(t("upload.left", { time: duration(share.seconds_left * 1000) }));
+  return (
+    <div className="lines">
+      <Progress label={t(stalled ? "share.stalled" : "links.status.uploading")} value={share.size ? (received / share.size) * 100 : 0} showValue />
+      <p className="quiet small numbers">{facts.join(", ")}</p>
+    </div>
+  );
+}
+
 function Files({ share, onChange, reload }: { share: OwnShare; onChange: (share: OwnShare) => void; reload: () => void }) {
   const upload = useUpload();
   const mine = upload?.id === share.id && upload.kind === "add" ? upload : undefined;
@@ -131,6 +159,11 @@ function Files({ share, onChange, reload }: { share: OwnShare; onChange: (share:
   const over = useDrop(take);
   const change = useAction(async (method: string, path: string) => onChange(await api<OwnShare>(method, `/shares/${share.id}/files/${path}`)));
   const items = share.files.map((file) => ({ ...file, key: file.id }));
+  // The page of the link shows and loads files. With a password, it asks for that first.
+  const slug = share.url.split("/").pop() ?? "";
+  const free = !share.password && !share.as_zip;
+  const lookable = free ? share.files.filter((file) => file.view && !file.held_back) : [];
+  const [open, setOpen] = useState<string>();
   return (
     <section className="section" aria-labelledby="files">
       <div className="head">
@@ -144,14 +177,33 @@ function Files({ share, onChange, reload }: { share: OwnShare; onChange: (share:
       {!!(more.error || change.error) && <Alert tone="danger" title={explain(more.error ?? change.error)} />}
       <FileList
         items={items}
-        end={(file, name) =>
-          share.files.length > 1 ? (
-            <Button variant="ghost" iconOnly aria-label={t("links.fileRemove", { name })} disabled={change.busy} onClick={() => change.run("DELETE", file.id)}>
-              <Icon icon={Delete02Icon} />
-            </Button>
-          ) : null
-        }
+        look={(file) => (lookable.some((one) => one.id === file.id) ? () => setOpen(file.id) : undefined)}
+        end={(file, name) => (
+          <>
+            {free && !file.held_back && (
+              <a className={styles.get} href={`/s/${slug}/file/${file.id}`} download aria-label={t("share.downloadFile", { name })}>
+                <Icon icon={Download04Icon} />
+              </a>
+            )}
+            {share.files.length > 1 && (
+              <Button variant="ghost" iconOnly aria-label={t("links.fileRemove", { name })} disabled={change.busy} onClick={() => change.run("DELETE", file.id)}>
+                <Icon icon={Delete02Icon} />
+              </Button>
+            )}
+          </>
+        )}
       />
+      {!share.password && share.files.length > 1 && (
+        <Button variant="secondary" onClick={() => location.assign(`/s/${slug}/zip`)}>
+          <Icon icon={Download04Icon} />
+          {t("share.downloadAll")}
+        </Button>
+      )}
+      {open && (
+        <Suspense>
+          <Viewer slug={slug} files={lookable} start={open} onClose={() => setOpen(undefined)} />
+        </Suspense>
+      )}
       {share.old.length > 0 && (
         <>
           <div className="lines">

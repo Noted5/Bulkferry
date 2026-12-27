@@ -97,11 +97,24 @@ curl -H "Authorization: Bearer bsk_..." --data-binary @photo.jpg "https://share.
 
 Use this for small files. Large ones go on after a break only on the website and in the app.
 
+## Sign in with Google, Discord and others
+
+Optional. You register your server at the service once, and the website guides you: **Settings, Sign-in services, Add service**. It needs your public address with `https://`.
+
+1. Copy the **return address** from the website.
+2. At the service, create a client and enter the return address there:
+   - **Google:** [Clients](https://console.developers.google.com/auth/clients), type "Web application", field "Authorized redirect URIs"
+   - **Discord:** [Applications](https://discord.com/developers/applications), then OAuth2, Redirects
+   - **Others:** every service that speaks OpenID Connect, such as Pocket ID, Authentik, Keycloak or GitLab
+3. Copy the client ID and the client secret back to the website.
+
+Everybody then connects the service once under **Account**. If new people should get an account by signing in, switch that on for the service. Names and passwords go on working.
+
 ## When something breaks
 
 **Settings, Health** shows problems with the disk, the way from the internet, the certificate and DuckDNS, with the likely reasons. A dot on **Settings** tells you to look there. It also shows how fast visitors can download, once somebody did.
 
-**Settings, Messages** sends the same warnings to Discord, Slack, ntfy, Gotify or a program of your own. If you like, also when a link is ready, when somebody sent you files, or when a new version is out. Messages never contain passwords, links or names of files.
+**Settings, Messages** sends the same warnings to Discord, Telegram, Slack, ntfy, Gotify or a program of your own. If you like, also when a link is ready, when somebody sent you files, or when a new version is out. Messages never contain passwords, links or names of files.
 
 For a service in your own network, switch on **Runs in my home network**. Otherwise the server refuses such addresses.
 
@@ -122,9 +135,11 @@ Run these in the `docker` folder.
 
 | | Command |
 | --- | --- |
-| Lost admin password or second step | `docker compose exec bulkshare /bulkshare-server reset-admin` |
+| Cannot sign in as an admin | Choose **I cannot sign in** on the website. A code then stands at the end of the log: `docker compose logs bulkshare` |
+| The same, without the website | `docker compose exec bulkshare /bulkshare-server reset-admin` |
 | Save settings, accounts and records | `docker compose exec bulkshare /bulkshare-server backup /data/today.backup` |
 | Bring them back | `docker compose exec bulkshare /bulkshare-server restore /data/today.backup`, then `docker compose restart` |
+| Somebody else cannot sign in | On the website: **Settings, People, Change, Make link** |
 | Is it working? | `docker compose ps` shows `healthy` |
 
 A backup is encrypted with a passphrase that you choose. **It does not contain the uploaded files.** Without the passphrase, nobody can open it. Copy it to another computer, because in the data folder it would be lost together with the data.

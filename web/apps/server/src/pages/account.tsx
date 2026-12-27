@@ -31,6 +31,7 @@ type Overview = {
   authenticator: boolean;
   recovery_codes: number;
   passkeys: { id: string; name: string; created: number; used: number | null }[];
+  services: { id: string; name: string; known_as: string | null }[];
   keys: { id: string; name: string; scopes: string[]; created: number; used: number | null; expires: number | null }[];
 };
 
@@ -57,7 +58,9 @@ function RemoveButton({ name, path, onDone }: { name?: string; path: string; onD
 
 export function AccountPage() {
   const { state, reload } = useServer();
-  const account = useLoad<Overview>("/account");
+  const account = useLoad<Overview>("/account", true);
+  const [problem] = useState(state.problem);
+  const connect = useAction(async (id: string) => location.assign((await api<{ go: string }>("POST", `/account/services/${id}`)).go));
   const [open, setOpen] = useState<Open>();
   const close = () => setOpen(undefined);
   const signOut = useAction(async () => {
@@ -85,7 +88,8 @@ export function AccountPage() {
           {t("account.signOut")}
         </Button>
       </div>
-      {!!account.error && <Alert tone="danger" title={explain(account.error)} />}
+      {!!(account.error || connect.error) && <Alert tone="danger" title={explain(account.error ?? connect.error)} />}
+      {problem && <Alert tone="warning" title={problem} />}
       {!data ? (
         <Skeleton label={t("common.loading")} lines={8} />
       ) : (
@@ -102,9 +106,9 @@ export function AccountPage() {
           <section className="section" aria-labelledby="security">
             <h2 id="security">{t("account.security")}</h2>
             <div className="group">
-              <Row title={t("account.password")} hint={t("account.passwordHint")}>
+              <Row title={t("account.password")} hint={t(state.has_password ? "account.passwordHint" : "account.passwordNone")}>
                 <Button variant="secondary" size="sm" onClick={() => setOpen("password")}>
-                  {t("account.passwordChange")}
+                  {t(state.has_password ? "account.passwordChange" : "account.passwordSet")}
                 </Button>
               </Row>
               <Row title={t("account.authenticator")} hint={t(data.authenticator ? "account.authenticatorOn" : "account.authenticatorOff")}>
@@ -124,8 +128,22 @@ export function AccountPage() {
                 )}
               </Row>
               {data.passkeys.map((key) => (
-                <Row key={key.id} title={key.name} hint={used(key.used)}>
+                <Row key={key.id} title={key.name} hint={key.used ? used(key.used) : t("account.passkeyUnused")}>
                   <RemoveButton name={key.name} path={`/account/passkeys/${key.id}`} onDone={account.reload} />
+                </Row>
+              ))}
+              {data.services.map((one) => (
+                <Row key={one.id} title={one.name} hint={one.known_as ? t("account.serviceAs", { name: one.known_as }) : t("account.serviceNot")}>
+                  {one.known_as ? (
+                    <RemoveButton name={one.name} path={`/account/services/${one.id}`} onDone={account.reload} />
+                  ) : (
+                    state.services.length > 0 && (
+                      <Button variant="secondary" size="sm" loading={connect.busy} onClick={() => connect.run(one.id)}>
+                        {t("account.serviceConnect")}
+                        <span className="hidden"> {one.name}</span>
+                      </Button>
+                    )
+                  )}
                 </Row>
               ))}
               {(data.authenticator || data.passkeys.length > 0) && (
@@ -184,15 +202,16 @@ export function AccountPage() {
 }
 
 function Theme() {
-  const [theme, setTheme] = useState(() => localStorage.getItem("bulkshare.theme") ?? "system");
+  const { state } = useServer();
+  // Without a choice of their own, people see what the admin chose for everybody.
+  const [theme, setTheme] = useState(() => localStorage.getItem("bulkshare.theme") ?? state.theme);
   return (
     <SegmentedControl
       label={t("account.theme")}
       value={theme}
       onValueChange={(value) => {
         setTheme(value);
-        if (value === "system") localStorage.removeItem("bulkshare.theme");
-        else localStorage.setItem("bulkshare.theme", value);
+        localStorage.setItem("bulkshare.theme", value);
         dispatchEvent(new Event("bulkshare-theme"));
       }}
       options={(["system", "light", "dark"] as const).map((value) => ({ value, label: t(`account.theme.${value}`) }))}
@@ -201,10 +220,12 @@ function Theme() {
 }
 
 function ChangePassword({ onDone }: { onDone: () => void }) {
+  const { state, reload } = useServer();
   const [old, setOld] = useState("");
   const [next, setNext] = useState("");
   const save = useAction(async () => {
     await api("PUT", "/account/password", { old, new: next });
+    await reload();
     onDone();
   });
   return (
@@ -215,10 +236,10 @@ function ChangePassword({ onDone }: { onDone: () => void }) {
         save.run();
       }}
     >
-      <PasswordField label={t("account.passwordOld")} autoComplete="current-password" value={old} onChange={(event) => setOld(event.target.value)} />
+      {state.has_password && <PasswordField label={t("account.passwordOld")} autoComplete="current-password" value={old} onChange={(event) => setOld(event.target.value)} />}
       <NewPassword label={t("password.new")} value={next} onChange={setNext} />
       {!!save.error && <Alert tone="danger" title={explain(save.error)} />}
-      <Button type="submit" loading={save.busy} disabled={!old || !longEnough(next)}>
+      <Button type="submit" loading={save.busy} disabled={(state.has_password && !old) || !longEnough(next)}>
         {t("account.passwordChange")}
       </Button>
     </form>
@@ -265,8 +286,22 @@ function AddAuthenticator({ onDone }: { onDone: (added: Added) => void }) {
   );
 }
 
+/** A good guess, so that nobody has to think about it */
+function thisDevice(): string {
+  const about = navigator.userAgent;
+  const known = [
+    [/iPhone/, "iPhone"],
+    [/iPad/, "iPad"],
+    [/Android/, "Android"],
+    [/Windows/, "Windows"],
+    [/Mac/, "Mac"],
+    [/Linux/, "Linux"],
+  ] as const;
+  return known.find(([sign]) => sign.test(about))?.[1] ?? "";
+}
+
 function AddPasskey({ onDone }: { onDone: (added: Added) => void }) {
-  const [name, setName] = useState("");
+  const [name, setName] = useState(thisDevice);
   const add = useAction(async () => onDone(await addPasskey(name)));
   return (
     <form
@@ -276,7 +311,8 @@ function AddPasskey({ onDone }: { onDone: (added: Added) => void }) {
         add.run();
       }}
     >
-      <Input label={t("account.passkeyName")} maxLength={40} value={name} onChange={(event) => setName(event.target.value)} />
+      {/* Not a name for signing in. Some password managers would save it as one. */}
+      <Input label={t("account.passkeyName")} maxLength={40} autoComplete="off" value={name} onChange={(event) => setName(event.target.value)} />
       {!!add.error && <Alert tone="danger" title={explain(add.error)} />}
       <Button type="submit" loading={add.busy} disabled={!name.trim()}>
         {t("account.passkeyAdd")}

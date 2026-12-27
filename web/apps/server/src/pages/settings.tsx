@@ -3,6 +3,7 @@ import {
   ArrowLeft01Icon,
   Analytics01Icon as ChartIcon,
   LegalDocument01Icon as LegalIcon,
+  Login01Icon,
   Notification01Icon,
   ArrowRight01Icon,
   CloudUploadIcon,
@@ -42,6 +43,7 @@ import { useServer } from "~/state";
 import { BackupSection } from "./backup";
 import { ChannelsSection } from "./channels";
 import { CheckNow, HealthSection } from "./health";
+import { ServicesSection } from "./services";
 import { StatisticsSection } from "./statistics";
 import { LogSection } from "./logs";
 import styles from "./settings.module.css";
@@ -51,6 +53,9 @@ export type Settings = {
   name: string;
   accent: string;
   theme: "system" | "light" | "dark";
+  side: "left" | "center" | "right";
+  note: string;
+  show_note: boolean;
   slideshow: number;
   imprint: string;
   privacy: string;
@@ -83,6 +88,7 @@ const SECTIONS = [
   { id: "network", icon: Globe02Icon, page: Network },
   { id: "security", icon: Shield01Icon, page: Security },
   { id: "users", icon: UserMultipleIcon, page: UsersSection },
+  { id: "services", icon: Login01Icon, page: ServicesSection },
   { id: "logs", icon: LeftToRightListBulletIcon, page: LogSection },
   { id: "backup", icon: Archive03Icon, page: BackupSection },
   { id: "legal", icon: LegalIcon, page: Legal },
@@ -139,7 +145,7 @@ type Edit = { value: Settings; set: (some: Partial<Settings>) => void; locked: s
 /** Loads the settings, lets a section change some of them, and saves on request. */
 function Editor({ children }: { children: (edit: Edit) => ReactNode }) {
   const { reload } = useServer();
-  const loaded = useLoad<Loaded>("/admin/settings");
+  const loaded = useLoad<Loaded>("/admin/settings", true);
   const [changes, setChanges] = useState<Partial<Settings>>({});
   const save = useAction(async () => {
     loaded.set(await api<Loaded>("PUT", "/admin/settings", { ...loaded.data?.settings, ...changes }));
@@ -180,12 +186,18 @@ const ACCENTS = ["neutral", "violet", "blue", "green", "amber", "orange", "coral
 
 function Appearance() {
   const { state } = useServer();
-  // Shows a colour at once, and takes it back if it is not saved.
+  const noted = useId();
+  // Shows a colour and a place at once, and takes them back if they are not saved.
+  const saved = useRef(state);
+  useEffect(() => {
+    saved.current = state;
+  }, [state]);
   useEffect(
     () => () => {
-      document.documentElement.dataset.accent = state.accent;
+      document.documentElement.dataset.accent = saved.current.accent;
+      document.documentElement.dataset.side = saved.current.side;
     },
-    [state.accent],
+    [],
   );
   return (
     <div className="sections">
@@ -222,6 +234,28 @@ function Appearance() {
               />
               <span className="quiet small">{t("settings.themeHint")}</span>
             </div>
+            <div className="lines">
+              <span className={styles.name}>{t("settings.side")}</span>
+              <SegmentedControl
+                fullWidth
+                label={t("settings.side")}
+                value={value.side}
+                onValueChange={(side) => {
+                  document.documentElement.dataset.side = side;
+                  set({ side: side as Settings["side"] });
+                }}
+                options={(["left", "center", "right"] as const).map((side) => ({ value: side, label: t(`settings.side.${side}`) }))}
+              />
+              <span className="quiet small">{t("settings.sideHint")}</span>
+            </div>
+            <div className="group">
+              <Row title={t("settings.note")} hint={t("settings.noteHint")} id={noted}>
+                <Switch aria-labelledby={noted} checked={value.show_note} onCheckedChange={(on) => set({ show_note: on })} />
+              </Row>
+            </div>
+            {value.show_note && (
+              <Textarea label={t("settings.noteText")} description={t("settings.noteEmpty")} rows={2} maxLength={300} value={value.note} onChange={(event) => set({ note: event.target.value })} />
+            )}
             {state.backgrounds.length > 1 && (
               <Select
                 label={t("settings.slideshow")}

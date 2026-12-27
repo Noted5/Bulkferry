@@ -75,6 +75,7 @@ fn document(app: &App, page: &Page, status: StatusCode, card: &str) -> Response 
     let html = String::from_utf8_lossy(page.plain)
         .replace("__NONCE__", &nonce)
         .replace("__THEME__", &name(json!(settings.theme)))
+        .replace("__SIDE__", &name(json!(settings.side)))
         .replace("__ACCENT__", &name(json!(settings.accent)))
         .replace("<!--card-->", card);
     Response::builder()
@@ -192,7 +193,7 @@ pub async fn other(app: S, method: Method, uri: Uri, headers: HeaderMap) -> Resu
     }
     let known = matches!(
         first,
-        "" | "links" | "account" | "settings" | "setup" | "invite" | "legal"
+        "" | "links" | "account" | "settings" | "setup" | "invite" | "reset" | "legal"
     );
     Ok(page(
         &app,

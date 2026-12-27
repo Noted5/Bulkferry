@@ -22,6 +22,7 @@ mod requests;
 pub mod session;
 mod settings;
 mod shares;
+mod signin;
 mod simple;
 mod stats;
 mod tidy;
@@ -62,6 +63,10 @@ fn router(app: Arc<App>) -> Router {
             get(session::state).post(session::login).delete(session::logout),
         )
         .route("/session/confirm", post(session::confirm))
+        .route("/session/forgot", post(session::forgot).put(session::with_code))
+        .route("/session/reset", put(session::with_link))
+        .route("/session/with/{id}", get(signin::begin))
+        .route("/session/with/{id}/back", get(signin::finish))
         .route(
             "/session/passkey",
             post(passkeys::begin_sign_in).put(passkeys::finish_sign_in),
@@ -95,6 +100,10 @@ fn router(app: Arc<App>) -> Router {
         .route("/account/recovery-codes", post(account::new_recovery_codes))
         .route("/account/passkeys", post(passkeys::begin_new).put(passkeys::finish_new))
         .route("/account/passkeys/{id}", delete(passkeys::remove))
+        .route(
+            "/account/services/{id}",
+            post(signin::may_connect).delete(signin::disconnect),
+        )
         .route("/account/keys", post(account::new_key))
         .route("/account/keys/{id}", delete(account::remove_key))
         .route(
@@ -162,6 +171,9 @@ fn router(app: Arc<App>) -> Router {
         .route("/admin/files/{id}/hold", put(admin::hold_back))
         .route("/admin/users", get(users::list))
         .route("/admin/users/{id}", patch(users::change).delete(users::remove))
+        .route("/admin/users/{id}/reset", post(users::reset))
+        .route("/admin/providers", get(signin::list).post(signin::add))
+        .route("/admin/providers/{id}", patch(signin::change).delete(signin::remove))
         .route("/admin/invites", get(users::invites).post(users::invite))
         .route("/admin/invites/{id}", delete(users::withdraw_invite))
         .route("/admin/backup", post(backup::download))

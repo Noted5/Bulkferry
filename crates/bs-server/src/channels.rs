@@ -35,6 +35,7 @@ pub enum Kind {
     Slack,
     Ntfy,
     Gotify,
+    Telegram,
     Webhook,
 }
 
@@ -220,10 +221,16 @@ async fn deliver(app: &App, channel: &Channel, message: &Message) -> Result<(), 
     let url = open(&channel.url)?;
     let token = channel.token.as_deref().map(open).transpose()?;
     let target = Target::parse(channel.kind, &url).map_err(stays)?;
+    let mut target = target;
+    if channel.kind == Kind::Telegram {
+        // Telegram wants the token in the address. It is part of no message about a problem.
+        target.path = format!("/bot{}/sendMessage", token.as_deref().unwrap_or_default());
+    }
     let body = body(channel.kind, &app.settings().name, &target, message);
     let bearer = token.as_ref().map(|token| format!("Bearer {token}"));
     let mut headers = vec![("content-type", "application/json")];
     match (&token, &bearer) {
+        _ if channel.kind == Kind::Telegram => {}
         (Some(token), _) if channel.kind == Kind::Gotify => headers.push(("x-gotify-key", token)),
         (_, Some(bearer)) => headers.push(("authorization", bearer)),
         _ => {}
@@ -244,6 +251,7 @@ async fn deliver(app: &App, channel: &Channel, message: &Message) -> Result<(), 
     };
     let http = app.http().map_err(|e| stays(&e.to_string()))?;
     match http.call(call, LONGEST_ANSWER, WAIT).await {
+        Ok(reply) if channel.kind == Kind::Telegram => judge_telegram(&reply),
         Ok(reply) => judge(&reply),
         Err(bs_client::Fail::Lost(_)) => Err(Problem {
             why: "It does not answer".into(),
@@ -275,11 +283,65 @@ fn judge(reply: &Reply) -> Result<(), Problem> {
     })
 }
 
+/// Telegram says in words what is wrong, and how long to wait.
+fn judge_telegram(reply: &Reply) -> Result<(), Problem> {
+    let mut problem = match judge(reply) {
+        Ok(()) => return Ok(()),
+        Err(problem) => problem,
+    };
+    let answer: Value = serde_json::from_slice(&reply.body).unwrap_or_default();
+    problem.wait = problem
+        .wait
+        .max(answer["parameters"]["retry_after"].as_i64().unwrap_or(0).clamp(0, 3600) * 1000);
+    let words = web::line(answer["description"].as_str().unwrap_or_default(), 150);
+    problem.why = match reply.status {
+        // A wrong token leads to an address that does not exist.
+        401 | 404 => "Telegram does not know this bot. Check the token".into(),
+        400 | 403 => format!("Telegram cannot write to this chat ({words}). Send the bot a message first"),
+        _ => problem.why,
+    };
+    Err(problem)
+}
+
+/// The chat that wrote to the bot last
+async fn find_chat(app: &App, base: &Base, token: &str) -> Result<String> {
+    let call = Call {
+        method: Method::GET,
+        base,
+        path: &format!("/bot{token}/getUpdates"),
+        headers: &[],
+        body: Vec::new(),
+        to: None,
+        allowed: if base.https { is_public } else { is_near },
+    };
+    let http = app.http().map_err(Fail::internal)?;
+    let reply = http.call(call, 4 << 20, WAIT).await;
+    let reply = reply.map_err(|_| Fail::conflict("not_sent", "Telegram does not answer"))?;
+    judge_telegram(&reply).map_err(|problem| Fail::conflict("not_sent", problem.why))?;
+    let answer: Value = serde_json::from_slice(&reply.body).unwrap_or_default();
+    let chat = answer["result"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .rev()
+        .find_map(|news| {
+            ["message", "channel_post", "my_chat_member"]
+                .iter()
+                .find_map(|kind| news[*kind]["chat"]["id"].as_i64())
+        });
+    chat.map(|id| id.to_string()).ok_or_else(|| {
+        Fail::conflict(
+            "no_chat",
+            "Nobody has written to this bot yet. Open it in Telegram, press Start or send it any message, then try again",
+        )
+    })
+}
+
 #[derive(Debug, PartialEq)]
 struct Target {
     base: Base,
     path: String,
-    /// Only for ntfy
+    /// The topic of ntfy, or the chat of Telegram
     topic: String,
 }
 
@@ -310,6 +372,12 @@ impl Target {
                 }
                 topic = name.to_owned();
                 path = format!("{folder}/");
+            }
+            Kind::Telegram => {
+                topic = path.trim_matches('/').to_owned();
+                if topic.is_empty() || !(topic.starts_with('@') || topic.parse::<i64>().is_ok()) {
+                    return Err("The chat is a number such as 123456789, or the name of a channel such as @my_channel");
+                }
             }
             Kind::Gotify => path = format!("{}/message", path.trim_end_matches('/').trim_end_matches("/message")),
             _ => {}
@@ -352,6 +420,10 @@ fn body(kind: Kind, server: &str, target: &Target, message: &Message) -> Value {
             "topic": target.topic, "title": format!("{server}: {title}"), "message": text,
             "priority": if serious { 4 } else { 3 },
         }),
+        Kind::Telegram => json!({
+            "chat_id": target.topic, "text": format!("{title}\n{text}\n\n{server}"),
+            "link_preview_options": { "is_disabled": true }, "disable_notification": !serious && *event == Event::Link,
+        }),
         Kind::Gotify => json!({
             "title": format!("{server}: {title}"), "message": text, "priority": if serious { 8 } else { 5 },
         }),
@@ -380,7 +452,7 @@ fn is_public(ip: IpAddr) -> bool {
 }
 
 /// The home network too, but never the places where cloud servers keep their secrets.
-fn allowed_near(ip: IpAddr) -> bool {
+pub fn allowed_near(ip: IpAddr) -> bool {
     let link_local = match ip {
         IpAddr::V4(ip) => ip.is_link_local(),
         IpAddr::V6(ip) => ip.is_unicast_link_local() || ip.segments()[..3] == [0xfd00, 0xec2, 0],
@@ -445,7 +517,6 @@ pub async fn add(app: S, Admin(admin): Admin, visitor: Visitor, In(new): In<New>
     admin.confirmed()?;
     let name = check_channel_name(&new.name)?;
     let events = check_events(&new.events)?;
-    let target = Target::parse(new.kind, &new.url).map_err(Fail::invalid)?;
     let token = new.token.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty());
     if token
         .as_ref()
@@ -461,6 +532,21 @@ pub async fn add(app: S, Admin(admin): Admin, visitor: Visitor, In(new): In<New>
             "Gotify needs the token of an app. Create an app there first",
         ));
     }
+    let mut url = new.url.trim().to_owned();
+    if new.kind == Kind::Telegram {
+        // Only the chat comes from the person. Without one, it is the chat that wrote to the bot last.
+        let token = token
+            .as_ref()
+            .filter(|token| token.contains(':') && !token.contains(['/', '?', '#', '%']))
+            .ok_or_else(|| Fail::invalid("Enter the token that BotFather gave you, such as 123456:ABC-DEF"))?;
+        let service = app.config.telegram.trim_end_matches('/');
+        let base = Base::parse(service).ok_or_else(|| Fail::invalid("The address of Telegram is wrong"))?;
+        if url.is_empty() {
+            url = find_chat(&app, &base, token).await?;
+        }
+        url = format!("{service}/{url}");
+    }
+    let target = Target::parse(new.kind, &url).map_err(Fail::invalid)?;
     if !target.base.https && !new.near {
         return Err(Fail::invalid(
             "On the internet, the address must start with https://. For a service at home, say so below",
@@ -474,7 +560,7 @@ pub async fn add(app: S, Admin(admin): Admin, visitor: Visitor, In(new): In<New>
     .bind(&id)
     .bind(new.kind)
     .bind(&name)
-    .bind(app.key.seal("channel", new.url.trim().as_bytes()))
+    .bind(app.key.seal("channel", url.as_bytes()))
     .bind(token.map(|token| app.key.seal("channel", token.as_bytes())))
     .bind(&target.base.host)
     .bind(new.near)
@@ -577,6 +663,7 @@ mod tests {
             (Kind::Discord, "https://discord.com/channels/1/2"),
             (Kind::Slack, "https://example.slack.com/"),
             (Kind::Ntfy, "https://ntfy.sh/"),
+            (Kind::Telegram, "https://api.telegram.org/me"),
             (Kind::Webhook, "example.com/hook"),
             (Kind::Webhook, "https://me@example.com/"),
             (Kind::Webhook, "https://example.com/a b"),

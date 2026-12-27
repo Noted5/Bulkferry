@@ -55,14 +55,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The state of the server in the app, with the room that is left, and a list of the connected computers on the website.
 - Two lines in the settings of the compose files choose where the app and the uploaded files go, for example on two different disks.
 - Compose files for four ways to the internet: own relay, direct, Tailscale Funnel and Cloudflare Tunnel.
-- **Messages from the server** to Discord, Slack, ntfy, Gotify or a program of your own: warnings, new versions, received files and new links. They never contain passwords, links or names of files, and wait if the internet is down.
+- **Messages from the server** to Discord, Telegram, Slack, ntfy, Gotify or a program of your own: warnings, new versions, received files and new links. They never contain passwords, links or names of files, and wait if the internet is down.
 - The server warns when its disk is almost full, when nobody can reach it from the internet for 5 minutes, when the certificate is not renewed, and when DuckDNS fails. It names the likely reasons.
 - The speed that visitors get, measured while they download.
 - A notice on the website when a new version of the server is out, with what changed.
 - Screenshots from ShareX become links, with a file that the website makes for it. Scripts can upload a file with one request.
+- Sign in with Google, Discord, or any other service that speaks OpenID Connect. The admin sets it up, passwords go on working.
+- A way back in: admins get a code from the log of the server, and can make a link for others who lost their password or passkey.
+- Received files open with a click, with previews and downloads, and uploads of others show how far they are.
+- The page and the menu bar of the website can stand on the left, in the middle or on the right, and a note can stand at the bottom.
+- In the app, a click on a link copies it. Panels and buttons have smooth corners like on the website.
 - Results of the seven M0 experiments, the decision notes and the plan.
 
 ### Fixed
+
+- Passkeys work without entering a name first, and one that never worked no longer locks its owner out.
+- The website no longer jumps when the tab changes.
+- "System" as the own theme was ignored if the admin had chosen a light or dark one.
+- A new accent colour went back to the old one until the page was loaded again.
 
 - Outside of Windows, a second start of the agent took over from the running one instead of noticing it.
 - A double click on "Remove" could crash the window.

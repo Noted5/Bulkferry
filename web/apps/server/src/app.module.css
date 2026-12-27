@@ -6,6 +6,10 @@
 .tab > :not(.active) { position: relative; z-index: 1; }
 .active { position: absolute; z-index: 0; inset: 0; border-radius: inherit; background: var(--surface-muted); }
 
+@media (min-width: 1000px) {
+  :global(:root[data-side="left"]) .dock { left: var(--edge); translate: none; }
+  :global(:root[data-side="right"]) .dock { right: var(--edge); left: auto; translate: none; }
+}
 /* Something for the admin to look at, at the corner of the picture */
 .news { position: absolute; top: -20px; left: calc(50% + 7px); width: 9px; height: 9px; border-radius: 50%; background: var(--warning); box-shadow: 0 0 0 2px var(--surface-raised); }
 

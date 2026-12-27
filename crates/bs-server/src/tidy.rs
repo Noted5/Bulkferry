@@ -113,6 +113,7 @@ pub async fn round(app: &App) -> Result<()> {
         ("DELETE FROM shares WHERE deleted < ?", now - REMEMBERED_FOR),
         ("DELETE FROM sessions WHERE expires < ?", now),
         ("DELETE FROM invites WHERE expires < ?", now),
+        ("DELETE FROM resets WHERE expires < ?", now),
         (
             "DELETE FROM logs WHERE time < ?",
             now - i64::from(settings.log_days) * DAY,

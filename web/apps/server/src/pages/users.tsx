@@ -167,6 +167,8 @@ function Change({ person, onDone }: { person: Person; onDone: () => void }) {
   const [share, setShare] = useState(person.share_limit);
   const id = useId();
   const path = `/admin/users/${person.id}`;
+  const [link, setLink] = useState("");
+  const reset = useAction(async () => setLink((await api<{ url: string }>("POST", `${path}/reset`)).url));
   const save = useAction(async () => {
     await api("PATCH", path, { role, active, storage_limit: storage, share_limit: share });
     onDone();
@@ -187,7 +189,27 @@ function Change({ person, onDone }: { person: Person; onDone: () => void }) {
           <Switch aria-labelledby={id} checked={active} onCheckedChange={setActive} />
         </Row>
       </div>
-      {!!save.error && <Alert tone="danger" title={explain(save.error)} />}
+      {person.active &&
+        (link ? (
+          <>
+            <Alert tone="info" title={t("users.resetReady")}>
+              {t("users.resetReadyHint")}
+            </Alert>
+            <div className={styles.copy}>
+              <span className="wrap small">{link}</span>
+              <CopyButton value={link} label={t("links.copy")} />
+            </div>
+          </>
+        ) : (
+          <div className="group">
+            <Row title={t("users.reset")} hint={t("users.resetHint")}>
+              <Button variant="secondary" size="sm" loading={reset.busy} onClick={reset.run}>
+                {t("users.resetMake")}
+              </Button>
+            </Row>
+          </div>
+        ))}
+      {!!(save.error || reset.error) && <Alert tone="danger" title={explain(save.error ?? reset.error)} />}
       <div className="head">
         <ConfirmMorph
           label={t("users.remove")}

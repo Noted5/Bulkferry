@@ -369,7 +369,7 @@ impl Device {
     }
 
     fn sign_in(&self, options: &Value, origin: &str, flags: u8) -> Value {
-        let data = Self::data("share.example.com", flags, 1);
+        let data = Self::data("share.example.com", flags, 0);
         let client = Self::client_data("webauthn.get", options, origin);
         let message = [&data[..], digest(&SHA256, &client).as_ref()].concat();
         let signature = self.key.sign(&aws_lc_rs::rand::SystemRandom::new(), &message).unwrap();
@@ -432,9 +432,13 @@ async fn a_passkey_on_the_public_address() {
         "a question has one answer"
     );
     assert_eq!(
-        login(&outside, "Alex", PASSWORD, None).await.json()["error"]["passkey"],
-        true,
-        "the password alone is no longer enough"
+        begin["options"]["publicKey"]["authenticatorSelection"]["residentKey"],
+        "required"
+    );
+    assert_eq!(
+        login(&outside, "Alex", PASSWORD, None).await.status,
+        200,
+        "a passkey that never worked locks nobody out"
     );
 
     let browser = outside.with("Origin", origin);
@@ -449,6 +453,11 @@ async fn a_passkey_on_the_public_address() {
     let signed = attempt(&|options| device.sign_in(options, origin, 0x05)).await;
     let inside = browser.with("Cookie", &signed.cookie());
     assert_eq!(inside.get("/api/v1/account").await.ok()["passkeys"][0]["name"], "Phone");
+    assert_eq!(
+        login(&outside, "Alex", PASSWORD, None).await.json()["error"]["passkey"],
+        true,
+        "now the password alone is no longer enough"
+    );
     let mut thief = Device::new();
     thief.id = device.id;
     assert_eq!(
@@ -466,13 +475,31 @@ async fn a_passkey_on_the_public_address() {
         "passkey_refused",
         "without a finger or PIN"
     );
-    assert_eq!(
-        browser
-            .post("/api/v1/session/passkey", json!({ "name": "nobody" }))
-            .await
-            .code(),
-        "no_passkey"
-    );
+
+    // Without a name, and also with a wrong one, the browser offers what it has.
+    let handle = begin["options"]["publicKey"]["user"]["id"].clone();
+    let offer = async |name: Value, device: &Device, handle: Value| {
+        let begin = browser.post("/api/v1/session/passkey", name).await.ok();
+        assert_eq!(begin["options"]["publicKey"]["allowCredentials"], json!([]));
+        let mut answer = device.sign_in(&begin["options"], origin, 0x05);
+        answer["response"]["userHandle"] = handle;
+        let body = json!({ "id": begin["id"], "credential": answer });
+        browser.json("PUT", "/api/v1/session/passkey", body).await
+    };
+    for name in [json!({}), json!({ "name": "nobody" })] {
+        let signed = offer(name, &device, handle.clone()).await;
+        assert_eq!(signed.status, 200, "{}", String::from_utf8_lossy(&signed.body));
+        let inside = browser.with("Cookie", &signed.cookie());
+        assert_eq!(inside.get("/api/v1/session").await.ok()["user"]["name"], "Alex");
+    }
+    assert_eq!(offer(json!({}), &thief, handle.clone()).await.code(), "passkey_refused");
+    for (device, handle) in [
+        (&Device::new(), handle.clone()),
+        (&device, json!("AAAAAAAAAAAAAAAAAAAAAA")),
+    ] {
+        let answer = offer(json!({}), device, handle).await;
+        assert_eq!((answer.status, answer.code().as_str()), (404, "unknown_passkey"));
+    }
 
     let id = added["id"].as_str().unwrap();
     inside
@@ -480,6 +507,88 @@ async fn a_passkey_on_the_public_address() {
         .await
         .ok();
     assert_eq!(login(&outside, "Alex", PASSWORD, None).await.status, 200);
+    stop(server).await;
+}
+
+#[tokio::test]
+async fn a_lost_login_comes_back() {
+    let root = tempfile::tempdir().unwrap();
+    let (server, stranger, admin) = ready(config(root.path())).await;
+    let member = join(&stranger, &admin, "Sam", json!({})).await;
+    let users = admin.get("/api/v1/admin/users").await.ok();
+    let sam = users["users"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|user| user["name"] == "Sam")
+        .unwrap()["id"]
+        .clone();
+    let path = format!("/api/v1/admin/users/{}/reset", sam.as_str().unwrap());
+
+    // An admin makes a link for somebody, and never learns the password.
+    assert_eq!(member.post(&path, json!({})).await.status, 403);
+    let first = admin.post(&path, json!({})).await.ok();
+    let link = admin.post(&path, json!({})).await.ok();
+    let token = |link: &Value| {
+        link["url"]
+            .as_str()
+            .unwrap()
+            .split_once("/reset#")
+            .unwrap()
+            .1
+            .to_owned()
+    };
+    let set = async |token: &str, password: &str| {
+        stranger
+            .json(
+                "PUT",
+                "/api/v1/session/reset",
+                json!({ "token": token, "password": password }),
+            )
+            .await
+    };
+    assert_eq!(
+        set(&token(&first), "a brand new password").await.code(),
+        "reset_gone",
+        "only the newest one works"
+    );
+    assert_eq!(set(&token(&link), "short").await.code(), "invalid");
+    assert_eq!(member.get("/api/v1/account").await.status, 200, "nothing changed yet");
+    let back = stranger.signed_in(&set(&token(&link), "a brand new password").await);
+    assert_eq!(back.get("/api/v1/session").await.ok()["user"]["name"], "Sam");
+    assert_eq!(
+        member.get("/api/v1/account").await.status,
+        401,
+        "signed out everywhere else"
+    );
+    assert_eq!(set(&token(&link), "a brand new password").await.code(), "reset_gone");
+    assert_eq!(login(&stranger, "Sam", "a brand new password", None).await.status, 200);
+
+    // An admin reads a code in the log of the container.
+    let reset = async |code: &str, name: &str| {
+        let body = json!({ "code": code, "name": name, "password": "found again, at last" });
+        stranger.json("PUT", "/api/v1/session/forgot", body).await
+    };
+    assert_eq!(reset("aaaaa-aaaaa", "Alex").await.code(), "wrong_code");
+    let answer = stranger.post("/api/v1/session/forgot", json!({})).await;
+    let code = server.app.reset_code.lock().unwrap().clone().unwrap().0;
+    assert!(!String::from_utf8_lossy(&answer.body).contains(&code));
+    stranger.post("/api/v1/session/forgot", json!({})).await.ok();
+    assert_eq!(
+        server.app.reset_code.lock().unwrap().clone().unwrap().0,
+        code,
+        "a stranger cannot replace it"
+    );
+    let log = admin.get("/api/v1/admin/logs").await;
+    assert!(
+        !String::from_utf8_lossy(&log.body).contains(&code),
+        "only in the log of the container"
+    );
+    assert_eq!(reset(&code, "Sam").await.code(), "invalid", "only for admins");
+    let again = stranger.signed_in(&reset(&code, " alex ").await);
+    assert_eq!(again.get("/api/v1/session").await.ok()["user"]["role"], "admin");
+    assert_eq!(admin.get("/api/v1/account").await.status, 401);
+    assert_eq!(reset(&code, "Alex").await.code(), "wrong_code", "only once");
     stop(server).await;
 }
 
@@ -802,7 +911,7 @@ async fn the_description_of_the_api_is_true() {
                     .send(&method, &format!("/api/v1{path}"), b"{}")
                     .await;
                 assert!(
-                    answer.status != 405 && answer.code() != "no_such_page",
+                    answer.status != 405 && (answer.status == 303 || answer.code() != "no_such_page"),
                     "{method} {path} does not exist"
                 );
                 let open = line.trim_end().ends_with("security: []");
@@ -814,7 +923,7 @@ async fn the_description_of_the_api_is_true() {
         }
     }
     assert_eq!(
-        calls, 89,
+        calls, 101,
         "a new call belongs into the description and into this number"
     );
     stop(server).await;

@@ -1,3 +1,4 @@
+import { ArrowLeft01Icon } from "@hugeicons/core-free-icons";
 import { useState } from "react";
 import { api, explain } from "@/api";
 import { Alert } from "@/components/arc/alert/alert";
@@ -6,21 +7,25 @@ import { ConfirmMorph } from "@/components/arc/confirm-morph/confirm-morph";
 import { CopyButton } from "@/components/arc/copy-button/copy-button";
 import { EmptyState } from "@/components/arc/empty-state/empty-state";
 import { Input } from "@/components/arc/input/input";
+import { Icon } from "@/components/arc/lib/icons";
 import { PasswordField } from "@/components/arc/password-field/password-field";
 import { Skeleton } from "@/components/arc/skeleton/skeleton";
 import { Textarea } from "@/components/arc/textarea/textarea";
 import { count, date, t } from "@/lang";
 import { Sheet } from "@/parts/sheet";
-import { useAction, useLoad } from "@/use";
-import { DAY, Lifetime, Row, SizeField, smallest } from "~/parts";
+import { useAction, useAgain, useLoad } from "@/use";
+import { DAY, Lifetime, SizeField, smallest } from "~/parts";
+import { go, link } from "~/router";
 import { useServer } from "~/state";
+import { Entry, type Listed } from "./links";
+import styles from "./links.module.css";
 import { LinkBox } from "./upload";
 
 type Request = { id: string; url: string; title: string; created: number; expires: number | null; password: boolean; max_uploads: number | null; uploads: number };
 
 /** Links where others send files */
 export function Requests() {
-  const requests = useLoad<{ requests: Request[] }>("/requests");
+  const requests = useLoad<{ requests: Request[] }>("/requests", true);
   const [open, setOpen] = useState(false);
   const list = requests.data?.requests;
   const make = <Button onClick={() => setOpen(true)}>{t("requests.new")}</Button>;
@@ -33,11 +38,11 @@ export function Requests() {
         <>
           <div className="group">
             {list.map((one) => (
-              <Row
-                key={one.id}
-                title={<span className="wrap">{one.title}</span>}
-                hint={`${one.max_uploads ? t("requests.uploadsOf", { n: one.uploads, most: one.max_uploads }) : count("uploads", one.uploads)}. ${one.expires ? t("requests.until", { date: date(one.expires) }) : t("requests.forever")}`}
-              >
+              <div key={one.id} className={styles.row}>
+                <a className={styles.open} {...link(`/links/requests/${one.id}`)}>
+                  <span className={`wrap ${styles.name}`}>{one.title}</span>
+                  <span className="quiet small wrap">{about(one)}</span>
+                </a>
                 <div className="actions">
                   <ConfirmMorph
                     label={
@@ -55,7 +60,7 @@ export function Requests() {
                   />
                   <CopyButton iconOnly variant="plain" value={one.url} label={t("links.copy")} />
                 </div>
-              </Row>
+              </div>
             ))}
           </div>
           <div className="actions" data-end>
@@ -66,6 +71,60 @@ export function Requests() {
       <Sheet open={open} onClose={() => setOpen(false)} title={t("requests.new")} description={t("requests.emptyHint")}>
         <Create onDone={requests.reload} />
       </Sheet>
+    </>
+  );
+}
+
+const about = (one: Request) =>
+  `${one.max_uploads ? t("requests.uploadsOf", { n: one.uploads, most: one.max_uploads }) : count("uploads", one.uploads)}. ${one.expires ? t("requests.until", { date: date(one.expires) }) : t("requests.forever")}`;
+
+/** What came through one of these links, also while it is still on its way */
+export function RequestedPage({ id }: { id: string }) {
+  const requests = useLoad<{ requests: Request[] }>("/requests", true);
+  const received = useLoad<{ shares: Listed[] }>(`/shares?request=${id}`, true);
+  const one = requests.data?.requests.find((request) => request.id === id);
+  const shares = received.data?.shares;
+  // Something can arrive at any time.
+  useAgain(received.reload, true, shares?.some((share) => share.status === "uploading") ? 2000 : 6000);
+  const error = requests.error ?? received.error;
+  return (
+    <>
+      <header className={styles.title}>
+        <a className={styles.back} aria-label={t("links.view.requests")} {...link("/links/requests")}>
+          <Icon icon={ArrowLeft01Icon} size={20} />
+        </a>
+        <h1 className="cut">{one?.title ?? t("links.view.requests")}</h1>
+      </header>
+      {!!error && <Alert tone="danger" title={explain(error)} />}
+      {one && (
+        <div className="section">
+          <LinkBox url={one.url} />
+          <p className="quiet small">{about(one)}</p>
+        </div>
+      )}
+      {requests.data && !one && <Alert tone="info" title={t("requests.over")} />}
+      {!shares && !error && <Skeleton label={t("common.loading")} lines={3} />}
+      {shares?.length === 0 && <EmptyState title={t("requests.nothing")} description={t("requests.nothingHint")} />}
+      {!!shares?.length && (
+        <ul className="group" aria-label={t("links.received")}>
+          {shares.map((share) => (
+            <Entry key={share.id} one={share} title={share.sender} />
+          ))}
+        </ul>
+      )}
+      {one && (
+        <div className="actions" data-end>
+          <ConfirmMorph
+            label={t("requests.close")}
+            prompt={t("requests.closeAsk")}
+            confirmLabel={t("requests.close")}
+            cancelLabel={t("common.back")}
+            errorLabel={t("error.title")}
+            retryLabel={t("common.retry")}
+            onConfirm={() => api("DELETE", `/requests/${one.id}`).then(() => go("/links/requests"))}
+          />
+        </div>
+      )}
     </>
   );
 }

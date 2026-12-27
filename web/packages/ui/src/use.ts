@@ -1,22 +1,41 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { get } from "@/api";
 
-/** Loads something and keeps the old value while it loads again. */
-export function useLoad<T>(path: string | null) {
-  const [state, setState] = useState<{ path: string | null; data?: T; error?: unknown }>({ path });
+const kept = new Map<string, unknown>();
+/** When somebody else signs in, nothing of the one before may show. */
+export const forgetAll = () => kept.clear();
+
+/**
+ * Loads something and keeps the old value while it loads again. With `keep`, a page that somebody comes back to
+ * shows at once what it showed before, and then what is new.
+ */
+export function useLoad<T>(path: string | null, keep = false) {
+  const [state, setState] = useState<{ path: string | null; data?: T; error?: unknown }>(() => ({ path, data: keep && path !== null ? (kept.get(path) as T | undefined) : undefined }));
   const [round, setRound] = useState(0);
   useEffect(() => {
     if (path === null) return;
     const stop = new AbortController();
     get<T>(path, stop.signal).then(
-      (data) => setState({ path, data }),
+      (data) => {
+        if (keep) kept.set(path, data);
+        setState({ path, data });
+      },
       (error) => stop.signal.aborted || setState((before) => ({ ...before, path, error })),
     );
     return () => stop.abort();
-  }, [path, round]);
+  }, [path, round, keep]);
   const reload = useCallback(() => setRound((n) => n + 1), []);
   const set = useCallback((data: T) => setState((before) => ({ ...before, data, error: undefined })), []);
   return { data: state.data, error: state.error, loading: state.path !== path || (!state.data && !state.error), reload, set };
+}
+
+/** Asks again and again while something moves and somebody looks at the page. */
+export function useAgain(reload: () => void, active: boolean, every = 2000) {
+  useEffect(() => {
+    if (!active) return;
+    const timer = setInterval(() => document.visibilityState === "visible" && reload(), every);
+    return () => clearInterval(timer);
+  }, [reload, active, every]);
 }
 
 /** For buttons: whether it runs, and what went wrong. */

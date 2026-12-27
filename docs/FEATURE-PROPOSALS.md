@@ -107,6 +107,20 @@ Added after your first choices. Nothing here is ticked yet.
 | [*] | F52. Update notice | The WebUI shows when a new server version is out and what changed | S | Yes |
 | [*] | F53. More languages | App and website in other languages (Erugo and Pingvin X have this) | S per language | |
 
+## Wishes of the owner
+
+Asked for directly, on 27 December 2026.
+
+| Add | Feature |
+| --- | --- |
+| [*] | Messages to Telegram |
+| [*] | Reset a lost password or passkey |
+| [*] | Place of the page and the menu bar: left, middle, right |
+| [*] | A note at the bottom of the website |
+| [*] | Open received files, and see how far an upload is |
+| [*] | App: a click on a link copies it, smooth corners |
+| [*] | App folder and file folder chosen in the compose setup |
+
 ## My short answer
 
 - **Look again at three from round 1:** F2 (readable links), F5 (download limit) and F10 (download alerts). All are small, and F10 is nearly free now that you ticked F11.

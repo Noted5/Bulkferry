@@ -48,6 +48,15 @@ pub enum Theme {
     Dark,
 }
 
+/// Where the panel and the menu bar stand on a large screen
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Side {
+    Left,
+    Center,
+    Right,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
@@ -55,6 +64,11 @@ pub struct Settings {
     pub name: String,
     pub accent: Accent,
     pub theme: Theme,
+    pub side: Side,
+    /// A few words below the panel, on every page
+    pub note: String,
+    /// The words stay while the note is switched off.
+    pub show_note: bool,
     /// Seconds until the next background picture. 0: one picture per visit
     pub slideshow: u16,
     /// Texts of the admin. Empty ones have no page.
@@ -92,6 +106,9 @@ impl Default for Settings {
             name: bs_core::PRODUCT_NAME.into(),
             accent: Accent::Blue,
             theme: Theme::System,
+            side: Side::Center,
+            note: String::new(),
+            show_note: true,
             slideshow: 0,
             imprint: String::new(),
             privacy: String::new(),
@@ -150,6 +167,10 @@ impl Settings {
             if text.chars().count() > 50_000 {
                 return Err("A legal text can have at most 50,000 characters".into());
             }
+        }
+        self.note = self.note.trim().replace("\r\n", "\n");
+        if self.note.chars().count() > 300 || self.note.lines().count() > 4 {
+            return Err("The note can have at most 300 characters in 4 lines".into());
         }
         if self.version_days > 365 {
             return Err("Old versions can be kept for at most one year".into());

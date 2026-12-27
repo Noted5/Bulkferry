@@ -89,6 +89,13 @@ export type State = {
   backgrounds: string[];
   slideshow: number;
   theme: "system" | "light" | "dark";
+  side: "left" | "center" | "right";
+  note: string;
+  /** Other services for signing in. Empty where they cannot work */
+  services: { id: string; name: string; issuer: string }[];
+  /** What went wrong at such a service. Told once */
+  problem: string | null;
+  has_password: boolean;
   imprint: boolean;
   privacy: boolean;
   version_days: number;

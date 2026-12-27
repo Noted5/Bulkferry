@@ -15,7 +15,7 @@ import { Sheet } from "@/parts/sheet";
 import { useAction, useLoad } from "@/use";
 import { Row } from "~/parts";
 
-const KINDS = ["discord", "slack", "ntfy", "gotify", "webhook"] as const;
+const KINDS = ["discord", "telegram", "slack", "ntfy", "gotify", "webhook"] as const;
 const EVENTS = ["health", "update", "received", "link"] as const;
 type Kind = (typeof KINDS)[number];
 type Event = (typeof EVENTS)[number];
@@ -102,9 +102,11 @@ function Add({ onDone }: { onDone: () => void }) {
   const [near, setNear] = useState(false);
   const [events, setEvents] = useState<Event[]>(["health", "update", "received"]);
   const home = useId();
+  const telegram = kind === "telegram";
   const hasToken = kind !== "discord" && kind !== "slack";
+  const canBeNear = hasToken && !telegram;
   const add = useAction(async () => {
-    const body = { kind, name: name.trim() || t(`channels.kind.${kind}`), url, token: hasToken ? token : null, near, events };
+    const body = { kind, name: name.trim() || t(`channels.kind.${kind}`), url, token: hasToken ? token : null, near: canBeNear && near, events };
     const { id } = await api<{ id: string }>("POST", "/admin/channels", body);
     try {
       await api("POST", `/admin/channels/${id}/test`);
@@ -115,6 +117,16 @@ function Add({ onDone }: { onDone: () => void }) {
     }
     onDone();
   });
+  const tokenField = hasToken && (
+    <PasswordField
+      label={t("channels.token")}
+      description={t(`channels.token.${kind as "ntfy" | "gotify" | "telegram" | "webhook"}`)}
+      autoComplete="off"
+      required={kind === "gotify" || telegram}
+      value={token}
+      onChange={(event) => setToken(event.target.value)}
+    />
+  );
   return (
     <form
       className="fields"
@@ -133,29 +145,21 @@ function Add({ onDone }: { onDone: () => void }) {
         }}
         options={KINDS.map((one) => ({ value: one, label: t(`channels.kind.${one}`) }))}
       />
+      {telegram && tokenField}
       <Input
         label={t(`channels.url.${kind}`)}
         description={t(`channels.url.${kind}Hint`)}
-        type="url"
-        required
+        type={telegram ? "text" : "url"}
+        required={!telegram}
         autoComplete="off"
         spellCheck={false}
         placeholder={t(`channels.url.${kind}Example`)}
         value={url}
         onChange={(event) => setUrl(event.target.value)}
       />
-      {hasToken && (
-        <PasswordField
-          label={t("channels.token")}
-          description={t(`channels.token.${kind as "ntfy" | "gotify" | "webhook"}`)}
-          autoComplete="off"
-          required={kind === "gotify"}
-          value={token}
-          onChange={(event) => setToken(event.target.value)}
-        />
-      )}
+      {!telegram && tokenField}
       <Input label={t("common.name")} description={t("common.optional")} maxLength={40} autoComplete="off" placeholder={t(`channels.kind.${kind}`)} value={name} onChange={(event) => setName(event.target.value)} />
-      {hasToken && (
+      {canBeNear && (
         <div className="group">
           <Row title={t("channels.near")} hint={t("channels.nearHint")} id={home}>
             <Switch aria-labelledby={home} checked={near} onCheckedChange={setNear} />
@@ -164,7 +168,7 @@ function Add({ onDone }: { onDone: () => void }) {
       )}
       <Events value={events} onChange={setEvents} />
       {!!add.error && <Alert tone="danger" title={explain(add.error)} />}
-      <Button type="submit" loading={add.busy} disabled={!url.trim() || events.length === 0}>
+      <Button type="submit" loading={add.busy} disabled={(telegram ? !token.trim() : !url.trim()) || events.length === 0}>
         {t("channels.save")}
       </Button>
     </form>

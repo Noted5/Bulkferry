@@ -18,6 +18,10 @@ pub const LOGIN_NAME: Rule = Rule("login name", 100, QUARTER);
 pub const SHARE: Rule = Rule("share", 10, QUARTER);
 pub const SHARE_TOTAL: Rule = Rule("share total", 200, QUARTER);
 pub const SETUP: Rule = Rule("setup", 10, QUARTER);
+/// Asking for a passkey happens with every visit of the sign-in page, and nothing can be guessed there.
+pub const PASSKEY: Rule = Rule("passkey", 100, QUARTER);
+pub const SERVICE: Rule = Rule("service", 30, QUARTER);
+pub const FORGOT: Rule = Rule("forgot", 10, QUARTER);
 pub const PAIR: Rule = Rule("pair", 10, QUARTER);
 pub const INVITE: Rule = Rule("invite", 20, QUARTER);
 pub const NEW_SHARE: Rule = Rule("new share", 600, QUARTER);
