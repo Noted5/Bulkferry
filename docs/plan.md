@@ -4,6 +4,8 @@ What gets built, in which order, and how we know a step is finished. The full sp
 
 ## Where we are
 
+**M6 is built:** the Linux app with icon, notifications, entries in four file managers, a window made of Arc UI, a .deb and an AppImage. Transfers with Windows work both ways on GNOME and KDE. It was tested in a virtual machine, not on a real computer. See the [results of M6](m6-results.md).
+
 **M5 is built:** the app makes links on a server, uses the home address first, and takes files from the website. It was tested on one PC, also with a rebuilt relay. Its extra features are built too: messages to Discord, Slack, ntfy, Gotify and webhooks (F11), uploads from ShareX (F21), warnings about the server (F51) and the notice about new versions (F52). It was tested with a real relay at Oracle and a real home server: 5 GB arrived unchanged, also with a restart of the relay in the middle. See the [results of M5](m5-results.md).
 
 **Second round of wishes:** own accent colour, rules for the background, several disks and folders for types of files, a page for every user, and a review of security, mistakes and speed. See the [results](m5-results.md#several-disks-users-and-a-review).

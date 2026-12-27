@@ -2,8 +2,16 @@
 //! Everything that a system does in its own way goes through [`Host`].
 
 mod agent;
+#[cfg(any(windows, target_os = "linux"))]
+mod buttons;
+#[cfg(target_os = "linux")]
+pub mod linux;
 mod server;
+#[cfg(any(windows, target_os = "linux"))]
+mod sounds;
 mod transfers;
+#[cfg(any(windows, target_os = "linux"))]
+mod view;
 mod waiting;
 #[cfg(windows)]
 pub mod windows;

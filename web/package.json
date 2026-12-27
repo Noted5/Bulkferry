@@ -9,8 +9,10 @@
   "scripts": {
     "dev": "npm run dev -w apps/server",
     "build": "npm run build -w apps/server",
+    "build:linux": "npm run build -w apps/linux",
     "check": "tsc -p tsconfig.json && oxlint",
-    "test": "playwright test -c apps/server"
+    "test": "playwright test -c apps/server",
+    "test:linux": "playwright test -c apps/linux"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",

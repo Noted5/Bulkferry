@@ -7,6 +7,7 @@ WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 COPY web/packages/ui/package.json packages/ui/
 COPY web/apps/server/package.json apps/server/
+COPY web/apps/linux/package.json apps/linux/
 RUN npm ci --no-audit --no-fund
 COPY assets/sounds /src/assets/sounds
 COPY web ./

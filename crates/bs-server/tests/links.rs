@@ -411,7 +411,9 @@ async fn every_night_there_is_a_backup() {
         .await
         .unwrap();
     let health = admin.get("/api/v1/admin/health").await.ok();
-    assert_eq!(health["problems"][0]["kind"], "backup", "{health}");
+    // The disk of this computer may be almost full, which is another problem.
+    let problems = health["problems"].as_array().unwrap();
+    assert!(problems.iter().any(|problem| problem["kind"] == "backup"), "{health}");
     std::fs::remove_file(&folder).unwrap();
     backup::round(&server.app, &night.checked_add(30.minutes()).unwrap())
         .await

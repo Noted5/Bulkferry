@@ -89,6 +89,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The logo of the website stays in place while a long page scrolls, and fades where the page runs into it.
 - In the app, a click on a link copies it. Panels and buttons have smooth corners like on the website.
 - Results of the seven M0 experiments, the decision notes and the plan.
+- **Linux app** for GNOME, KDE and other desktops, light and dark: the same screens as on Windows, made of Arc UI, an icon in the panel, notifications with buttons, and sounds.
+- "BulkShare" in the right-click menu of GNOME Files, Dolphin, Nemo and Thunar. BulkShare keeps these entries up to date and removes them completely.
+- A .deb for Ubuntu 22.04, Debian 12 and newer, and an AppImage of 9 MB for other systems. Both can be built with one command and Docker.
+- On Linux, `bulkshare --copied` opens the window with copied files or a copied text. The keyboard settings of the system can give it keys.
 
 ### Security
 
@@ -161,3 +165,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The speed after a resume counted what was already there.
 - Zips from a Mac could contain names that Windows cannot unpack.
 - Names from a Mac kept accents as separate characters.
+- The checks for Linux and macOS did not compile since links came into the app.
+- Whoever quit BulkShare in the moment its window opened got it back.
+- The amber label for an almost full disk was too pale on white.

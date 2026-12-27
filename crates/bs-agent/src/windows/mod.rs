@@ -11,13 +11,14 @@ mod tray;
 mod update;
 
 use crate::agent::Handle;
+use crate::view::View;
 use crate::{Host, Note, Options, Problem};
 use bs_core::settings::{Happening, Shortcut};
 use bs_ipc::{Command, Place, Show, State};
 use bs_lan::Listen;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
-use tray::{Tray, View};
+use tray::Tray;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -250,6 +251,7 @@ impl Host for Windows {
         let program = own.with_file_name("bulkshare-ui.exe");
         let child = std::process::Command::new(&program)
             .env("BULKSHARE_HOME", &self.folder)
+            .env(bs_ipc::OPENED, "1")
             .spawn()
             .map_err(|error| {
                 format!(

@@ -1,9 +1,9 @@
 //! Notifications with buttons. They work while the agent runs, and it removes them when it starts again.
 
 use super::registry::APP_ID;
+use crate::Note;
 use crate::agent::Handle;
-use crate::{Buttons, Note};
-use bs_ipc::{Command, Place, Show};
+use crate::buttons::command;
 use std::sync::{Arc, OnceLock};
 use windows::Data::Xml::Dom::XmlDocument;
 use windows::Foundation::TypedEventHandler;
@@ -55,28 +55,6 @@ pub fn clear() {
     _ = ToastNotificationManager::History().and_then(|history| history.ClearWithId(&HSTRING::from(APP_ID)));
 }
 
-fn command(argument: &str, id: String) -> Command {
-    match argument {
-        "accept" => Command::Accept {
-            offer: id,
-            files: None,
-            replace: None,
-        },
-        "decline" => Command::Decline(id),
-        "folder" => Command::Reveal(id),
-        "retry" => Command::Retry(id),
-        "copy" => Command::CopyLink(id),
-        "offer" => Command::Open(Show::Offer(id), Place::Centre),
-        "window" => Command::Open(Show::Home, Place::Centre),
-        "update" => Command::Open(Show::Update, Place::Centre),
-        "links" => Command::Open(Show::Links, Place::Centre),
-        "install" => Command::InstallUpdate,
-        // Only the notification goes away.
-        "later" => Command::Viewing(None),
-        _ => Command::Open(Show::Transfer(Some(id)), Place::Centre),
-    }
-}
-
 /// Names and texts come from other devices, so nothing in them may count as markup.
 fn plain(text: &str) -> String {
     let mut out = String::new();
@@ -97,21 +75,7 @@ fn plain(text: &str) -> String {
 }
 
 fn xml(note: &Note) -> String {
-    let buttons: &[(&str, &str)] = match note.buttons {
-        Buttons::None | Buttons::Links => &[],
-        Buttons::Offer => &[("Accept", "accept"), ("Decline", "decline"), ("Show", "offer")],
-        Buttons::OpenFolder => &[("Open folder", "folder")],
-        Buttons::Retry => &[("Try again", "retry")],
-        Buttons::CopyLink => &[("Copy link", "copy")],
-        Buttons::Update => &[("Update now", "install"), ("Later", "later")],
-    };
-    let press = match note.buttons {
-        Buttons::Offer => "offer",
-        Buttons::Update => "update",
-        Buttons::Links => "links",
-        _ if note.id == "window" => "window",
-        _ => "show",
-    };
+    let (buttons, press) = (crate::buttons::of(note), crate::buttons::press(note));
     let actions: String = buttons
         .iter()
         .map(|(label, argument)| format!("<action content='{label}' arguments='{argument}'/>"))
@@ -128,6 +92,7 @@ fn xml(note: &Note) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Buttons;
 
     #[test]
     fn text_from_others_cannot_add_buttons() {

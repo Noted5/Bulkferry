@@ -4,6 +4,8 @@
 fn main() {
     #[cfg(windows)]
     std::process::exit(bs_agent::windows::run());
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    std::process::exit(bs_agent::linux::run());
+    #[cfg(not(any(windows, target_os = "linux")))]
     eprintln!("The app for this system comes later. Use the command line for now");
 }

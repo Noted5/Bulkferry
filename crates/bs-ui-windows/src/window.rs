@@ -301,7 +301,9 @@ pub fn run() {
 
 /// Somebody started the window itself. The agent does everything else.
 fn start_agent() {
-    if let Ok(own) = std::env::current_exe() {
+    if std::env::var_os(bs_ipc::OPENED).is_none()
+        && let Ok(own) = std::env::current_exe()
+    {
         _ = std::process::Command::new(own.with_file_name("bulkshare-agent.exe")).spawn();
     }
 }

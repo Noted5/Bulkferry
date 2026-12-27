@@ -1,0 +1,14 @@
+# Only what the app needs, so private files can never get into the build.
+*
+!Cargo.toml
+!Cargo.lock
+!LICENSE
+!THIRD_PARTY_NOTICES.md
+!rust-toolchain.toml
+!crates
+!assets
+!packaging/linux
+!web
+**/target
+**/node_modules
+**/dist

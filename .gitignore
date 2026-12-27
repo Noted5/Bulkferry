@@ -12,6 +12,8 @@ docs/private/
 target/
 node_modules/
 dist/
+# Written by tauri at every build
+crates/bs-ui-linux/gen/
 # Fetched by packaging/windows/loader.ps1
 packaging/windows/Microsoft.WindowsAppRuntime.Bootstrap.*
 

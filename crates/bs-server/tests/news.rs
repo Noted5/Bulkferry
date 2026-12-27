@@ -309,6 +309,10 @@ async fn a_broken_way_to_the_internet_is_noticed_after_five_minutes() {
     let service = Service::new().await;
     let wish = json!({ "kind": "slack", "name": "Work", "url": service.url("/services/T/B/x"), "near": true, "events": ["health"] });
     admin.post("/api/v1/admin/channels", wish).await.ok();
+    // The disk of this computer may be almost full, which would be another problem.
+    let mut settings = admin.get("/api/v1/admin/settings").await.ok()["settings"].clone();
+    settings["free_percent"] = 0.into();
+    admin.json("PUT", "/api/v1/admin/settings", settings).await.ok();
     let start = bs_core::now_ms();
     let look = async |minutes: i64| {
         health::round(&server.app, start + minutes * MINUTE).await.unwrap();

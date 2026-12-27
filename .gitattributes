@@ -1,5 +1,6 @@
 # Files used on Linux must keep Linux line endings
 *.sh text eol=lf
+*.py text eol=lf
 *.toml text eol=lf
 *.yml text eol=lf
 Caddyfile* text eol=lf
@@ -9,4 +10,5 @@ Caddyfile* text eol=lf
 web/** text=auto eol=lf
 Dockerfile text eol=lf
 *.dockerignore text eol=lf
+packaging/linux/* text eol=lf
 .env.example text eol=lf

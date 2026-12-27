@@ -30,7 +30,7 @@ fn app_key() -> String {
 /// Notifications need a name and a picture. The picture is drawn here, so it always fits this version.
 pub fn name_app(data_dir: &Path) {
     let icon = data_dir.join("icon.ico");
-    _ = std::fs::write(&icon, super::tray::logo::ico(&super::tray::logo::PROGRAM));
+    _ = std::fs::write(&icon, crate::view::logo::ico(&crate::view::logo::PROGRAM));
     if let Ok(key) = CURRENT_USER.create(app_key()) {
         _ = key.set_string("DisplayName", bs_core::PRODUCT_NAME);
         _ = key.set_string("IconUri", text(&icon));

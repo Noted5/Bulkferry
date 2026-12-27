@@ -23,6 +23,12 @@ The libraries that BulkShare uses directly:
 | unicode-normalization | File names | MIT or Apache-2.0 |
 | windows, windows-reactor, windows-registry | Window, notifications and other parts of Windows | MIT or Apache-2.0 |
 | tray-icon | Icon next to the clock | MIT or Apache-2.0 |
+| tauri, wry, tao, gtk-rs | The window on Linux | MIT or Apache-2.0, and MIT |
+| cssparser, selectors, dtoa-short, option-ext | Come with tauri | MPL-2.0, used unchanged. Their sources are at https://github.com/servo and on crates.io |
+| ksni | Icon in the panel on Linux | Unlicense |
+| zbus | Notifications, keys and more on Linux | MIT |
+| rodio, cpal | Sounds on Linux | MIT or Apache-2.0, and Apache-2.0 |
+| arboard, rfd | Clipboard and file dialogs on Linux | MIT or Apache-2.0, and MIT |
 | velopack, ureq | Loading and installing updates | MIT, and MIT or Apache-2.0 |
 | webpki-roots | Certificate authorities of Mozilla, for updates | CDLA-Permissive-2.0 |
 | axum, tower, futures-util | The server | MIT, and MIT or Apache-2.0 |
@@ -32,7 +38,7 @@ The libraries that BulkShare uses directly:
 | webauthn-rs | Passkeys | MPL-2.0, used unchanged. Its source is at https://github.com/kanidm/webauthn-rs |
 | ca-certificates of Alpine, only in the Docker image | Certificate authorities of Mozilla | MPL-2.0 and MIT |
 | crc32fast, fs4, ipnet | Checksums, free space and networks | MIT or Apache-2.0 |
-| React, Motion, Radix UI, get-nonce | The website of the server | MIT |
+| React, Motion, Radix UI, get-nonce | The website of the server and the Linux window | MIT |
 | [Arc UI](https://uiarc.dev) v2, free components only | Look and controls of the website. The files are in `web/packages/ui/src/components/arc` | MIT |
 | Hugeicons, free icons | Icons of the website | MIT |
 | Geist, Inter | Fonts of the website | OFL-1.1 |
@@ -53,6 +59,12 @@ On Windows 10 one library from Microsoft lies next to the program, unchanged and
 | Library | Licence |
 | --- | --- |
 | Microsoft.WindowsAppRuntime.Bootstrap.dll, from [Microsoft.WindowsAppSDK.Foundation](https://www.nuget.org/packages/Microsoft.WindowsAppSDK.Foundation) | Microsoft Software License Terms, may be shipped inside an app |
+
+An AppImage begins with the start program of the AppImage project, unchanged. `packaging/linux/build.sh` fetches it.
+
+| Program | Licence |
+| --- | --- |
+| [type2-runtime](https://github.com/AppImage/type2-runtime) | MIT. It contains squashfuse (BSD-2-Clause), libfuse (LGPL-2.1), zstd (BSD-3-Clause), zlib (Zlib) and musl (MIT) |
 
 The files in `relay/` download these programs as separate Docker images:
 

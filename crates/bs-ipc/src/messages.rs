@@ -43,6 +43,8 @@ pub enum Command {
         /// Milliseconds. `None` for a link without an end
         lifetime: Option<i64>,
     },
+    /// Put a text into the clipboard, where it stays after the window has closed.
+    Copy(String),
     /// Put the link of an upload into the clipboard.
     CopyLink(String),
     /// Use this server, with a code from its website. The reply comes when it works.

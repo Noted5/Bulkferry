@@ -9,6 +9,7 @@ mod look;
 mod motion;
 #[cfg(windows)]
 mod older;
+#[cfg(windows)]
 mod online;
 #[cfg(windows)]
 mod screens;

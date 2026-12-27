@@ -6,6 +6,9 @@
 /* White on the blue of Arc is a little too faint in the dark theme (4.5:1 is needed). */
 :root[data-theme="dark"]:where(:not([data-accent]), [data-accent="blue"]) { --accent: oklch(56% .19 258); }
 
+/* The amber of labels on their own tint is a little too pale in the light theme (4.5:1 is needed). */
+:root:not([data-theme="dark"]) { --v2-amber: oklch(51% .13 68); }
+
 /* Arc keeps blue for chosen words and marks, whatever the accent. Here they follow it. */
 :root[data-accent]:not([data-accent="blue"]) { --link-accent: var(--accent-strong); }
 

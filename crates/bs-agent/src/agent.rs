@@ -463,6 +463,7 @@ impl<H: Host> Agent<H> {
                 };
                 return self.share(&server, paths, wish);
             }
+            Command::Copy(text) => self.host.copy(&text)?,
             Command::CopyLink(id) => self.copy_link(&id)?,
             Command::Disconnect(server) => self.disconnect(&server)?,
             Command::Links(on) => {

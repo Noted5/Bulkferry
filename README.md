@@ -2,7 +2,7 @@
 
 Send files to someone on your network, or get a link for everyone else. Right-click, choose BulkShare, done.
 
-> **Early development.** There is no release yet. The Windows app can be built and tried, see below. The first public version is described in the [plan](docs/plan.md).
+> **Early development.** There is no release yet. The apps for Windows and Linux can be built and tried, see below. The first public version is described in the [plan](docs/plan.md).
 
 ## What it will be
 
@@ -31,6 +31,17 @@ This copy does not update itself. The installer that `packaging\windows\release.
 
 Then right-click a file and choose **BulkShare**. On Windows 11 it is under **Show more options**.
 
+**The Linux app** runs on Ubuntu 22.04, Debian 12 and newer systems. With Docker, this builds a `.deb` and an AppImage into `target/linux`, on any computer:
+
+```
+docker build -f packaging/linux/Dockerfile --output target/linux .
+sudo apt install ./target/linux/bulkshare_0.1.0_amd64.deb
+```
+
+Then open BulkShare from the list of apps once. After that, right-click a file in Files, Dolphin, Nemo or Thunar and choose **BulkShare**. GNOME Files shows the entry after the next sign-in. The AppImage is for all other systems: make it executable and start it. It needs WebKitGTK 4.1, and says so if it is missing.
+
+![BulkShare on GNOME and on KDE](docs/images/linux.png)
+
 **The server** runs with Docker, for now only for testing. Then open `http://localhost:8080` and enter the setup code from the log. See [Set up BulkShare Server](docs/setup-server.md).
 
 ![The upload page and the page that visitors see while an upload is running](docs/images/website.png)
@@ -48,6 +59,7 @@ docker compose logs
 - [Results of milestone 3: the server core](docs/m3-results.md)
 - [Results of milestone 4: the website](docs/m4-results.md)
 - [Results of milestone 5: the app and the server together](docs/m5-results.md)
+- [Results of milestone 6: the Linux app](docs/m6-results.md)
 - [API of the server](docs/api.md)
 - [Local network protocol](docs/protocol-lan.md)
 - [Results of the first experiments](docs/experiments/README.md)

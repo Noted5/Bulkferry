@@ -23,6 +23,9 @@ pub fn line(message: &impl serde::Serialize) -> io::Result<Vec<u8>> {
     Ok(line)
 }
 
+/// Set for a window that the agent has opened. If the agent ends in that moment, the window must not start it again.
+pub const OPENED: &str = "BULKSHARE_OPENED";
+
 /// Longest line. A selection of 100,000 long paths stays below it.
 pub const MAX_LINE: u64 = 64 << 20;
 

@@ -1,0 +1,18 @@
+html, body { overflow: hidden; height: 100%; }
+body { cursor: default; user-select: none; -webkit-user-select: none; }
+
+/* Pages. The old one fades out below the new one, which comes from where it lies: deeper pages from the right, those
+   before from the left, and what belongs to the first screen pops up over it. */
+::view-transition-group(root) { animation-duration: 340ms; animation-timing-function: var(--ease-spring); }
+::view-transition-image-pair(root) { isolation: auto; }
+::view-transition-old(root) { animation: leave 160ms var(--ease-standard) both; mix-blend-mode: normal; }
+::view-transition-new(root) { animation: arrive 340ms var(--ease-spring) both; mix-blend-mode: normal; }
+:root[data-way="deeper"] { --from: translateX(36px); }
+:root[data-way="back"] { --from: translateX(-36px); }
+:root[data-way="pop"] { --from: scale(.94); }
+:root[data-way="close"] { --from: scale(1.03); }
+@keyframes arrive { from { opacity: 0; transform: var(--from, none); } 45% { opacity: 1; } }
+@keyframes leave { to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(root), ::view-transition-old(root), ::view-transition-new(root) { animation: none !important; }
+}
