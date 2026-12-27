@@ -165,26 +165,27 @@ test("every accent can be read", async ({ page, ready }) => {
   }
 });
 
-test("every page can be read by everybody and fits every screen", async ({ page, ready }) => {
-  test.setTimeout(120_000);
-  await choose(page, file("a rather long name of a file that somebody wrote without thinking of phones.pdf", 5000));
-  await page.getByRole("button", { name: "Create link" }).click();
-  const link = new URL((await page.locator('a[href*="/s/"]').getAttribute("href"))!).pathname;
-  const sections = ["appearance", "access", "limits", "storage", "statistics", "health", "channels", "network", "security", "users", "services", "logs", "backup", "legal", "about"];
-  const share = await page.request.get(`${ready.url}/api/v1/shares`).then((answer) => answer.json());
-  const request = await ready.call("POST", "/requests", { title: "Photos of the party" }, (await page.context().cookies()).map((c) => `${c.name}=${c.value}`).join(";")).then((answer) => answer.json());
-  for (const path of ["/", "/links", `/links/${share.shares[0].id}`, "/links/requests", "/links/collections", "/links/cleanup", new URL(request.url).pathname, "/legal/imprint", "/account", "/settings", ...sections.map((name) => `/settings/${name}`), link, "/s/nothing", "/nonsense"]) {
+const sections = ["appearance", "access", "limits", "storage", "statistics", "health", "channels", "network", "security", "users", "services", "logs", "backup", "legal", "about"];
+const pages = ["/", "/links", "/links/ID", "/links/requests", "/links/collections", "/links/cleanup", "/r/SLUG", "/legal/imprint", "/account", "/settings", ...sections.map((name) => `/settings/${name}`), "/s/SLUG", "/s/nothing", "/nonsense"];
+for (const name of pages) {
+  test(`${name} can be read by everybody and fits every screen`, async ({ page, ready }) => {
+    await choose(page, file("a rather long name of a file that somebody wrote without thinking of phones.pdf", 5000));
+    await page.getByRole("button", { name: "Create link" }).click();
+    const link = new URL((await page.locator('a[href*="/s/"]').getAttribute("href"))!).pathname;
+    const share = await page.request.get(`${ready.url}/api/v1/shares`).then((answer) => answer.json());
+    const request = await ready.call("POST", "/requests", { title: "Photos of the party" }, (await page.context().cookies()).map((c) => `${c.name}=${c.value}`).join(";")).then((answer) => answer.json());
+    const made: Record<string, string> = { "/links/ID": `/links/${share.shares[0].id}`, "/r/SLUG": new URL(request.url).pathname, "/s/SLUG": link };
     for (const theme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
-      await page.goto(ready.url + path);
+      await page.goto(ready.url + (made[name] ?? name));
       await page.getByRole("heading", { level: 1 }).waitFor();
       await page.waitForLoadState("networkidle").catch(() => {});
       const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
-      expect.soft(violations.map((v) => `${path} ${theme}: ${v.id} ${v.nodes.map((n) => n.target).join(" ")}`)).toEqual([]);
+      expect.soft(violations.map((v) => `${theme}: ${v.id} ${v.nodes.map((n) => n.target).join(" ")}`)).toEqual([]);
     }
     for (const width of [360, 390, 768, 1024, 1440]) {
       await page.setViewportSize({ width, height: 800 });
-      expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), `${path} at ${width}`).toBeLessThanOrEqual(0);
+      expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), `at ${width}`).toBeLessThanOrEqual(0);
     }
-  }
-});
+  });
+}

@@ -66,7 +66,7 @@ The entries in all four file managers were clicked: GNOME Files with the extensi
 
 ## Automatic tests
 
-222 Rust tests pass on Linux, 226 on Windows, 49 browser tests of the website and 38 of the Linux window.
+222 Rust tests pass on Linux, 226 on Windows, 76 browser tests of the website and 38 of the Linux window.
 
 - `crates/bs-agent/tests/linux.rs` starts the real program with an own D-Bus and a stand-in for the desktop: icon, entries, receiving a file by a click on the notification, "Open folder", quitting from the menu, and removing everything.
 - `web/apps/linux/tests` runs the page of the window in Chrome with a stand-in for the agent: 10 flows, and 14 screens in light and dark with checks for accessibility and for parts that are cut off.
