@@ -11,4 +11,5 @@ web/** text=auto eol=lf
 Dockerfile text eol=lf
 *.dockerignore text eol=lf
 packaging/linux/* text eol=lf
+packaging/macos/** text eol=lf
 .env.example text eol=lf

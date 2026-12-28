@@ -41,6 +41,12 @@ jobs:
       - if: runner.os == 'Windows'
         run: cargo test --release --workspace --locked --test windows_10
 
+      # Draws every page of the window, and builds the app with its disk image
+      - if: runner.os == 'macOS'
+        run: cargo run --locked -p bs-ui-macos --features pictures --example pages -- target/pages light
+      - if: runner.os == 'macOS'
+        run: bash packaging/macos/build.sh && target/macos/BulkShare.app/Contents/MacOS/bulkshare-agent --version
+
   website:
     runs-on: ubuntu-latest
     defaults:

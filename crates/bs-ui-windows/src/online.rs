@@ -2,138 +2,13 @@
 
 use crate::look::*;
 use crate::window::{After, Message, Screen, Window};
-use bs_core::text::{count, size};
-use bs_ipc::{Command, Server, Way};
+use bs_core::text::size;
+use bs_ipc::form::allowed;
+use bs_ipc::words::{place, way};
+use bs_ipc::{Command, Way};
 use windows_reactor::*;
 
 type Context = ViewContext<Window>;
-
-const HOUR: i64 = 3_600_000;
-const DAY: i64 = 24 * HOUR;
-const LIFETIMES: [(&str, i64); 4] = [
-    ("1 hour", HOUR),
-    ("1 day", DAY),
-    ("7 days", 7 * DAY),
-    ("30 days", 30 * DAY),
-];
-
-/// How a new link should be. The password stands in the text field of the screen.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct LinkForm {
-    pub locked: bool,
-    /// Only counts if the server takes such links
-    pub encrypted: bool,
-    /// Milliseconds. `None` for a link without an end
-    lifetime: Option<i64>,
-    /// Typed days, if none of the usual times fits
-    days: Option<String>,
-}
-
-impl LinkForm {
-    /// What the server usually does
-    pub fn new(server: Option<&Server>) -> Self {
-        let lifetime = server.and_then(|server| server.default_lifetime);
-        let usual = lifetime.is_some_and(|time| LIFETIMES.iter().any(|(_, usual)| *usual == time));
-        Self {
-            locked: false,
-            encrypted: false,
-            lifetime,
-            days: (!usual).then(|| lifetime.map(days).unwrap_or_default()),
-        }
-    }
-
-    pub fn week() -> Self {
-        Self {
-            lifetime: Some(7 * DAY),
-            ..Self::default()
-        }
-    }
-
-    /// The same wishes for another server
-    pub fn like(self, other: &Self) -> Self {
-        Self {
-            locked: other.locked,
-            encrypted: other.encrypted,
-            ..self
-        }
-    }
-
-    pub fn choose(&mut self, index: usize, server: Option<&Server>) {
-        match allowed(server).get(index) {
-            Some((_, time)) => (self.lifetime, self.days) = (Some(*time), None),
-            None => self.days = Some(self.lifetime.map(days).unwrap_or_default()),
-        }
-    }
-
-    pub fn write_days(&mut self, text: String) {
-        self.days = Some(text);
-    }
-
-    /// The time in milliseconds, or what is wrong with it
-    pub fn time(&self, server: Option<&Server>) -> Result<Option<i64>, String> {
-        let most = server.and_then(|server| server.max_lifetime);
-        let time = match self.days.as_deref().map(str::trim) {
-            None => self.lifetime,
-            Some("") => None,
-            Some(text) => {
-                let days: Option<f64> = text.replace(',', ".").parse().ok();
-                let days = days.filter(|days| (0.001..=36_500.0).contains(days));
-                Some((days.ok_or("Enter a number of days, such as 14")? * DAY as f64) as i64)
-            }
-        };
-        match most {
-            Some(most) if time.is_none_or(|time| time > most) => {
-                Err(format!("Links on this server work for at most {}", words(most)))
-            }
-            _ => Ok(time),
-        }
-    }
-}
-
-fn days(time: i64) -> String {
-    let days = (time as f64 / DAY as f64 * 100.0).round() / 100.0;
-    format!("{days}")
-}
-
-fn words(time: i64) -> String {
-    match time {
-        ..HOUR => count((time / 60_000) as usize, "minute", "minutes"),
-        HOUR..DAY => count((time / HOUR) as usize, "hour", "hours"),
-        _ if time % DAY == 0 => count((time / DAY) as usize, "day", "days"),
-        _ => format!("{} days", days(time)),
-    }
-}
-
-fn allowed(server: Option<&Server>) -> Vec<(&'static str, i64)> {
-    let most = server.and_then(|server| server.max_lifetime).unwrap_or(i64::MAX);
-    LIFETIMES.into_iter().filter(|(_, time)| *time <= most).collect()
-}
-
-/// One line about the way to the server
-pub fn way(server: &Server) -> String {
-    match &server.way {
-        Way::Looking => "Connecting".into(),
-        Way::Home => "Connected through your home network".into(),
-        Way::Internet => "Connected through the internet".into(),
-        Way::Lost(problem) => problem.clone(),
-    }
-}
-
-/// The address without what every address has
-fn place(server: &Server) -> String {
-    let short = server
-        .address
-        .split_once("://")
-        .map_or(server.address.as_str(), |(_, rest)| rest);
-    short.trim_end_matches('/').to_owned()
-}
-
-/// The website shows address and code next to each other, so both can be pasted at once.
-pub fn split(text: &str) -> Option<(String, String)> {
-    let (address, code) = text.trim().split_once(char::is_whitespace)?;
-    let code = code.trim();
-    (code.len() == 11 && code.contains('-')).then(|| (address.to_owned(), code.to_owned()))
-}
 
 impl Window {
     pub fn link(&self, context: &Context) -> View {
@@ -378,51 +253,5 @@ impl Window {
         });
         let content = scroll(StackPanel::new().spacing(12.0).children(parts));
         self.page(context, "", content, buttons)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn times_for_links() {
-        let server = |default_lifetime, max_lifetime| Server {
-            default_lifetime,
-            max_lifetime,
-            ..Server::default()
-        };
-        let free = server(Some(7 * DAY), None);
-        let mut form = LinkForm::new(Some(&free));
-        assert_eq!((form.time(Some(&free)), &form.days), (Ok(Some(7 * DAY)), &None));
-        form.choose(4, Some(&free));
-        assert_eq!(form.days.as_deref(), Some("7"), "it starts with what was chosen before");
-        for (typed, expected) in [("0,5", Ok(Some(DAY / 2))), (" ", Ok(None)), ("14", Ok(Some(14 * DAY)))] {
-            form.write_days(typed.into());
-            assert_eq!(form.time(Some(&free)), expected, "{typed}");
-        }
-        form.write_days("soon".into());
-        assert!(form.time(Some(&free)).is_err());
-
-        let strict = server(Some(3 * DAY), Some(7 * DAY));
-        let mut form = LinkForm::new(Some(&strict));
-        assert_eq!(
-            (form.time(Some(&strict)), form.days.as_deref()),
-            (Ok(Some(3 * DAY)), Some("3"))
-        );
-        form.write_days(String::new());
-        assert_eq!(
-            form.time(Some(&strict)),
-            Err("Links on this server work for at most 7 days".into())
-        );
-        assert_eq!(allowed(Some(&strict)).len(), 3);
-    }
-
-    #[test]
-    fn address_and_code_can_come_together() {
-        let both = split(" http://192.168.1.10:8080  abcde-fghij ").unwrap();
-        assert_eq!(both, ("http://192.168.1.10:8080".into(), "abcde-fghij".into()));
-        assert_eq!(split("share.example.com"), None);
-        assert_eq!(split("share example"), None);
     }
 }

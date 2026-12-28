@@ -3,40 +3,17 @@
 use crate::look::*;
 use crate::motion::{self, Page, Turning, spring};
 use crate::system::Pick;
-use crate::tree;
 use crate::window::{After, Click, Item, Message, Screen, Window};
 use bs_core::devices::Trust;
-use bs_core::history::{CANCELLED, Direction, Entry};
+use bs_core::history::{CANCELLED, Direction};
 use bs_core::kind::Kind;
 use bs_core::settings::{Existing, Shortcut};
 use bs_core::text::{count, files, size, time_left, until, when};
+use bs_ipc::words::{about, past_names, past_title, share, state_words, system_name, transfer_title};
 use bs_ipc::{Command, File, Offer, Person, Server, Stage, Transfer, Update, Way};
 use windows_reactor::*;
 
 type Context = ViewContext<Window>;
-
-pub fn system_name(os: &str) -> &str {
-    match os {
-        "windows" => "Windows PC",
-        "macos" => "Mac",
-        "linux" => "Linux PC",
-        "" => "Computer",
-        other => other,
-    }
-}
-
-fn about(person: &Person) -> String {
-    let device = system_name(&person.os);
-    if person.guest {
-        format!("{device}, in a browser")
-    } else if person.name_taken {
-        format!("{device}, not the one you know by this name")
-    } else if person.known {
-        device.to_owned()
-    } else {
-        format!("{device}, new")
-    }
-}
 
 fn wide_note(note: TextBlock) -> TextBlock {
     note.horizontal_alignment(HorizontalAlignment::Center)
@@ -1111,7 +1088,7 @@ impl Window {
                 look.note(format!("{} of {}", size(transfer.bytes), size(transfer.total))),
                 text(format!("{:.0}%", (done * 100.0).floor()), 13.0, MEDIUM, look.text).grid_column(1),
             ));
-            let current = transfer.current.as_deref().map_or(" ", tree::name);
+            let current = transfer.current.as_deref().map_or(" ", bs_ipc::tree::name);
             parts.push(look.bar(done, INNER).into());
             parts.push(numbers.into());
             parts.push(
@@ -1152,7 +1129,7 @@ impl Window {
         }
         if !transfer.failed.is_empty() {
             let rows = transfer.failed.iter().take(100).map(|(path, reason)| -> View {
-                let words = lines(look.strong(tree::name(path)), look.small(reason));
+                let words = lines(look.strong(bs_ipc::tree::name(path)), look.small(reason));
                 look.row(look.alarm(false), words, Border::new()).into()
             });
             parts.push(look.label(format!("{} missing", files(transfer.failed.len()))).into());
@@ -1213,89 +1190,10 @@ impl Window {
     }
 }
 
-fn past_title(entry: &Entry) -> String {
-    let name = &entry.device_name;
-    match (entry.direction, &entry.problem) {
-        (Direction::Sent, None) if entry.link.is_some() => format!("Link on {name}"),
-        (Direction::Sent, None) => format!("Sent to {name}"),
-        (Direction::Received, None) => format!("Received from {name}"),
-        // Some of it may have arrived. The reason stands below.
-        (Direction::Sent, _) => format!("To {name}"),
-        (Direction::Received, _) => format!("From {name}"),
-    }
-}
-
-/// The first file or folder, without the path inside it.
-fn past_names(entry: &Entry) -> String {
-    let mut tops = entry.names.iter().map(|name| name.split('/').next().unwrap_or(name));
-    let first = tops.next().unwrap_or("Nothing");
-    if tops.any(|other| other != first) {
-        format!("{first} and more")
-    } else {
-        first.to_owned()
-    }
-}
-
 fn item_detail(item: &Item) -> String {
     match item.size {
         None => "Folder, counting".into(),
         Some(bytes) if item.kind == Kind::Folder => format!("{}, {}", files(item.files), size(bytes)),
         Some(bytes) => format!("{}, {}", item.kind.word(), size(bytes)),
-    }
-}
-
-fn share(transfer: &Transfer) -> f64 {
-    if transfer.total == 0 {
-        0.0
-    } else {
-        transfer.bytes as f64 / transfer.total as f64
-    }
-}
-
-fn transfer_title(transfer: &Transfer) -> String {
-    let name = &transfer.other.name;
-    if transfer.link.is_some() {
-        return match &transfer.stage {
-            Stage::Done if !transfer.failed.is_empty() => "Not everything is in the link".into(),
-            Stage::Done => "Your link is ready".into(),
-            Stage::Failed(_) => "There is no link".into(),
-            Stage::Cancelled => "Cancelled".into(),
-            _ => format!("Uploading to {name}"),
-        };
-    }
-    match (&transfer.stage, transfer.receiving) {
-        (Stage::Waiting, _) => format!("Waiting for {name}"),
-        (Stage::Done, _) if !transfer.failed.is_empty() => "Not everything arrived".into(),
-        (Stage::Done, true) => format!("Received from {name}"),
-        (Stage::Done, false) => format!("Sent to {name}"),
-        (Stage::Failed(_), true) => format!("Not received from {name}"),
-        (Stage::Failed(_), false) => format!("Not sent to {name}"),
-        (Stage::Cancelled, _) => "Cancelled".into(),
-        (_, true) => format!("Receiving from {name}"),
-        (_, false) => format!("Sending to {name}"),
-    }
-}
-
-fn state_words(transfer: &Transfer) -> String {
-    match &transfer.stage {
-        Stage::Paused if transfer.link.is_some() => "The server does not answer. It goes on by itself".into(),
-        Stage::Connecting if transfer.link.is_some() => "Making the link".into(),
-        Stage::Connecting if transfer.other.server.is_some() => "The files are on their way to the server".into(),
-        stage => stage_words(stage),
-    }
-}
-
-fn stage_words(stage: &Stage) -> String {
-    match stage {
-        Stage::Waiting => "Starts when the device is there".into(),
-        Stage::Connecting => "Connecting".into(),
-        Stage::Asking => "Waiting for the other person to accept".into(),
-        Stage::Running => "Running".into(),
-        Stage::Paused => "The connection broke. It goes on by itself".into(),
-        Stage::Held => "Paused".into(),
-        Stage::Queued => "Waits until another one is through".into(),
-        Stage::Done => "Done".into(),
-        Stage::Failed(reason) => reason.clone(),
-        Stage::Cancelled => "Cancelled".into(),
     }
 }

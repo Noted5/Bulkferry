@@ -1,0 +1,49 @@
+[package]
+name = "bs-ui-macos"
+description = "BulkShare: the window on macOS"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+# Another name than on the other systems, because all are built into the same folder.
+[lib]
+name = "bulkshare_macos"
+path = "src/lib.rs"
+
+[[bin]]
+name = "bulkshare-macos"
+path = "src/main.rs"
+
+# The pages and what happens on them know nothing of macOS, so they are tested everywhere.
+[dependencies]
+bs-core.workspace = true
+bs-ipc.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+dispatch2 = "0.3"
+objc2 = "0.6"
+objc2-app-kit = "0.3"
+objc2-core-foundation = "0.3"
+objc2-core-graphics = "0.3"
+objc2-foundation = "0.3"
+objc2-quartz-core = "0.3"
+qrcodegen = "1.8"
+
+[lints]
+workspace = true
+
+[features]
+# Pictures of every page with made-up news, to look at: cargo run --features pictures --example pages -- folder
+pictures = []
+
+[[example]]
+name = "pages"
+required-features = ["pictures"]
+
+[[example]]
+name = "work"
+required-features = ["pictures"]

@@ -7,7 +7,8 @@ use bs_core::devices::Trust;
 use bs_core::kind::Kind;
 use bs_core::settings::{Events, Existing, Happening, Settings, Shortcut, Sort, Theme};
 use bs_core::text::{count, size};
-use bs_ipc::{Check, Command, Known, Link, Medium, Speed, Update};
+use bs_ipc::words::explain;
+use bs_ipc::{Check, Command, Known, Update};
 use windows_reactor::*;
 
 type Context = ViewContext<Window>;
@@ -697,41 +698,4 @@ impl Window {
                 .into(),
         ]
     }
-}
-
-fn over(link: Link) -> String {
-    let name = match link.medium {
-        Medium::Cable => "cable",
-        Medium::Wifi => "Wi-Fi",
-        Medium::Other => return "an unknown or virtual network".into(),
-    };
-    match link.speed {
-        0 => name.into(),
-        // The number that is printed on routers and cables.
-        speed if speed >= 1_000_000_000 => format!("{name}, {} Gbit/s", (speed as f64 / 1e8).round() / 10.0),
-        speed => format!("{name}, {} Mbit/s", speed / 1_000_000),
-    }
-}
-
-/// What the numbers mean, and what would help.
-fn explain(speed: &Speed, name: &str) -> String {
-    let ends = format!(
-        "This computer uses {}. {name} uses {}.",
-        over(speed.here),
-        over(speed.other)
-    );
-    let slowest = speed.there.min(speed.back) * 8;
-    let limits = [speed.here, speed.other]
-        .map(|link| link.speed)
-        .into_iter()
-        .filter(|speed| *speed > 0);
-    let wifi = [speed.here, speed.other].iter().any(|link| link.medium == Medium::Wifi);
-    let advice = if wifi {
-        " Wi-Fi is usually the limit here. A cable is faster."
-    } else if limits.min().is_some_and(|limit| slowest > limit / 10 * 7) {
-        " That is about as fast as this cable can be."
-    } else {
-        ""
-    };
-    ends + advice
 }

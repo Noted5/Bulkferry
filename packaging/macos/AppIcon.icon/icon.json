@@ -1,0 +1,16 @@
+{
+  "fill": { "automatic-gradient": "extended-srgb:0.16078,0.48627,0.93725,1.00000" },
+  "groups": [
+    {
+      "layers": [{ "image-name": "middle.svg", "name": "middle" }],
+      "shadow": { "kind": "neutral", "opacity": 0.5 },
+      "translucency": { "enabled": false, "value": 0.5 }
+    },
+    {
+      "layers": [{ "image-name": "slabs.svg", "name": "slabs" }],
+      "shadow": { "kind": "neutral", "opacity": 0.5 },
+      "translucency": { "enabled": false, "value": 0.5 }
+    }
+  ],
+  "supported-platforms": { "squares": ["macOS"] }
+}

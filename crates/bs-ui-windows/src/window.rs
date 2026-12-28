@@ -2,12 +2,13 @@
 
 use crate::look::{HEIGHT, Look, WIDTH};
 use crate::motion::Arrive;
-use crate::online::{self, LinkForm};
 use crate::settings::LIMITS;
 use crate::system::{self, Pick};
 use bs_core::history::{Entry, History};
 use bs_core::kind::Kind;
 use bs_core::settings::{Happening, Settings, Shortcut, Theme, parse_limit, show_limit};
+use bs_ipc::form::LinkForm;
+use bs_ipc::words;
 use bs_ipc::{Change, Command, Offer, Place, Push, Server, Show, Stage, State, Transfer, Watch, Way};
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -590,7 +591,7 @@ impl Component for Window {
                 }
             }
             Message::Zip(zip) => self.zip = zip,
-            Message::Field(text) => match online::split(&text).filter(|_| matches!(self.screen, Screen::Connect(_))) {
+            Message::Field(text) => match words::split(&text).filter(|_| matches!(self.screen, Screen::Connect(_))) {
                 Some((address, code)) => (self.field, self.code) = (address, code),
                 None => self.field = text,
             },

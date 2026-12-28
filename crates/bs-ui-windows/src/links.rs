@@ -3,28 +3,11 @@
 use crate::look::*;
 use crate::window::{After, Message, Screen, Window};
 use bs_core::text::{count, files, size, until};
+use bs_ipc::words::{end, times};
 use bs_ipc::{Change, Command, Inbox, Life, MyLink};
 use windows_reactor::*;
 
 type Context = ViewContext<Window>;
-
-fn times(number: u64) -> String {
-    match number {
-        0 => "Not downloaded yet".into(),
-        number => format!("Downloaded {}", count(number as usize, "time", "times")),
-    }
-}
-
-fn end(link: &MyLink) -> String {
-    match (&link.life, link.expires) {
-        (Life::Uploading(percent), _) => format!("Uploading, {percent} %"),
-        (Life::Withdrawn(Some(end)), _) => format!("Withdrawn. It can come back until {}", until(*end)),
-        (Life::Withdrawn(None), _) => "Withdrawn".into(),
-        (Life::Over, _) => "It has ended".into(),
-        (Life::Ready, Some(end)) => format!("Until {}", until(end)),
-        (Life::Ready, None) => "Without an end".into(),
-    }
-}
 
 impl Window {
     pub fn my_link(&self) -> Option<&MyLink> {

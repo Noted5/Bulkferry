@@ -29,6 +29,7 @@ The libraries that BulkShare uses directly:
 | zbus | Notifications, keys and more on Linux | MIT |
 | rodio, cpal | Sounds on Linux | MIT or Apache-2.0, and Apache-2.0 |
 | arboard, rfd | Clipboard and file dialogs on Linux | MIT or Apache-2.0, and MIT |
+| objc2 with block2, dispatch2 and the objc2 crates for the parts of macOS | Window, menu bar, notifications and start at login on macOS | MIT, Zlib or Apache-2.0 |
 | velopack, ureq | Loading and installing updates | MIT, and MIT or Apache-2.0 |
 | webpki-roots | Certificate authorities of Mozilla, for updates | CDLA-Permissive-2.0 |
 | axum, tower, futures-util | The server | MIT, and MIT or Apache-2.0 |

@@ -3,6 +3,7 @@
 use bs_core::settings::Happening;
 
 /// Bytes before the first sample in a simple WAV file.
+#[cfg(any(windows, target_os = "linux", test))]
 pub const HEADER: usize = 44;
 #[cfg(target_os = "linux")]
 pub const CHANNELS: u16 = 2;
@@ -20,6 +21,7 @@ pub fn data(what: Happening) -> &'static [u8] {
     }
 }
 
+#[cfg(any(windows, target_os = "linux", test))]
 pub fn samples(what: Happening, volume: u8) -> impl Iterator<Item = i16> {
     // Ears hear loudness in steps, so half the volume needs a quarter of the strength.
     let factor = i32::from(volume.min(100)) * i32::from(volume.min(100));

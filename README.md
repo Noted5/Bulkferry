@@ -2,7 +2,7 @@
 
 Send files to someone on your network, or get a link for everyone else. Right-click, choose BulkShare, done.
 
-> **Early development.** There is no release yet. The apps for Windows and Linux can be built and tried, see below. The first public version is described in the [plan](docs/plan.md).
+> **Early development.** There is no release yet. The apps for Windows, Linux and macOS can be built and tried, see below. The first public version is described in the [plan](docs/plan.md).
 
 ## What it will be
 
@@ -42,6 +42,16 @@ Then open BulkShare from the list of apps once. After that, right-click a file i
 
 ![BulkShare on GNOME and on KDE](docs/images/linux.png)
 
+**The macOS app** runs on macOS 13 and newer, with Liquid Glass on macOS 26 and newer. On a Mac with Rust and Xcode, this builds `BulkShare.app` and a disk image into `target/macos`:
+
+```
+bash packaging/macos/build.sh
+```
+
+Open the disk image, drag BulkShare to Applications and open it. A copy that was downloaded is blocked the first time, because BulkShare has no paid certificate of Apple. Then open System Settings, **Privacy & Security**, scroll down and choose **Open Anyway**. After that, right-click a file in the Finder and choose **BulkShare**, under **Quick Actions** or **Services**.
+
+![The main page, an offer and a transfer in the macOS app](docs/images/macos.png)
+
 **The server** runs with Docker, for now only for testing. Then open `http://localhost:8080` and enter the setup code from the log. See [Set up BulkShare Server](docs/setup-server.md).
 
 ![The upload page and the page that visitors see while an upload is running](docs/images/website.png)
@@ -60,6 +70,7 @@ docker compose logs
 - [Results of milestone 4: the website](docs/m4-results.md)
 - [Results of milestone 5: the app and the server together](docs/m5-results.md)
 - [Results of milestone 6: the Linux app](docs/m6-results.md)
+- [Results of milestone 7: the macOS app](docs/m7-results.md)
 - [API of the server](docs/api.md)
 - [Local network protocol](docs/protocol-lan.md)
 - [Results of the first experiments](docs/experiments/README.md)

@@ -110,6 +110,9 @@ impl Agent {
         heard: Receiver<Heard>,
         game: Arc<AtomicBool>,
     ) -> Self {
+        // Several agents and servers share the limit of this one program.
+        #[cfg(target_os = "macos")]
+        bs_agent::macos::allow_many_files();
         let mut tries = 0;
         let again = || Options {
             data_dir: options.data_dir.clone(),

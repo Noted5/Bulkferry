@@ -8,6 +8,8 @@ What gets built, in which order, and how we know a step is finished. The full sp
 
 **M5 is built:** the app makes links on a server, uses the home address first, and takes files from the website. It was tested on one PC, also with a rebuilt relay. Its extra features are built too: messages to Discord, Slack, ntfy, Gotify and webhooks (F11), uploads from ShareX (F21), warnings about the server (F51) and the notice about new versions (F52). It was tested with a real relay at Oracle and a real home server: 5 GB arrived unchanged, also with a restart of the relay in the middle. See the [results of M5](m5-results.md).
 
+**M7, the macOS app, is built and tested** on a Mac with Apple silicon, together with Windows and Linux. See the [results of M7](m7-results.md).
+
 **Second round of wishes:** own accent colour, rules for the background, several disks and folders for types of files, a page for every user, and a review of security, mistakes and speed. See the [results](m5-results.md#several-disks-users-and-a-review).
 
 **Third round of ideas, before M6:** 17 ideas in five parts, with a stop after each.
@@ -38,9 +40,9 @@ What gets built, in which order, and how we know a step is finished. The full sp
 | [2. Right-click entry](experiments/02-windows-menu.md) | Proceed | A look at the real menu |
 | [3. Speed with TLS](experiments/03-tls-speed.md) | Proceed | PC to Mac |
 | [4. Arc in Docker](experiments/04-arc-in-docker.md) | Proceed | Nothing before M3 |
-| [5. Velopack](experiments/05-velopack.md) | Proceed on Windows | macOS |
+| [5. Velopack](experiments/05-velopack.md) | Proceed on Windows | macOS, belongs to M8 |
 | [6. Relay](experiments/06-relay.md) | Proceed | Nothing. Tested for real in M5 |
-| [7. macOS app](experiments/07-macos-ad-hoc.md) | Open | Everything, before M7 |
+| [7. macOS app](experiments/07-macos-ad-hoc.md) | Proceed | A downloaded copy, before M8 |
 
 ## Decisions the owner still has to make
 

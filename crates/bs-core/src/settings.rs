@@ -116,6 +116,57 @@ pub fn show_limit(limit: u64) -> String {
     format!("{}", (limit as f64 / 1e4).round() / 100.0)
 }
 
+/// Keys of Windows and macOS: digits, letters, and F1 to F11
+const MAC_CODES: [(u16, u16); 47] = [
+    (0x30, 29),
+    (0x31, 18),
+    (0x32, 19),
+    (0x33, 20),
+    (0x34, 21),
+    (0x35, 23),
+    (0x36, 22),
+    (0x37, 26),
+    (0x38, 28),
+    (0x39, 25),
+    (0x41, 0),
+    (0x42, 11),
+    (0x43, 8),
+    (0x44, 2),
+    (0x45, 14),
+    (0x46, 3),
+    (0x47, 5),
+    (0x48, 4),
+    (0x49, 34),
+    (0x4A, 38),
+    (0x4B, 40),
+    (0x4C, 37),
+    (0x4D, 46),
+    (0x4E, 45),
+    (0x4F, 31),
+    (0x50, 35),
+    (0x51, 12),
+    (0x52, 15),
+    (0x53, 1),
+    (0x54, 17),
+    (0x55, 32),
+    (0x56, 9),
+    (0x57, 13),
+    (0x58, 7),
+    (0x59, 16),
+    (0x5A, 6),
+    (0x70, 122),
+    (0x71, 120),
+    (0x72, 99),
+    (0x73, 118),
+    (0x74, 96),
+    (0x75, 97),
+    (0x76, 98),
+    (0x77, 100),
+    (0x78, 101),
+    (0x79, 109),
+    (0x7A, 103),
+];
+
 /// Keys that work in every program.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Shortcut {
@@ -145,6 +196,19 @@ impl Shortcut {
         (self.control || self.alt) && self.key_name().is_some()
     }
 
+    /// The settings have the numbers of Windows. macOS counts the places on the keyboard.
+    pub fn mac_code(self) -> Option<u16> {
+        MAC_CODES
+            .iter()
+            .find(|(key, _)| *key == self.key)
+            .map(|(_, code)| *code)
+    }
+
+    /// The number for the settings
+    pub fn from_mac(code: u16) -> Option<u16> {
+        MAC_CODES.iter().find(|(_, own)| *own == code).map(|(key, _)| *key)
+    }
+
     fn key_name(self) -> Option<String> {
         match self.key {
             0x30..=0x39 | 0x41..=0x5A => char::from_u32(self.key.into()).map(String::from),
@@ -156,7 +220,12 @@ impl Shortcut {
 
 impl std::fmt::Display for Shortcut {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for (on, name) in [(self.control, "Ctrl"), (self.alt, "Alt"), (self.shift, "Shift")] {
+        let (control, alt) = if cfg!(target_os = "macos") {
+            ("Control", "Option")
+        } else {
+            ("Ctrl", "Alt")
+        };
+        for (on, name) in [(self.control, control), (self.alt, alt), (self.shift, "Shift")] {
             if on {
                 write!(f, "{name} + ")?;
             }
@@ -274,7 +343,13 @@ mod tests {
         assert!(!settings.sounds.get(Happening::Sent) && settings.sounds.get(Happening::Failed));
         settings.anonymous = true;
         assert_eq!(settings.shown_name(), ANONYMOUS);
-        assert_eq!(settings.shortcut.unwrap().to_string(), "Ctrl + Shift + F9");
+        let keys = settings.shortcut.unwrap();
+        let control = if cfg!(target_os = "macos") { "Control" } else { "Ctrl" };
+        assert_eq!(keys.to_string(), format!("{control} + Shift + F9"));
+        assert_eq!((keys.mac_code(), Shortcut::from_mac(101)), (Some(101), Some(keys.key)));
+        for (key, code) in MAC_CODES {
+            assert!(Shortcut { key, ..keys }.is_allowed() && Shortcut::from_mac(code) == Some(key));
+        }
         let bad = |change: fn(&mut Shortcut)| {
             let mut shortcut = Shortcut::default();
             change(&mut shortcut);

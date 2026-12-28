@@ -93,6 +93,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - "BulkShare" in the right-click menu of GNOME Files, Dolphin, Nemo and Thunar. BulkShare keeps these entries up to date and removes them completely.
 - A .deb for Ubuntu 22.04, Debian 12 and newer, and an AppImage of 9 MB for other systems. Both can be built with one command and Docker.
 - On Linux, `bulkshare --copied` opens the window with copied files or a copied text. The keyboard settings of the system can give it keys.
+- **macOS app** for macOS 13 and newer, with Liquid Glass on macOS 26 and newer: the same screens as on Windows and Linux, an icon in the menu bar, notifications with buttons, sounds, and "BulkShare" for files and folders in the Finder.
+- `BulkShare.app` and its disk image of 7 MB can be built with one command on a Mac.
 
 ### Security
 
