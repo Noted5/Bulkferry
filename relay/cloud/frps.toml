@@ -5,6 +5,9 @@ bindPort = 7000
 auth.method = "token"
 auth.token = "{{ .Envs.FRP_TOKEN }}"
 transport.tls.force = true
+# From setup.sh
+transport.tls.certFile = "/etc/frp/tls/relay.crt"
+transport.tls.keyFile = "/etc/frp/tls/relay.key"
 
 # The home server may only open the two web ports.
 allowPorts = [{ single = 80 }, { single = 443 }]

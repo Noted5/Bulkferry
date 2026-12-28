@@ -29,14 +29,21 @@ if ! command -v docker >/dev/null || ! sudo docker compose version >/dev/null 2>
   sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq docker.io docker-compose-v2
 fi
 
-echo "3/4 Creating the secret"
+echo "3/4 Creating the secret and the certificate"
 if [ ! -f .env ]; then
   (umask 077 && printf 'FRP_TOKEN=%s\n' "$(openssl rand -hex 32)" > .env)
 fi
+# By this certificate, the home server knows that it talks to this relay and to nobody in between.
+if [ ! -f tls/relay.crt ]; then
+  mkdir -p tls
+  (umask 077 && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 36500 \
+    -subj /CN=bulkshare-relay -addext subjectAltName=DNS:bulkshare-relay -keyout tls/relay.key -out tls/relay.crt 2>/dev/null)
+fi
 
 echo "4/4 Starting the relay"
-sudo docker compose up -d
+sudo docker compose up -d --force-recreate
 
 echo
-echo "Done. Copy this line into relay/home/.env on your home server:"
+echo "Done. Your home server needs these two lines:"
 cat .env
+echo "RELAY_CERT=$(grep -v -- ----- tls/relay.crt | tr -d '\n')"

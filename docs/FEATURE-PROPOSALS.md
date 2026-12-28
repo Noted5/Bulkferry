@@ -105,7 +105,7 @@ Added after your first choices. Nothing here is ticked yet.
 | --- | --- | --- | --- | --- |
 | [*] | F51. Server health alerts | A message when the disk is almost full, the DuckDNS update fails or the certificate is about to expire. Uses F11 | S | Yes |
 | [*] | F52. Update notice | The WebUI shows when a new server version is out and what changed | S | Yes |
-| [*] | F53. More languages | App and website in other languages (Erugo and Pingvin X have this) | S per language | |
+| [*] | F53. More languages | App and website in other languages (Erugo and Pingvin X have this) | S per language | Moved to version 1.1 |
 
 ## Wishes of the owner
 

@@ -1,0 +1,126 @@
+# A tag such as v1.0.0 builds everything and makes a draft. Nobody sees it until somebody publishes it by hand.
+# See docs/releasing.md.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      # The tag, the programs and the change log have to agree.
+      - id: version
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "::error::Cargo.toml says $version"; exit 1; }
+          [ -n "$(bash packaging/notes.sh "$version")" ] || { echo "::error::CHANGELOG.md has nothing about $version"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - run: dotnet tool install --global vpk --version 1.2.161
+      - run: powershell -ExecutionPolicy Bypass -File packaging\windows\release.ps1 -Unsigned -Out dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: files-windows
+          path: dist
+          if-no-files-found: error
+
+  linux:
+    needs: version
+    strategy:
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -f packaging/linux/Dockerfile --output dist .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: files-${{ matrix.os }}
+          path: dist
+          if-no-files-found: error
+
+  macos:
+    needs: version
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - run: bash packaging/macos/build.sh dist universal
+      - uses: actions/upload-artifact@v7
+        with:
+          name: files-macos
+          path: dist/*.dmg
+          if-no-files-found: error
+
+  server:
+    needs: version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/noted5/bulkshare-server
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+        env:
+          TOKEN: ${{ github.token }}
+      - run: docker buildx create --use
+      # Only with its number. "latest" follows when the release is published.
+      - run: >-
+          docker buildx build -f docker/Dockerfile --platform linux/amd64,linux/arm64 --provenance=false
+          --label org.opencontainers.image.source=https://github.com/Noted5/BulkShare
+          --label org.opencontainers.image.version="$VERSION"
+          --label org.opencontainers.image.licenses=MIT
+          --tag "$IMAGE:$VERSION" --push .
+
+  draft:
+    needs: [version, windows, linux, macos, server]
+    runs-on: ubuntu-latest
+    # Holds the key for updates. Somebody has to allow every use of it, see docs/releasing.md.
+    environment: release
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: files-*
+          merge-multiple: true
+          path: dist
+      # Without the source code around it, building is not possible.
+      - run: |
+          sed '/# Only for "docker compose up -d --build"/,/dockerfile:/d' docker/compose.yml > dist/compose.yml
+          ! grep -n build dist/compose.yml
+          cp docker/.env.example dist/env.example
+      - name: Sign the list of files
+        env:
+          UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
+        run: |
+          [ -n "$UPDATE_KEY" ] || { echo "::error::The secret UPDATE_KEY is missing in the environment release"; exit 1; }
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$UPDATE_KEY" > "$key"
+          bash packaging/checksums.sh dist "$key"
+      - run: |
+          bash packaging/notes.sh "$VERSION" > notes.md
+          printf '\n[Code signing policy and privacy](https://github.com/Noted5/BulkShare#code-signing-policy)\n' >> notes.md
+      - run: gh release create "v$VERSION" --draft --verify-tag --title "BulkShare $VERSION" --notes-file notes.md dist/*

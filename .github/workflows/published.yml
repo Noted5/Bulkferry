@@ -1,0 +1,21 @@
+# As soon as a release is published, new installations of the server get it.
+name: Published
+
+on:
+  release:
+    types: [released]
+
+permissions:
+  packages: write
+
+jobs:
+  latest:
+    runs-on: ubuntu-latest
+    env:
+      IMAGE: ghcr.io/noted5/bulkshare-server
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+        env:
+          TOKEN: ${{ github.token }}
+      - run: docker buildx imagetools create --tag "$IMAGE:latest" "$IMAGE:${TAG#v}"

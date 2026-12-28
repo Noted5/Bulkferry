@@ -42,6 +42,7 @@ FROM scratch
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /bulkshare-server /bulkshare-server
 COPY --from=build /volumes/ /
+COPY LICENSE THIRD_PARTY_LICENSES.txt /
 USER 1000:1000
 WORKDIR /data
 VOLUME ["/data", "/files"]

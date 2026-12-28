@@ -2,6 +2,8 @@
 *
 !Cargo.toml
 !Cargo.lock
+!LICENSE
+!THIRD_PARTY_LICENSES.txt
 !rust-toolchain.toml
 !crates
 !assets

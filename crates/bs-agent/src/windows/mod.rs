@@ -59,12 +59,7 @@ pub fn run() -> i32 {
     if !quiet && let Ok(_) = bs_ipc::send(&data_dir, open.clone()) {
         return 0;
     }
-    let news = (updated && quiet).then(|| Note {
-        id: "updated".into(),
-        title: format!("BulkShare {} is installed", bs_core::VERSION),
-        body: "The update is done, and everything works as before".into(),
-        buttons: crate::Buttons::None,
-    });
+    let news = (updated && quiet).then(crate::release::installed);
     let first = [(!quiet).then_some(open), updated.then_some(Command::LookForUpdate)];
     match start(data_dir, first.into_iter().flatten().collect(), news) {
         Ok(()) => 0,
@@ -236,10 +231,10 @@ struct Windows {
 
 impl Host for Windows {
     fn open_window(&mut self, front: bool) -> Result<(), String> {
-        if !setup::runtime_is_there() {
-            let agent = self.agent.clone();
+        if !setup::window_can_open(&self.folder) {
+            let (agent, folder) = (self.agent.clone(), self.folder.clone());
             std::thread::spawn(move || {
-                if setup::offer_runtime()
+                if setup::offer_runtime(&folder)
                     && let Some(agent) = agent.get()
                 {
                     agent.send(Command::Open(Show::Home, Place::Centre));

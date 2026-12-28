@@ -5,7 +5,8 @@ name: bulkshare
 
 services:
   bulkshare:
-    image: bulkshare-server
+    image: ghcr.io/noted5/bulkshare-server:latest
+    # Only for "docker compose up -d --build", which makes the image from the source code
     build:
       context: ..
       dockerfile: docker/Dockerfile

@@ -29,6 +29,24 @@ pub fn line(message: &impl serde::Serialize) -> io::Result<Vec<u8>> {
 /// Set for a window that the agent has opened. If the agent ends in that moment, the window must not start it again.
 pub const OPENED: &str = "BULKSHARE_OPENED";
 
+/// The AppImage that this program came in. It is only unpacked for as long as it runs, and the file itself stays.
+///
+/// Every program that is started from an AppImage inherits these variables, so they may be about another one.
+#[cfg(target_os = "linux")]
+pub fn app_image() -> Option<std::path::PathBuf> {
+    let unpacked = Path::new(&std::env::var_os("APPDIR")?).canonicalize().ok()?;
+    let own = std::env::current_exe().ok()?.starts_with(unpacked);
+    own.then(|| std::env::var_os("APPIMAGE").map(Into::into)).flatten()
+}
+
+/// The library of Microsoft that starts the window on Windows 10. The agent fetches it, and the window loads it.
+#[cfg(windows)]
+pub fn loader(data_dir: &Path) -> std::path::PathBuf {
+    data_dir
+        .join("loader")
+        .join("Microsoft.WindowsAppRuntime.Bootstrap.dll")
+}
+
 /// Longest line. A selection of 100,000 long paths stays below it.
 pub const MAX_LINE: u64 = 64 << 20;
 

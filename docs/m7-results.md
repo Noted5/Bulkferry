@@ -61,11 +61,11 @@ These need a person in front of the Mac.
 - A copy that was downloaded from the internet, and "Open Anyway".
 - macOS 13 to 26, which get normal buttons instead of glass before version 26. Only macOS 27 was at hand.
 - Macs with Intel processors, several screens, full screen and quiet mode, VoiceOver, and guests with a phone.
-- The new checks on GitHub, and the Linux version of the parts that changed. GitHub builds and tests it with every push.
+- Later, GitHub built and tested everything on Windows, Linux and macOS. All checks passed.
 
 ## Known limits
 
-- This version does not update itself. That is part of M8.
+- This version does not update itself. M8 added that.
 - macOS shows two programs, `bulkshare-agent` and `bulkshare-macos`, in its list of processes while the window is open.
 
 ## Automatic tests

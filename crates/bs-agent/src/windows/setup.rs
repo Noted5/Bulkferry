@@ -17,6 +17,12 @@ use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 
 /// The window needs at least this version. It comes from `windows-reactor`.
 const NEEDED: [u16; 3] = [2, 6, 4];
+/// The first version of Windows that starts the window without the loader below
+const WINDOWS_11: u32 = 22_000;
+/// Where the loader comes from: a package of Microsoft with a fixed version and checksum. Its licence allows only
+/// Microsoft and apps to hand it out, so it comes from there, and only where somebody needs it. See decision 0002.
+const LOADER: &str = "https://api.nuget.org/v3-flatcontainer/microsoft.windowsappsdk.foundation/2.7.2/microsoft.windowsappsdk.foundation.2.7.2.nupkg";
+const LOADER_SHA256: &str = "a9adc6a1b868aa3ff4b726a27998f2c6d40de025ca3aa5f695d7d93b04062b38";
 /// The version that BulkShare installs, from Microsoft's list of downloads.
 const RUNTIME: &str = "2.7/2.7.2";
 const PAGE: &str = "https://learn.microsoft.com/windows/apps/windows-app-sdk/downloads";
@@ -56,8 +62,44 @@ pub fn uninstall(data_dir: &Path) -> i32 {
     0
 }
 
+/// Whether the window can open.
+pub fn window_can_open(data_dir: &Path) -> bool {
+    runtime_is_there() && loader_is_there(data_dir)
+}
+
+fn loader_is_there(data_dir: &Path) -> bool {
+    let build = windows_version::OsVersion::current().build;
+    build >= WINDOWS_11 || bs_ipc::loader(data_dir).is_file()
+}
+
+/// Takes the one small library out of Microsoft's package.
+fn get_loader(data_dir: &Path) -> Result<(), String> {
+    let trouble = |error: String| format!("A part from Microsoft for Windows 10 is missing ({error}).");
+    let package = crate::release::known(LOADER, LOADER_SHA256).map_err(trouble)?;
+    let kind = if std::env::consts::ARCH == "aarch64" {
+        "win-arm64"
+    } else {
+        "win-x64"
+    };
+    let path = bs_ipc::loader(data_dir);
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(package)).map_err(|error| trouble(error.to_string()))?;
+    let mut save = |inside: &str, to: &Path| -> std::io::Result<()> {
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut zip.by_name(inside).map_err(std::io::Error::other)?, &mut bytes)?;
+        std::fs::create_dir_all(to.parent().unwrap_or(to))?;
+        // It counts as there only when it is complete.
+        let part = to.with_extension("part");
+        std::fs::write(&part, bytes)?;
+        std::fs::rename(part, to)
+    };
+    save("license.txt", &path.with_extension("license.txt"))
+        .and_then(|()| save(&format!("runtimes/{kind}/native/{name}"), &path))
+        .map_err(|error| trouble(bs_core::text::reason(&error)))
+}
+
 /// Whether the Windows App Runtime for this user is new enough.
-pub fn runtime_is_there() -> bool {
+fn runtime_is_there() -> bool {
     let architecture = match std::env::consts::ARCH {
         "aarch64" => "arm64",
         _ => "x64",
@@ -94,17 +136,17 @@ fn packages(family: PCWSTR) -> Vec<String> {
 
 /// Asks once, then downloads and installs. Blocks until it is done.
 /// Returns whether the window can open now.
-pub fn offer_runtime() -> bool {
+pub fn offer_runtime(data_dir: &Path) -> bool {
     static ASKING: AtomicBool = AtomicBool::new(false);
     if ASKING.swap(true, Ordering::Relaxed) {
         return false;
     }
     let question = "BulkShare needs a free part of Windows from Microsoft to show its window: \
                     the Windows App Runtime.\n\nDownload it from Microsoft (125 MB) and install it now? \
-                    This can take a few minutes.";
+                    This can take a few minutes. The licence terms of Microsoft apply to it.";
     let mut done = false;
     if say(question, MB_YESNO | MB_ICONQUESTION) == IDYES {
-        match get_runtime() {
+        match get_runtime().and_then(|()| get_missing_loader(data_dir)) {
             Ok(()) => done = true,
             Err(problem) => {
                 let words = format!("{problem}\n\nOpen the download page of Microsoft to install it by hand?");
@@ -119,7 +161,19 @@ pub fn offer_runtime() -> bool {
     done
 }
 
+fn get_missing_loader(data_dir: &Path) -> Result<(), String> {
+    if loader_is_there(data_dir) {
+        Ok(())
+    } else {
+        get_loader(data_dir)
+    }
+}
+
 fn get_runtime() -> Result<(), String> {
+    // On Windows 10, only the small loader may be missing.
+    if runtime_is_there() {
+        return Ok(());
+    }
     let architecture = if std::env::consts::ARCH == "aarch64" {
         "arm64"
     } else {
@@ -202,6 +256,16 @@ mod tests {
         for old in ["2.6.3.0", "2.5.10.0", "1.9.9.0", "", "x"] {
             assert!(!fits(&name(old), "x64"), "{old}");
         }
+    }
+
+    #[test]
+    #[ignore = "loads 7 MB from Microsoft"]
+    fn the_loader_for_windows_10_comes_from_microsoft() {
+        let folder = tempfile::tempdir().unwrap();
+        get_loader(folder.path()).unwrap();
+        let library = bs_ipc::loader(folder.path());
+        assert_eq!(signer(&library).as_deref(), Some("Microsoft Corporation"));
+        assert!(library.with_extension("license.txt").is_file());
     }
 
     #[test]

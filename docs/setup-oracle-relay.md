@@ -98,7 +98,7 @@ scp -i ~/.ssh/bulkshare-relay -r relay/cloud ubuntu@RELAY_IP:relay
 ssh -i ~/.ssh/bulkshare-relay ubuntu@RELAY_IP "bash relay/setup.sh"
 ```
 
-The script opens the server's own firewall, installs Docker, creates a secret and starts the relay. At the end it prints a line with `FRP_TOKEN=`. Treat it like a password.
+The script opens the server's own firewall, installs Docker, creates a secret and starts the relay. At the end it prints two lines. `FRP_TOKEN=` is a secret, so treat it like a password. `RELAY_CERT=` tells your home server how to recognise this relay.
 
 ## 6. Add the DNS record
 
@@ -114,7 +114,7 @@ Copy the folder `relay/home` to your home server, then follow the part that fits
 
 **Linux**
 
-In the copied folder, run this and paste the `FRP_TOKEN=` line when it asks:
+In the copied folder, run this and paste the two lines when it asks:
 
 ```bash
 bash connect.sh RELAY_IP share.example.com
@@ -139,7 +139,7 @@ bash connect.sh RELAY_IP share.example.com
 **Windows or macOS (Docker Desktop)**
 
 1. Copy `.env.example` to `.env`.
-2. Fill in `RELAY_IP`, `FRP_TOKEN` and `SHARE_DOMAIN`.
+2. Fill in `RELAY_IP`, `FRP_TOKEN`, `RELAY_CERT` and `SHARE_DOMAIN`.
 3. Run `docker compose up -d`.
 
 No ports are used on the home server, so this does not clash with the Unraid web page or other containers.
@@ -153,11 +153,11 @@ Turn off Wi-Fi on your phone and open `https://share.example.com`. You should se
 You need the whole repository on the home server now, not only `relay/home`.
 
 1. Stop the test page. In its folder, run `docker compose down`.
-2. In the folder `docker` of the repository, copy `.env.example` to `.env`. Fill in `SHARE_DOMAIN`, `RELAY_IP` and `FRP_TOKEN` with the values from the test page, and `BULKSHARE_LAN_URL` with the address of the server at home, such as `http://HOME_IP:8080`.
+2. In the folder `docker` of the repository, copy `.env.example` to `.env`. Fill in `SHARE_DOMAIN`, `RELAY_IP`, `FRP_TOKEN` and `RELAY_CERT` with the values from the test page, and `BULKSHARE_LAN_URL` with the address of the server at home, such as `http://HOME_IP:8080`.
 3. On Unraid, also set the folders and the user, `APP_FOLDER` for the app in appdata, `FILES_FOLDER` for the uploads, `PUID=99` and `PGID=100`. See [Choose where everything goes](setup-server.md#choose-where-everything-goes). If another container uses port 8080 already, choose another `BULKSHARE_PORT`.
 4. Start it, and read the setup code in the log:
    ```bash
-   docker compose -f compose.relay.yml up -d --build
+   docker compose -f compose.relay.yml up -d
    docker compose -f compose.relay.yml logs bulkshare
    ```
 5. Open `https://share.example.com` and set up the server.
@@ -171,7 +171,7 @@ You need the whole repository on the home server now, not only `relay/home`.
 | The page never loads | The ingress rules are missing, or DNS is wrong. `nslookup share.example.com` must show `RELAY_IP` |
 | A Cloudflare error page | The record is not set to "DNS only" |
 | Security warning | The certificate is not ready. See `docker compose logs web` |
-| No connection to the relay | See `docker compose logs tunnel`. "token doesn't match" means `FRP_TOKEN` is wrong |
+| No connection to the relay | See `docker compose logs tunnel`. "token doesn't match" means `FRP_TOKEN` is wrong. "failed to verify certificate" means `RELAY_CERT` belongs to another relay |
 | "Pool overlaps with other one on this address space" | Your network already uses `172.30.50.0/24`. Change it to another private range in the compose file and in the Caddyfile |
 
 ## Good to know
@@ -181,4 +181,5 @@ You need the whole repository on the home server now, not only `relay/home`.
 - Sign in to Oracle about once a month. Accounts left idle for 30 days may be suspended.
 - BulkShare Server looks at this way once a minute. If it is down for more than 5 minutes, the website shows it under Settings, Health, and sends a message if you have set that up.
 - Update the relay now and then: `sudo apt update && sudo apt upgrade -y`.
-- If the server disappears, repeat steps 3 to 5 and change the IP address in DNS and in `.env`. Files and links are not affected.
+- **A relay from before version 1.0** has no certificate yet, and goes on working. To add it, repeat step 5: the secret stays the same. Then add the new line `RELAY_CERT=` to `.env` at home and start again.
+- If the server disappears, repeat steps 3 to 5, and change the IP address in DNS and the values in `.env`. Files and links are not affected.

@@ -8,8 +8,9 @@ Tell us what you did, what happened, and which version you used. This is a small
 
 ## Supported versions
 
-There is no release yet. After the first one, only the newest version gets fixes.
+Only the newest version gets fixes.
 
 ## Good to know
 
-Online shares are encrypted on the way, but the owner of the server can read the stored files.
+- Files are encrypted on their way. On a server, whoever runs it can read them, except in end-to-end encrypted links.
+- Updates are installed only with the signature of this project. See [how that works](docs/decisions/0003-sign-updates-ourselves.md).

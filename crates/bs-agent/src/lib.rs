@@ -8,10 +8,14 @@ mod buttons;
 pub mod linux;
 #[cfg(target_os = "macos")]
 pub mod macos;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+mod release;
 mod server;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod sounds;
 mod transfers;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod update;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod view;
 mod waiting;

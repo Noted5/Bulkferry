@@ -25,9 +25,8 @@ fn places() -> io::Result<Places> {
         set.filter(|path| path.is_absolute())
             .unwrap_or_else(|| home.join(usual))
     };
-    // An AppImage is only unpacked for as long as it runs. The file itself stays.
-    let program = match std::env::var_os("APPIMAGE") {
-        Some(image) => image.into(),
+    let program = match bs_ipc::app_image() {
+        Some(image) => image,
         None => std::env::current_exe()?,
     };
     Ok(Places {

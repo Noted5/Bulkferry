@@ -28,7 +28,7 @@ install -D -m755 "$built/bulkshare-window" "$root/usr/lib/bulkshare/bulkshare-wi
 install -D -m644 packaging/linux/bulkshare.desktop "$root/usr/share/applications/bulkshare.desktop"
 install -D -m644 web/apps/server/public/icon.svg "$root/usr/share/icons/hicolor/scalable/apps/bulkshare.svg"
 install -D -m644 LICENSE "$root/usr/share/doc/bulkshare/copyright"
-install -D -m644 THIRD_PARTY_NOTICES.md "$root/usr/share/doc/bulkshare/THIRD_PARTY_NOTICES.md"
+install -m644 THIRD_PARTY_NOTICES.md THIRD_PARTY_LICENSES.txt "$root/usr/share/doc/bulkshare/"
 desktop-file-validate "$root/usr/share/applications/bulkshare.desktop"
 
 # The .deb

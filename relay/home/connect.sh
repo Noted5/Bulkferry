@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Connects this home server to the relay. For Linux and Unraid.
 # Usage: bash connect.sh RELAY_IP share.example.com
-# It asks for the FRP_TOKEN line, or reads it from a pipe.
+# It asks for the two lines that setup.sh printed, or reads them from a pipe.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -21,11 +21,14 @@ if ! [[ $domain =~ ^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]]; then
 fi
 
 line=
+second=
 if [ -t 0 ]; then
-  read -rsp "Paste the FRP_TOKEN line from the relay (it stays hidden): " line
-  echo
+  echo "Paste the two lines from the relay, FRP_TOKEN and RELAY_CERT, and press Enter. They stay hidden."
+  read -rs line
+  read -rs second
 else
   read -r line || true
+  read -r second || true
 fi
 token=$(printf '%s' "$line" | tr -d '\r\n ' | sed 's/^.*FRP_TOKEN=//')
 if ! [[ $token =~ ^[0-9a-f]{64}$ ]]; then
@@ -33,10 +36,18 @@ if ! [[ $token =~ ^[0-9a-f]{64}$ ]]; then
   exit 1
 fi
 
+cert=$(printf '%s' "$second" | tr -d '\r\n ' | sed 's/^.*RELAY_CERT=//')
+if [ -z "$cert" ]; then
+  echo "Note: without RELAY_CERT, this server cannot check that it talks to your relay."
+elif ! [[ $cert =~ ^[A-Za-z0-9+/]{200,}=*$ ]]; then
+  echo "That does not look like the certificate that setup.sh printed." >&2
+  exit 1
+fi
+
 [ -f .env ] || cp .env.example .env
 umask 077
-grep -vE '^(RELAY_IP|FRP_TOKEN|SHARE_DOMAIN)=' .env > .env.new || true
-printf 'RELAY_IP=%s\nFRP_TOKEN=%s\nSHARE_DOMAIN=%s\n' "$ip" "$token" "$domain" >> .env.new
+grep -vE '^(RELAY_IP|FRP_TOKEN|RELAY_CERT|SHARE_DOMAIN)=' .env > .env.new || true
+printf 'RELAY_IP=%s\nFRP_TOKEN=%s\nRELAY_CERT=%s\nSHARE_DOMAIN=%s\n' "$ip" "$token" "$cert" "$domain" >> .env.new
 mv .env.new .env
 
 docker compose up -d --force-recreate

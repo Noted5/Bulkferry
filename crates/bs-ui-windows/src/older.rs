@@ -2,17 +2,17 @@
 //!
 //! `windows-reactor` loads the Windows App Runtime with two functions that Windows has since version 11. They are
 //! linked with a delay (see `build.rs`), so the program starts without them. If one is missing, the linker's helper
-//! asks [`missing`], which offers the way that Microsoft documents for older versions: its small loader library,
-//! which lies next to the program.
+//! asks [`missing`], which offers the way that Microsoft documents for older versions: its small loader library.
+//! The agent has fetched it before it opens the window.
 #![allow(unsafe_code)]
 
 use std::ffi::{CStr, c_char, c_void};
 use std::ptr::null_mut;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::System::LibraryLoader::{
-    GetModuleHandleW, GetProcAddress, LOAD_LIBRARY_SEARCH_APPLICATION_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
+    GetModuleHandleW, GetProcAddress, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
 };
-use windows::core::{Error, HRESULT, PCWSTR, Result, s, w};
+use windows::core::{Error, HRESULT, HSTRING, PCWSTR, Result, s, w};
 
 /// Major version 2, which stands for all of 2.x.
 const RELEASE: u32 = 0x0002_0000;
@@ -89,14 +89,16 @@ unsafe extern "system" fn add(
 
 fn load() -> Result<()> {
     type Initialize = unsafe extern "system" fn(u32, PCWSTR, u64, i32) -> HRESULT;
-    // SAFETY: the library is only searched next to the program, the signature is the one from `MddBootstrap.h`,
+    let folder = bs_core::dirs::data_dir().ok_or_else(Error::empty)?;
+    let path = HSTRING::from(bs_ipc::loader(&folder).as_path());
+    // SAFETY: the library has its full path, the signature is the one from `MddBootstrap.h`,
     // and it stays loaded until the program ends. The loader needs COM, which the window starts anyway.
     unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
         let library = LoadLibraryExW(
-            w!("Microsoft.WindowsAppRuntime.Bootstrap.dll"),
+            &path,
             None,
-            LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32,
+            LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32,
         )?;
         let initialize = GetProcAddress(library, s!("MddBootstrapInitialize2")).ok_or_else(Error::from_thread)?;
         let initialize = std::mem::transmute::<unsafe extern "system" fn() -> isize, Initialize>(initialize);

@@ -1,12 +1,14 @@
 # BulkShare plan
 
-What gets built, in which order, and how we know a step is finished. The full specification is [`BULKSHARE-PROMPT.md`](../BULKSHARE-PROMPT.md). Work stops after every milestone until the owner says go.
+What gets built, in which order, and how we know a step is finished. The full specification is a private note of the owner, and the documents here quote what matters from it. Work stops after every milestone until the owner says go.
 
 ## Where we are
 
 **M6 is built:** the Linux app with icon, notifications, entries in four file managers, a window made of Arc UI, a .deb and an AppImage. Transfers with Windows work both ways on GNOME and KDE. It was tested in a virtual machine, not on a real computer. See the [results of M6](m6-results.md).
 
 **M5 is built:** the app makes links on a server, uses the home address first, and takes files from the website. It was tested on one PC, also with a rebuilt relay. Its extra features are built too: messages to Discord, Slack, ntfy, Gotify and webhooks (F11), uploads from ShareX (F21), warnings about the server (F51) and the notice about new versions (F52). It was tested with a real relay at Oracle and a real home server: 5 GB arrived unchanged, also with a restart of the relay in the middle. See the [results of M5](m5-results.md).
+
+**M8, the first release, is ready to be published.** See the [results of M8](m8-results.md). More languages (F53) moved to version 1.1.
 
 **M7, the macOS app, is built and tested** on a Mac with Apple silicon, together with Windows and Linux. See the [results of M7](m7-results.md).
 
@@ -92,8 +94,8 @@ With the first dependencies, `cargo audit` and `cargo deny` join the checks.
 
 - **M2:** test a clean Windows without the runtime first. Leave Mica off. Hand over the foreground explicitly. Build the window in the style of [decision 0007](decisions/0007-native-window-in-arc-style.md).
 - **M4:** load the public page separately from the admin pages. Five Arc components already use 123 of 200 KB.
-- **M8:** the installer also carries Microsoft's loader for Windows 10 and its licence. People who install BulkShare have to agree to terms that protect Microsoft's file as its licence asks. See [decision 0002](decisions/0002-windows-app-runtime.md).
-- **M8:** updates with our own signature are built for Windows already. Still to do: releases made by GitHub Actions, macOS and Linux. See [decision 0003](decisions/0003-sign-updates-ourselves.md).
+- **M8:** BulkShare fetches Microsoft's loader for Windows 10 itself. See [decision 0002](decisions/0002-windows-app-runtime.md).
+- **M8:** updates with our own signature, on all systems. See [decision 0003](decisions/0003-sign-updates-ourselves.md).
 
 ## Main risks
 
@@ -101,7 +103,7 @@ With the first dependencies, `cargo audit` and `cargo deny` join the checks.
 | --- | --- |
 | `windows-reactor` is a preview and may change | Pin the version. The window only shows state, so replacing it does not touch the engine |
 | SignPath may not sign the identity package | The classic menu entry is the normal state and has to be good enough alone |
-| macOS updates may need paid signing | Announce new versions and open the release page |
+| macOS updates may need paid signing | They work without it, with our own signature. See [decision 0003](decisions/0003-sign-updates-ourselves.md) |
 | 40 extra features are more work than the core | The core of each milestone comes first. Features that threaten it move to M10 |
 | Oracle may take back the server | Links use an own address, so a new relay needs only a new DNS entry |
 

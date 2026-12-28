@@ -549,7 +549,7 @@ dependencies = [
 
 [[package]]
 name = "bs-agent"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "arboard",
  "aws-lc-rs",
@@ -581,13 +581,15 @@ dependencies = [
  "velopack",
  "windows 0.101.0",
  "windows-registry",
+ "windows-version",
  "winresource",
  "zbus",
+ "zip",
 ]
 
 [[package]]
 name = "bs-cli"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "blake3",
  "bs-core",
@@ -602,7 +604,7 @@ dependencies = [
 
 [[package]]
 name = "bs-client"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "aws-lc-rs",
  "base64 0.22.1",
@@ -624,7 +626,7 @@ dependencies = [
 
 [[package]]
 name = "bs-core"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "blake3",
  "jiff 0.2.46",
@@ -639,7 +641,7 @@ dependencies = [
 
 [[package]]
 name = "bs-ipc"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "bs-core",
  "interprocess",
@@ -651,7 +653,7 @@ dependencies = [
 
 [[package]]
 name = "bs-lan"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -677,7 +679,7 @@ dependencies = [
 
 [[package]]
 name = "bs-server"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "argon2",
  "aws-lc-rs",
@@ -712,7 +714,7 @@ dependencies = [
 
 [[package]]
 name = "bs-shell-windows"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "bs-core",
  "bs-ipc",
@@ -723,7 +725,7 @@ dependencies = [
 
 [[package]]
 name = "bs-ui-linux"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "bs-core",
  "bs-ipc",
@@ -736,7 +738,7 @@ dependencies = [
 
 [[package]]
 name = "bs-ui-macos"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "block2",
  "bs-core",
@@ -753,7 +755,7 @@ dependencies = [
 
 [[package]]
 name = "bs-ui-windows"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "bs-core",
  "bs-ipc",

@@ -2,7 +2,32 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.0.0]
+
+The first public version. Everything below was built before it.
+
+### BulkShare for Windows, Linux and macOS
+
+- Right-click files or folders and send them to somebody in the same network: directly, encrypted, and at full speed. The other side accepts first, all files or some of them.
+- Transfers go on after a lost connection or a restart. Files wait for a computer that is not there yet.
+- A QR code for phones, texts and links, several receivers, folders as a zip, a speed limit, and a history.
+- Links through your own server, with a password and an end date. They can be copied while the upload is still running.
+- Updates that carry the signature of this project and install only after a click. New for Linux and macOS.
+
+### BulkShare Server
+
+- A small Docker image for amd64 and arm64, with a website for phones and desktops.
+- Links that open later, end by themselves, or let others send files to you. Previews, collections, and end-to-end encrypted links.
+- Accounts with passkeys and authenticator apps, or signing in with Google, Discord and others.
+- Several disks, S3 storage, backups at night, and messages to Discord, Telegram, email and more.
+- Four ways to the internet. New: your home server checks that it talks to your own relay.
+
+### Good to know
+
+- The programs are not signed with a paid certificate, so Windows and macOS warn at the first start. [Install BulkShare](https://github.com/Noted5/BulkShare/blob/main/docs/install.md) shows what to do.
+- The ways to the internet "Direct", "Tailscale Funnel" and "Cloudflare Tunnel" are experimental.
+
+## [0.1.0] - before the first release
 
 ### Added
 
@@ -111,6 +136,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The app talks only to a background program of the same Windows account. Before, another account on the same computer could have taken its place and seen paths and passwords of links.
 
 ### Fixed
+
+- On Linux, BulkShare took another program for itself if that one was an AppImage and had started it. An update would have replaced that program.
 
 - Files could not be added to a link any more for a day after somebody had broken off an earlier addition.
 - After signing in for an encrypted link, its key was lost and the link did not open.

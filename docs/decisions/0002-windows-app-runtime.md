@@ -27,12 +27,14 @@ The agent itself does not need the runtime. But BulkShare stays offline until so
 
 BulkShare supports Windows 10 from version 2004 on, as the specification says. Microsoft's runtime supports it too, but `windows-reactor` loads the runtime with two functions that exist only since Windows 11.
 
-So the window links these two with a delay and brings its own versions for a Windows that lacks them (`crates/bs-ui-windows/src/older.rs`). They use Microsoft's documented way for older versions, the small library `Microsoft.WindowsAppRuntime.Bootstrap.dll` next to the program. Windows 11 does not need this library. This way no changed copy of `windows-reactor` is needed.
+So the window links these two with a delay and brings its own versions for a Windows that lacks them (`crates/bs-ui-windows/src/older.rs`). They use Microsoft's documented way for older versions, the small library `Microsoft.WindowsAppRuntime.Bootstrap.dll`. Windows 11 does not need this library. This way no changed copy of `windows-reactor` is needed.
 
-The library comes from Microsoft's package Microsoft.WindowsAppSDK.Foundation. Its licence allows shipping the file inside an app, but not on its own, so it is not in this repository. `packaging/windows/loader.ps1` fetches the package with a fixed version and checksum and takes out the library and the licence. `install.ps1` does this by itself on Windows 10.
+**Changed on 28 December 2026, before the first release:** the library is not in the installer. Its licence would ask everybody who installs BulkShare to agree to terms that protect Microsoft, and SignPath wants no parts under such terms. So BulkShare fetches it, only on Windows 10, in the same step and after the same question as the runtime: from Microsoft's package Microsoft.WindowsAppSDK.Foundation, with a fixed version and checksum. It lies with its licence in the data folder of BulkShare, in `loader`.
 
 ## Tested
 
 On a fresh Windows 10 22H2 without the runtime, on 25 December 2026: the question, the download, the check of the signature, the installation without administrator rights, and the window afterwards. It took about 25 seconds. Microsoft's installer also brings the packages that Windows 10 needs for the loader. See [the results](../m2-results.md#windows-10).
+
+On 28 December 2026 again, with the installer of a release and the loader that BulkShare fetches itself. The window opened within 45 seconds after "Yes".
 
 Not tested: a download that fails half way, an account that is not in the group of administrators, and Windows on ARM.

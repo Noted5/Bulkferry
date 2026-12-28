@@ -2,79 +2,72 @@
 
 Send files to someone on your network, or get a link for everyone else. Right-click, choose BulkShare, done.
 
-> **Early development.** There is no release yet. The apps for Windows, Linux and macOS can be built and tried, see below. The first public version is described in the [plan](docs/plan.md).
+![Sharing files, making a link, uploading, and an offer from somebody else](docs/images/app-and-server.png)
 
-## What it will be
+- **An app** for Windows, Linux and macOS that sits quietly in the tray. It sends files straight to other computers in the local network, at full speed and without a server.
+- **An optional server** that you host yourself with Docker. It adds links that work anywhere, with a password and an end date.
 
-- **An app** for Windows, Linux and macOS that sits quietly in the tray. It sends files directly to other PCs on the local network, at full speed and without a server.
-- **An optional server** that you host yourself with Docker. It adds links that work anywhere, with passwords and an end date.
+Nobody can put a file on your computer without you accepting it. Files are encrypted on their way. There is no account to make, and no statistics about you.
 
-Nobody can put a file on your computer without you accepting it.
+## Install the app
 
-## Build it
+Load the file for your system from the **[newest release](https://github.com/Noted5/BulkShare/releases/latest)**.
 
-You need [Rust](https://rustup.rs). The right version is installed by itself.
+| System | File | Then |
+| --- | --- | --- |
+| Windows 11, and 10 from version 2004 | `BulkShare-win-Setup.exe` | Open it. No administrator rights are needed |
+| macOS 13 and newer | `BulkShare-….dmg` | Open it and drag BulkShare to Applications |
+| Ubuntu 22.04, Debian 12 and newer | `bulkshare_…_amd64.deb` | `sudo apt install ./bulkshare_*_amd64.deb` |
+| Other Linux | `BulkShare-…-x86_64.AppImage` | Make it executable and open it |
 
-```
-cargo test --workspace
-cargo run -p bs-cli -- --help
-```
+**Windows and macOS warn you the first time,** because BulkShare has no paid certificate. [Install BulkShare](docs/install.md) shows what to press, how to check the file, and how to remove everything again.
 
-**The Windows app** runs on Windows 11 and Windows 10 (2004 or newer). This builds it and installs it for your user, without administrator rights. The same script with `-Remove` removes it again.
+## Send your first files
 
-```
-cargo build --release --workspace
-powershell -ExecutionPolicy Bypass -File packaging\windows\install.ps1
-```
+1. Open BulkShare on both computers. They find each other when they are in the same network.
+2. Right-click a file or a folder and choose **BulkShare**. On Windows 11 it is under **Show more options**, on a Mac under **Quick Actions** or **Services**.
+3. Choose **Send to someone nearby** and pick the other computer.
+4. On the other one, press **Accept**.
 
-This copy does not update itself. The installer that `packaging\windows\release.ps1` makes does, see [how updates work](docs/decisions/0003-sign-updates-ourselves.md).
+A phone does not need the app: BulkShare shows a QR code, and any browser in the same network can load the files.
 
-Then right-click a file and choose **BulkShare**. On Windows 11 it is under **Show more options**.
+## Your own server, in five minutes
 
-**The Linux app** runs on Ubuntu 22.04, Debian 12 and newer systems. With Docker, this builds a `.deb` and an AppImage into `target/linux`, on any computer:
-
-```
-docker build -f packaging/linux/Dockerfile --output target/linux .
-sudo apt install ./target/linux/bulkshare_0.1.0_amd64.deb
-```
-
-Then open BulkShare from the list of apps once. After that, right-click a file in Files, Dolphin, Nemo or Thunar and choose **BulkShare**. GNOME Files shows the entry after the next sign-in. The AppImage is for all other systems: make it executable and start it. It needs WebKitGTK 4.1, and says so if it is missing.
-
-![BulkShare on GNOME and on KDE](docs/images/linux.png)
-
-**The macOS app** runs on macOS 13 and newer, with Liquid Glass on macOS 26 and newer. On a Mac with Rust and Xcode, this builds `BulkShare.app` and a disk image into `target/macos`:
+You need a computer with [Docker](https://docs.docker.com/get-started/get-docker/) that stays on, such as a home server or a NAS. Load `compose.yml` from the [newest release](https://github.com/Noted5/BulkShare/releases/latest) into a folder of its own, open a terminal there, and run:
 
 ```
-bash packaging/macos/build.sh
-```
-
-Open the disk image, drag BulkShare to Applications and open it. A copy that was downloaded is blocked the first time, because BulkShare has no paid certificate of Apple. Then open System Settings, **Privacy & Security**, scroll down and choose **Open Anyway**. After that, right-click a file in the Finder and choose **BulkShare**, under **Quick Actions** or **Services**.
-
-![The main page, an offer and a transfer in the macOS app](docs/images/macos.png)
-
-**The server** runs with Docker, for now only for testing. Then open `http://localhost:8080` and enter the setup code from the log. See [Set up BulkShare Server](docs/setup-server.md).
-
-![The upload page and the page that visitors see while an upload is running](docs/images/website.png)
-
-```
-cd docker
 docker compose up -d
 docker compose logs
 ```
 
+Open `http://localhost:8080`, or the address of that computer with `:8080`, and enter the **setup code** from the log.
+
+This works in your home network. [Set up BulkShare Server](docs/setup-server.md) explains how to put it online with HTTPS in four ways, how to choose the disks, and how to connect the app.
+
+![The upload page and the page that visitors see while an upload is running](docs/images/website.png)
+
+## Code signing policy
+
+BulkShare applies for free code signing. Until then, the programs for Windows are not signed. Afterwards: Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+- Committer, reviewer and approver: [Noted5](https://github.com/Noted5)
+- Every release is built by GitHub from the public source code, and a person approves it. See [Make a release](docs/releasing.md).
+
+### Privacy
+
+This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it, except for the search for updates:
+
+- **Updates:** once a day, the app and the server ask GitHub for the newest version. They send nothing about you or your computer, but GitHub sees your IP address, as with every visit ([privacy statement of GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)). You can switch this off in the settings.
+- **In your network:** while BulkShare is online, other computers there can see that it is running, and on which system. They learn its name only when they ask it directly, as BulkShare on another computer does.
+- **On Windows,** BulkShare asks before it loads the Windows App Runtime from Microsoft ([privacy statement of Microsoft](https://www.microsoft.com/en-us/privacy/privacystatement)).
+- **Servers** get what you send them. Whoever runs a server can read the files there, except in end-to-end encrypted links.
+
 ## More
 
-- [Plan and milestones](docs/plan.md)
-- [Results of milestone 1: the transfer engine](docs/m1-results.md)
-- [Results of milestone 3: the server core](docs/m3-results.md)
-- [Results of milestone 4: the website](docs/m4-results.md)
-- [Results of milestone 5: the app and the server together](docs/m5-results.md)
-- [Results of milestone 6: the Linux app](docs/m6-results.md)
-- [Results of milestone 7: the macOS app](docs/m7-results.md)
-- [API of the server](docs/api.md)
-- [Local network protocol](docs/protocol-lan.md)
-- [Results of the first experiments](docs/experiments/README.md)
-- [Technical decisions](docs/decisions/)
-- [Contributing](CONTRIBUTING.md) and [security](SECURITY.md)
+- [Install BulkShare](docs/install.md), and remove it
+- [Set up BulkShare Server](docs/setup-server.md), and [a relay for homes without a public address](docs/setup-oracle-relay.md)
+- [API of the server](docs/api.md) and [the protocol in the local network](docs/protocol-lan.md)
+- [Changes](CHANGELOG.md), [plan and results](docs/plan.md), and [technical decisions](docs/decisions/)
+- [Contributing](CONTRIBUTING.md), with how to build it, and [security](SECURITY.md)
 
-Created by Noted5 with Claude. [MIT licence](LICENSE).
+Created by Noted5 with Claude. [MIT licence](LICENSE), and [licences of others](THIRD_PARTY_NOTICES.md).

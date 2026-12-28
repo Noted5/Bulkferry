@@ -1,5 +1,7 @@
 # Private notes and secrets
 docs/private/
+/BULKSHARE-PROMPT.md
+/docs/ORIGINAL-BRIEF.md
 .env
 .env.*
 !.env.example
@@ -14,8 +16,6 @@ node_modules/
 dist/
 # Written by tauri at every build
 crates/bs-ui-linux/gen/
-# Fetched by packaging/windows/loader.ps1
-packaging/windows/Microsoft.WindowsAppRuntime.Bootstrap.*
 
 # System files
 .DS_Store
@@ -23,3 +23,6 @@ Thumbs.db
 
 # M0 experiments: throwaway code with local paths
 /experiments/
+
+# Made by relay/cloud/setup.sh
+/relay/cloud/tls/

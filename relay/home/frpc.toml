@@ -3,6 +3,10 @@ serverPort = 7000
 auth.method = "token"
 auth.token = "{{ .Envs.FRP_TOKEN }}"
 
+# With RELAY_CERT in .env, it connects only to the relay that has this certificate.
+transport.tls.trustedCaFile = "{{ .Envs.RELAY_CERT_FILE }}"
+transport.tls.serverName = "bulkshare-relay"
+
 # Keep trying if the relay or the internet is down.
 loginFailExit = false
 

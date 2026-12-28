@@ -9,6 +9,10 @@ services:
     environment:
       FRP_TOKEN: ${FRP_TOKEN:?Add FRP_TOKEN to .env}
       RELAY_IP: ${RELAY_IP:?Add RELAY_IP to .env}
+      # Empty without RELAY_CERT. Then it does not check who the relay is.
+      RELAY_CERT_FILE: ${RELAY_CERT:+/relay.crt}
+    configs:
+      - { source: relay_cert, target: /relay.crt }
     volumes:
       - ./frpc.toml:/etc/frp/frpc.toml:ro
     networks: [web]
@@ -29,6 +33,13 @@ networks:
     ipam:
       config:
         - subnet: 172.30.50.0/24
+
+configs:
+  relay_cert:
+    content: |
+      -----BEGIN CERTIFICATE-----
+      ${RELAY_CERT:-}
+      -----END CERTIFICATE-----
 
 volumes:
   caddy_data:

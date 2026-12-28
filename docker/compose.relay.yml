@@ -1,6 +1,6 @@
 # BulkShare Server on the internet through your own relay (docs/setup-oracle-relay.md).
 # This side dials out, so no port of your router is opened. HTTPS ends here, not on the relay.
-# In .env: SHARE_DOMAIN, RELAY_IP and FRP_TOKEN
+# In .env: SHARE_DOMAIN, RELAY_IP, FRP_TOKEN and RELAY_CERT
 # Start it with: docker compose -f compose.relay.yml up -d
 name: bulkshare
 
@@ -34,6 +34,10 @@ services:
     environment:
       FRP_TOKEN: ${FRP_TOKEN:?Add FRP_TOKEN to .env}
       RELAY_IP: ${RELAY_IP:?Add RELAY_IP to .env}
+      # Empty without RELAY_CERT. Then it does not check who the relay is.
+      RELAY_CERT_FILE: ${RELAY_CERT:+/relay.crt}
+    configs:
+      - { source: relay_cert, target: /relay.crt }
     volumes:
       - ../relay/home/frpc.toml:/etc/frp/frpc.toml:ro
     networks: [web]
@@ -45,6 +49,13 @@ networks:
         - subnet: 172.30.50.0/24
           # Docker gives out addresses from this half. The fixed one lies in the other.
           ip_range: 172.30.50.0/25
+
+configs:
+  relay_cert:
+    content: |
+      -----BEGIN CERTIFICATE-----
+      ${RELAY_CERT:-}
+      -----END CERTIFICATE-----
 
 volumes:
   data:

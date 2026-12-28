@@ -8,6 +8,7 @@ mod notify;
 mod secret;
 
 use crate::agent::Handle;
+use crate::update::Updater;
 use crate::view::View;
 use crate::{Host, Note, Options, Problem, sounds};
 use bs_core::settings::{Happening, Shortcut};
@@ -26,7 +27,7 @@ use objc2_foundation::{NSArray, NSBundle, NSData, NSString, NSURL};
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// Longer texts are cut off. They could not be sent anyway.
 const MAX_TEXT: usize = 128 << 10;
@@ -90,12 +91,18 @@ pub fn run() -> i32 {
         eprintln!("This system does not say where settings belong. Set HOME");
         return 1;
     };
-    let (mut quiet, mut show) = (false, None);
+    let (mut quiet, mut show, mut updated) = (false, None, false);
     match first.as_ref().map(|first| first.to_string_lossy()).as_deref() {
         // The Finder used to add a number that starts like this.
         None => {}
         Some(first) if first.starts_with("-psn") => {}
         Some("--background") => quiet = true,
+        // The version before this one starts it like that.
+        Some("--updated") => {
+            updated = true;
+            quiet = arguments.next().is_some_and(|next| next == "--background");
+            show = (!quiet).then_some(Show::Update);
+        }
         Some("--send") => {
             let files: Vec<PathBuf> = arguments.filter_map(|file| std::path::absolute(file).ok()).collect();
             show = Some(if files.is_empty() {
@@ -146,13 +153,16 @@ pub fn run() -> i32 {
     unsafe { app.setServicesProvider(Some(&delegate)) };
     DELEGATE.set(Some(delegate));
     notify::prepare();
-    runtime.spawn(start(data_dir));
+    runtime.spawn(start(data_dir, updated && quiet));
+    if updated {
+        send(Command::LookForUpdate);
+    }
     // It ends with `terminate`.
     app.run();
     0
 }
 
-async fn start(data_dir: PathBuf) {
+async fn start(data_dir: PathBuf, tell: bool) {
     let marker = data_dir.join("macos.json");
     let new = !marker.exists();
     let host = Mac {
@@ -160,11 +170,14 @@ async fn start(data_dir: PathBuf) {
         folder: data_dir.clone(),
     };
     let options = Options {
+        updates: Updater::new(&data_dir).map(|updater| Arc::new(updater) as _),
         data_dir,
         listen: Listen::Everywhere,
         discovery: true,
-        updates: None,
     };
+    if tell {
+        notify::show(&crate::release::installed());
+    }
     match crate::start(options, host).await {
         Ok(agent) => {
             if new && in_bundle() {

@@ -1,25 +1,25 @@
 # Set up BulkShare Server
 
-The server runs on any computer with Docker, on amd64 and arm64. There is no release yet, so for now you build it yourself, and this guide is for testing.
+The server runs on any computer with Docker, on amd64 and arm64: a Linux server, a NAS such as Unraid, or a PC with Docker Desktop.
 
 ## Start
 
 To choose where the app and the uploaded files are stored, read [the next section](#choose-where-everything-goes) first.
 
+Make a folder, and put [`compose.yml`](https://github.com/Noted5/BulkShare/releases/latest/download/compose.yml) from the newest release into it. In a terminal in this folder, run:
+
 ```
-git clone https://github.com/Noted5/BulkShare.git
-cd BulkShare/docker
 docker compose up -d
 docker compose logs
 ```
 
 Open `http://localhost:8080`, or the address of that computer with `:8080`. The website asks for a **setup code**, which stands in the log. Whoever has it becomes the admin, so a stranger cannot claim a new server. A new code comes with every start until an admin exists.
 
-Everything that differs between computers goes into a file `docker/.env`. [`docker/.env.example`](../docker/.env.example) explains each line: port, folders, user, addresses.
+Everything that differs between computers goes into a file `.env` next to `compose.yml`. [`.env.example`](../docker/.env.example) explains each line: port, folders, user, addresses. In a release, it is called `env.example`.
 
 ## Choose where everything goes
 
-Do this before the first start. Copy `.env.example` to `.env`. The first two lines ask for the places:
+Do this before the first start. Copy `.env.example`, or `env.example` from the release, to `.env`. The first two lines ask for the places:
 
 | | What is in it | Good place |
 | --- | --- | --- |
@@ -80,7 +80,14 @@ The simple start above has no encryption. Everybody in the same network could re
 
 ## Online
 
-First stop the simple version with `docker compose down`. Your data stays. Then fill in `.env` and start one of these files instead. You can change to another way later, also without losing anything.
+These ways need a few more files, so load the whole repository, on the computer with the server:
+
+```
+git clone https://github.com/Noted5/BulkShare.git
+cd BulkShare/docker
+```
+
+If the simple version runs already, stop it in its folder with `docker compose down`, and copy its `.env` here. Your data stays. Then fill in `.env` and start one of these files instead. You can change to another way later, also without losing anything.
 
 | Way | File | You need | Good to know |
 | --- | --- | --- | --- |
@@ -123,7 +130,7 @@ Use this for small files. Large ones go on after a break only on the website and
 
 ## Email
 
-First set `TZ` in `docker/.env` to your time zone, for example `Europe/Berlin`. Emails name the time when a link ends. The backup at night follows it too.
+First set `TZ` in `.env` to your time zone, for example `Europe/Berlin`. Emails name the time when a link ends. The backup at night follows it too.
 
 The server does not deliver emails by itself, because most of the internet refuses emails that come straight from a home. It hands them to an email account that you have already.
 
@@ -170,15 +177,18 @@ For a service in your own network, switch on **Runs in my home network**. Otherw
 The website tells admins when a new version is out. The server asks GitHub for that once a day, which you can switch off under **Settings, About**.
 
 1. Save a backup.
-2. In the `docker` folder, run these. If you use another compose file, name it with `-f` as before.
+2. If you have loaded the whole repository, run `git pull` there.
+3. In the folder with your compose file, run these. If you use another file than `compose.yml`, name it with `-f` as before.
    ```
-   git pull
-   docker compose up -d --build
+   docker compose pull
+   docker compose up -d
    ```
+
+To build the server from the source code instead, run `docker compose up -d --build` in the folder `docker` of the repository.
 
 ## Help with problems
 
-Run these in the `docker` folder.
+Run these in the folder with your compose file.
 
 | | Command |
 | --- | --- |

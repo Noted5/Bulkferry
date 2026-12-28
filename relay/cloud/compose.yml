@@ -10,3 +10,4 @@ services:
       FRP_TOKEN: ${FRP_TOKEN:?Run setup.sh first}
     volumes:
       - ./frps.toml:/etc/frp/frps.toml:ro
+      - ./tls:/etc/frp/tls:ro

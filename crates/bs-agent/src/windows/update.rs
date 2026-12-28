@@ -5,42 +5,20 @@
 //! signature made with the key of BulkShare. The list holds the checksum of the package. See decision 0003.
 
 use crate::Updates;
+use crate::release::{self, MAX_PACKAGE, signed};
 use std::io::{Read as _, Write as _};
 use std::path::Path;
 use std::sync::Mutex;
 use std::sync::mpsc::Sender;
-use std::time::Duration;
 use velopack::bundle::Manifest;
 use velopack::sources::UpdateSource;
 use velopack::{Error, UpdateCheck, UpdateInfo, UpdateManager, VelopackAsset, VelopackAssetFeed};
 
-/// GitHub leads this to the newest release. Only a build for tests uses another one.
-const ADDRESS: &str = match option_env!("BULKSHARE_TEST_UPDATES") {
-    Some(address) => address,
-    None => "https://github.com/Noted5/BulkShare/releases/latest/download",
-};
-/// The public half of the key, as 64 hex characters.
-const KEY: &str = match option_env!("BULKSHARE_TEST_KEY") {
-    Some(key) => key,
-    None => include_str!("../../../../assets/update-key.txt"),
-};
 /// Name of the package. It never changes, or installed copies would not find their updates.
 const PACKAGE: &str = "BulkShare";
-const MAX_LIST: u64 = 1 << 20;
-const MAX_PACKAGE: u64 = 500 << 20;
 
 fn other(problem: impl std::fmt::Display) -> Error {
     Error::Other(problem.to_string())
-}
-
-fn key(text: &str) -> Option<[u8; 32]> {
-    bs_core::devices::parse_hex(text.trim())
-}
-
-/// Whether the key of BulkShare has signed exactly these bytes.
-fn signed(key: &[u8; 32], list: &[u8], signature: &[u8]) -> bool {
-    let key = aws_lc_rs::signature::UnparsedPublicKey::new(&aws_lc_rs::signature::ED25519, key);
-    key.verify(list, signature).is_ok()
 }
 
 /// Files that may be installed. Everything unusual is refused.
@@ -67,41 +45,13 @@ struct GitHub {
     key: [u8; 32],
 }
 
-impl GitHub {
-    fn new(key: [u8; 32]) -> Self {
-        let config = ureq::Agent::config_builder()
-            .https_only(ADDRESS.starts_with("https:"))
-            .user_agent("BulkShare")
-            .timeout_connect(Some(Duration::from_secs(15)))
-            .timeout_recv_response(Some(Duration::from_secs(20)))
-            // Slow, but not for ever.
-            .timeout_recv_body(Some(Duration::from_secs(60 * 60)));
-        Self {
-            agent: config.build().into(),
-            key,
-        }
-    }
-
-    fn open(&self, name: &str) -> Result<ureq::Body, Error> {
-        match self.agent.get(format!("{ADDRESS}/{name}")).call() {
-            Ok(answer) => Ok(answer.into_body()),
-            Err(ureq::Error::StatusCode(404)) => Err(other("There is no release yet")),
-            Err(_) => Err(other("GitHub does not answer. Check the internet connection")),
-        }
-    }
-
-    fn small(&self, name: &str) -> Result<Vec<u8>, Error> {
-        let mut bytes = Vec::new();
-        let mut body = self.open(name)?.into_reader().take(MAX_LIST);
-        body.read_to_end(&mut bytes)?;
-        Ok(bytes)
-    }
-}
-
 impl UpdateSource for GitHub {
     fn get_release_feed(&self, channel: &str, _: &Manifest, _: &str) -> Result<VelopackAssetFeed, Error> {
         let name = format!("releases.{channel}.json");
-        read_list(&self.key, &self.small(&name)?, &self.small(&format!("{name}.sig"))?)
+        let small = |name: &str| release::small(&self.agent, name).map_err(other);
+        // Without a signature, it is as bad as with a wrong one.
+        let signature = small(&format!("{name}.sig")).unwrap_or_default();
+        read_list(&self.key, &small(&name)?, &signature)
     }
 
     /// Velopack compares the size and the checksum with the signed list afterwards.
@@ -111,7 +61,8 @@ impl UpdateSource for GitHub {
         to: &Path,
         progress: Option<Sender<i16>>,
     ) -> Result<(), Error> {
-        let mut body = self.open(&file.FileName)?.into_reader().take(file.Size + 1);
+        let body = release::open(&self.agent, &file.FileName).map_err(other)?;
+        let mut body = body.into_reader().take(file.Size + 1);
         let mut out = std::fs::File::create(to)?;
         let (mut buffer, mut done, mut shown) = (vec![0; 256 << 10], 0, 0);
         loop {
@@ -138,7 +89,10 @@ pub struct Updater {
 impl Updater {
     /// `None` for a copy that was not installed with the installer, and as long as there is no key.
     pub fn new() -> Option<Self> {
-        let source = GitHub::new(key(KEY)?);
+        let source = GitHub {
+            agent: release::agent(),
+            key: release::key()?,
+        };
         Some(Self {
             manager: UpdateManager::new(source, None, None).ok()?,
             found: Mutex::default(),

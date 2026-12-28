@@ -171,13 +171,7 @@ async fn a_click_on_the_notification_is_enough() {
     bs_core::settings::save(&data, &settings).unwrap();
     let program = |argument: &str| {
         let mut program = std::process::Command::new(env!("CARGO_BIN_EXE_bulkshare-agent"));
-        for variable in [
-            "XDG_DATA_HOME",
-            "XDG_CONFIG_HOME",
-            "DISPLAY",
-            "WAYLAND_DISPLAY",
-            "APPIMAGE",
-        ] {
+        for variable in ["XDG_DATA_HOME", "XDG_CONFIG_HOME", "DISPLAY", "WAYLAND_DISPLAY"] {
             program.env_remove(variable);
         }
         program
@@ -186,6 +180,9 @@ async fn a_click_on_the_notification_is_enough() {
             .env("BULKSHARE_HOME", &data)
             .env("PATH", &tools)
             .env("XDG_CURRENT_DESKTOP", "KDE")
+            // As if somebody started it from another program that is an AppImage
+            .env("APPIMAGE", "/somewhere/Other.AppImage")
+            .env("APPDIR", "/usr")
             .env("DBUS_SESSION_BUS_ADDRESS", address);
         program
     };
@@ -207,6 +204,8 @@ async fn a_click_on_the_notification_is_enough() {
     for entry in entries {
         assert!(home.join(entry).exists(), "{entry}");
     }
+    let start = std::fs::read_to_string(home.join(".config/autostart/bulkshare.desktop")).unwrap();
+    assert!(start.contains("bulkshare-agent") && !start.contains("Other"), "{start}");
 
     let alex = Agent::start(dir.path().join("alex"), "Alex").await;
     let file = write(&dir.path().join("summer & sun.jpg"), 3_000_000);

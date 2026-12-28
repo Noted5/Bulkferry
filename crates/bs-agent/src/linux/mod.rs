@@ -7,6 +7,7 @@ mod sound;
 mod tray;
 
 use crate::agent::Handle;
+use crate::update::Updater;
 use crate::view::View;
 use crate::{Host, Note, Options, Problem};
 use bs_core::settings::Happening;
@@ -54,11 +55,18 @@ pub fn run() -> i32 {
         return 1;
     };
     let mut quiet = false;
+    let mut updated = false;
     let show = match first.as_ref().map(|first| first.to_string_lossy()).as_deref() {
         None => Show::Home,
         Some("--background") => {
             quiet = true;
             Show::Home
+        }
+        // The version before this one starts it like that.
+        Some("--updated") => {
+            updated = true;
+            quiet = arguments.next().is_some_and(|next| next == "--background");
+            Show::Update
         }
         Some("--send") => match selection(arguments) {
             files if files.is_empty() => Show::Home,
@@ -98,7 +106,7 @@ pub fn run() -> i32 {
         .enable_all()
         .build();
     let result = runtime.map_err(|error| error.to_string()).and_then(|runtime| {
-        let result = runtime.block_on(start(data_dir, (!quiet).then_some(open)));
+        let result = runtime.block_on(start(data_dir, (!quiet).then_some(open), updated));
         runtime.shutdown_background();
         result
     });
@@ -158,7 +166,7 @@ fn copied() -> Show {
     }
 }
 
-async fn start(data_dir: PathBuf, first: Option<Command>) -> Result<(), String> {
+async fn start(data_dir: PathBuf, first: Option<Command>, updated: bool) -> Result<(), String> {
     let notes_file = data_dir.join("linux.json");
     let new = !notes_file.exists();
     // Another agent may be running, and then its entries are the right ones.
@@ -193,10 +201,10 @@ async fn start(data_dir: PathBuf, first: Option<Command>) -> Result<(), String> 
         end: Some(end),
     };
     let options = Options {
+        updates: Updater::new(&data_dir).map(|updater| Arc::new(updater) as _),
         data_dir,
         listen: Listen::Everywhere,
         discovery: true,
-        updates: None,
     };
     let agent = match crate::start(options, host).await {
         Ok(agent) => agent,
@@ -210,6 +218,12 @@ async fn start(data_dir: PathBuf, first: Option<Command>) -> Result<(), String> 
         _ = store::save(&notes_file, &notes);
     }
     let desktop = tokio::spawn(desktop.run(asked));
+    if updated {
+        agent.send(Command::LookForUpdate);
+        if first.is_none() {
+            _ = asks.send(Ask::Show(crate::release::installed()));
+        }
+    }
     first.into_iter().for_each(|command| agent.send(command));
     let without = tokio::spawn(tray::run(agent.clone(), views, bus));
     let explain = {

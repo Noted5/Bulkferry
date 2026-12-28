@@ -212,8 +212,8 @@ fn start_agent() {
 
 /// How others start BulkShare
 fn program() -> String {
-    if let Ok(image) = std::env::var("APPIMAGE") {
-        return image;
+    if let Some(image) = bs_ipc::app_image() {
+        return image.display().to_string();
     }
     let own = std::env::current_exe().unwrap_or_default();
     if own.starts_with("/usr") {

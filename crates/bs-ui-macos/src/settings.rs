@@ -467,7 +467,9 @@ fn connection(model: &Model, known: &Known) -> Row {
 fn update(model: &Model) -> Row {
     let update = &model.state.update;
     let detail = match update {
-        Update::None => "This copy does not update itself yet. New versions are on GitHub".into(),
+        Update::None => {
+            "This copy cannot update itself. Move BulkShare to Applications, or load new versions from GitHub".into()
+        }
         Update::Unknown => "Not checked yet".into(),
         Update::Looking => "Looking for a new version".into(),
         Update::Newest => "This is the newest version".into(),

@@ -10,11 +10,10 @@ $target = Join-Path $env:LOCALAPPDATA 'Programs\BulkShare'
 $link = Join-Path ([Environment]::GetFolderPath('Programs')) 'BulkShare.lnk'
 $agent = Join-Path $target 'bulkshare-agent.exe'
 $files = 'bulkshare-agent.exe', 'bulkshare-ui.exe', 'bulkshare_menu.dll'
-# Microsoft's loader for the Windows App Runtime and its licence. Only Windows 10 needs them. See loader.ps1.
+# Older copies had these next to the program. Now BulkShare fetches them itself, see decision 0002.
 $loader = 'Microsoft.WindowsAppRuntime.Bootstrap.dll', 'Microsoft.WindowsAppRuntime.Bootstrap.license.txt'
 
 if (-not $Remove) { foreach ($file in $files) { if (-not (Test-Path "$built\$file")) { throw "$file is missing. Run: cargo build --release --workspace" } } }
-if (-not $Remove -and [Environment]::OSVersion.Version.Build -lt 22000 -and -not (Test-Path "$PSScriptRoot\$($loader[0])")) { & "$PSScriptRoot\loader.ps1" }
 
 # An update keeps what the person has switched off in the settings of BulkShare or in the Task Manager.
 $options = @('--install')
@@ -47,7 +46,6 @@ if ($Remove) {
 
 New-Item -ItemType Directory -Force "$target\fonts" | Out-Null
 foreach ($file in $files) { Copy-Item "$built\$file" $target }
-foreach ($file in $loader) { if (Test-Path "$PSScriptRoot\$file") { Copy-Item "$PSScriptRoot\$file" $target } }
 Copy-Item "$built\fonts\*" "$target\fonts" -Force
 $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
 $shortcut.TargetPath = $agent; $shortcut.WorkingDirectory = $target; $shortcut.Description = 'Send files to people nearby'; $shortcut.Save()

@@ -313,7 +313,7 @@ function Connection({ known }: { known: Known }) {
 }
 
 function updateWords(update: Update): string {
-  if (update === "None") return "This copy does not update itself yet. New versions are on GitHub";
+  if (update === "None") return "This copy cannot update itself. New versions are on GitHub";
   if (update === "Unknown") return "Not checked yet";
   if (update === "Looking") return "Looking for a new version";
   if (update === "Newest") return "This is the newest version";
