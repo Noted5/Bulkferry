@@ -2,7 +2,7 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [1.0.1]
+## [1.0.1] - 2026-12-28
 
 **BulkShare is now called Bulkferry,** because a paid service for sharing files already has the old name. Nothing else changed.
 
