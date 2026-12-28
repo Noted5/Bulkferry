@@ -57,7 +57,7 @@ export function Home() {
       ? [{ key: "guest", row: <Next icon={QrCodeIcon} title="The page for phones is open" detail={guest.browser ? `${guest.browser} is connected` : "Waiting for a phone"} onClick={() => go({ at: "guest" })} /> }]
       : []),
     ...(typeof update === "object" && "Found" in update
-      ? [{ key: "update", row: <Next icon={RefreshIcon} title={`BulkShare ${update.Found} is available`} detail="Installed in a few seconds" onClick={() => go({ at: "general" })} /> }]
+      ? [{ key: "update", row: <Next icon={RefreshIcon} title={`Bulkferry ${update.Found} is available`} detail="Installed in a few seconds" onClick={() => go({ at: "general" })} /> }]
       : []),
     ...newest.filter((transfer) => !over(transfer)).map(row),
   ];
@@ -117,7 +117,7 @@ export function Home() {
           </List>
         </section>
       ) : (
-        online && <Note centred>Nobody nearby yet. Open BulkShare on the other device</Note>
+        online && <Note centred>Nobody nearby yet. Open Bulkferry on the other device</Note>
       )}
       <div className={styles.stack}>
         <div className={styles.tiles}>
@@ -241,7 +241,7 @@ export function Nearby() {
   return (
     <Page
       title="Who gets it?"
-      note="People with BulkShare on this network"
+      note="People with Bulkferry on this network"
       gap="tight"
       buttons={
         <>
@@ -263,7 +263,7 @@ export function Nearby() {
         <div className={styles.stack} style={{ paddingBlock: away.length ? 12 : 56 }}>
           <span className={styles.breathes}><Icon icon={Wifi01Icon} size={20} /></span>
           <p className={`${styles.strong} ${styles.centred}`}>Looking for devices</p>
-          <Note centred>Open BulkShare on the other computer and check that it is online. Both have to be in the same network.</Note>
+          <Note centred>Open Bulkferry on the other computer and check that it is online. Both have to be in the same network.</Note>
         </div>
       )}
       {away.length > 0 && (
@@ -301,7 +301,7 @@ export function Write() {
   return (
     <Page
       title="Send a text"
-      note="To people with BulkShare nearby"
+      note="To people with Bulkferry nearby"
       buttons={
         <>
           <Main disabled={!field.trim()} onClick={sendWords}>Choose who gets it</Main>
@@ -503,7 +503,7 @@ export function Transfer() {
       <Page title={title} gap="tight" buttons={<Other onClick={() => now({ Cancel: transfer.id })}>Do not send</Other>}>
         <span className={styles.waits}><Icon icon={Clock01Icon} size={20} /></span>
         <Note centred>
-          The files go out as soon as {transfer.other.name} is on the network and BulkShare runs on both computers. Leave them where they are until then.
+          The files go out as soon as {transfer.other.name} is on the network and Bulkferry runs on both computers. Leave them where they are until then.
         </Note>
         {show}
       </Page>

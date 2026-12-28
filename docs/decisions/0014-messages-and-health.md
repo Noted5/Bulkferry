@@ -24,7 +24,7 @@ The server looks at itself once a minute.
 | Certificate | Read from the same connection | With less than a fifth of its lifetime left. Certificates get shorter every few years, so a fixed number of days would soon be wrong |
 | DuckDNS | Its container writes down when it last succeeded | After 30 minutes without success |
 
-**Many routers do not let a computer at home open their public address.** So "cannot be reached" comes only if it worked before. Until then, the website says that it does not know, and how to find out. The certificate is then read from the proxy next door, whose address the server knows from `BULKSHARE_TRUSTED_PROXIES`.
+**Many routers do not let a computer at home open their public address.** So "cannot be reached" comes only if it worked before. Until then, the website says that it does not know, and how to find out. The certificate is then read from the proxy next door, whose address the server knows from `BULKFERRY_TRUSTED_PROXIES`.
 
 One small question a minute is a watch and not a way to keep an idle cloud server busy.
 
@@ -42,6 +42,6 @@ Such an upload cannot go on after a break. If it fails, nothing of it stays.
 
 ## Libraries
 
-- The server now uses `bs-client`, the crate of the app, for connections to others. So there is only one place that checks certificates.
+- The server now uses `bf-client`, the crate of the app, for connections to others. So there is only one place that checks certificates.
 - `x509-cert` reads the dates of a certificate. `webauthn-rs` brings it anyway.
 - The image contains the list of trusted certificates from Alpine. Without it, the server could not check who it talks to.

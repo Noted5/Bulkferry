@@ -195,7 +195,7 @@ test("an accent of one's own, picked without the picker of the system, stays rea
 test("the logo stays in place, and fades where the page runs into it", async ({ page, ready }) => {
   await page.setViewportSize({ width: 1000, height: 700 });
   await page.goto(`${ready.url}/settings/appearance`);
-  const logo = page.getByRole("link", { name: "BulkShare", exact: true });
+  const logo = page.getByRole("link", { name: "Bulkferry", exact: true });
   await expect(logo).toBeVisible();
   const before = (await logo.boundingBox())!;
   await page.evaluate(() => scrollTo(0, 500));
@@ -273,7 +273,7 @@ test("videos go to a disk of their own", async ({ browser }) => {
   const server = new Server();
   // Without its folder, a disk counts as not connected.
   mkdirSync(`${server.folder}/two`);
-  await server.start({ BULKSHARE_FILES_2: `${server.folder}/two`, BULKSHARE_FILES_2_NAME: "/mnt/large" });
+  await server.start({ BULKFERRY_FILES_2: `${server.folder}/two`, BULKFERRY_FILES_2_NAME: "/mnt/large" });
   await server.setUp();
   const page = await (await browser.newContext()).newPage();
   await signIn(page, server.url);

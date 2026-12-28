@@ -23,7 +23,7 @@ const brotli = (): Plugin => ({
   },
 });
 
-const target = process.env.BULKSHARE_DEV_SERVER ?? "http://127.0.0.1:8080";
+const target = process.env.BULKFERRY_DEV_SERVER ?? "http://127.0.0.1:8080";
 
 export default defineConfig({
   root: path("."),

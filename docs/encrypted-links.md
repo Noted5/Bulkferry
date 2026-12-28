@@ -1,6 +1,6 @@
 # Encrypted links
 
-How files of an end-to-end encrypted link are written, for other programs and for anybody who wants to check it. The website does it in [`secret/format.ts`](../web/apps/server/src/secret/format.ts), the app in [`secret.rs`](../crates/bs-client/src/secret.rs). Both use the same sample in a test.
+How files of an end-to-end encrypted link are written, for other programs and for anybody who wants to check it. The website does it in [`secret/format.ts`](../web/apps/server/src/secret/format.ts), the app in [`secret.rs`](../crates/bf-client/src/secret.rs). Both use the same sample in a test.
 
 ## The link
 

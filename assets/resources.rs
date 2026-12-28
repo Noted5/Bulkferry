@@ -16,7 +16,7 @@ pub fn add_resources(file: &str, description: &str, manifest: Option<&str>) {
     if std::env::var("CARGO_CFG_WINDOWS").is_err() {
         return;
     }
-    let icon = std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("bulkshare.ico");
+    let icon = std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("bulkferry.ico");
     std::fs::write(&icon, logo::ico(&logo::PROGRAM)).unwrap();
     let mut resources = winresource::WindowsResource::new();
     if let Some(manifest) = manifest {
@@ -25,7 +25,7 @@ pub fn add_resources(file: &str, description: &str, manifest: Option<&str>) {
     }
     resources
         .set_icon(icon.to_str().unwrap())
-        .set("ProductName", "BulkShare")
+        .set("ProductName", "Bulkferry")
         .set("FileDescription", description)
         .set("OriginalFilename", file)
         .set("InternalName", file)

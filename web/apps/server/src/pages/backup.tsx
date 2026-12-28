@@ -104,7 +104,7 @@ function Save() {
   const [passphrase, setPassphrase] = useState("");
   const save = useAction(async () => {
     const answer = await send("POST", "/admin/backup", { body: { passphrase } });
-    const name = /filename="([^"]+)"/.exec(answer.headers.get("content-disposition") ?? "")?.[1] ?? "bulkshare.backup";
+    const name = /filename="([^"]+)"/.exec(answer.headers.get("content-disposition") ?? "")?.[1] ?? "bulkferry.backup";
     const url = URL.createObjectURL(await answer.blob());
     const anchor = Object.assign(document.createElement("a"), { href: url, download: name });
     anchor.click();

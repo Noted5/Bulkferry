@@ -1,4 +1,4 @@
-"""Makes the five BulkShare sounds. Run it after a change: python assets/sounds.py
+"""Makes the five Bulkferry sounds. Run it after a change: python assets/sounds.py
 
 Every sound is a small wooden thumb piano: a felt-soft touch, a warm tone whose higher parts fade first, and a
 little room around it. All melodies use the notes of D major, so they belong together, and each one says something:

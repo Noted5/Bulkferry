@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Bulkferry
+Comment=Send files to people nearby, or make a link
+Exec=bulkferry
+Icon=bulkferry
+Terminal=false
+Categories=Network;FileTransfer;
+Keywords=share;send;files;transfer;
+StartupWMClass=bulkferry
+StartupNotify=false

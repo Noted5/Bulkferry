@@ -1,4 +1,4 @@
-# Installs the BulkShare that was built here, for this user only. No administrator needed.
+# Installs the Bulkferry that was built here, for this user only. No administrator needed.
 #   cargo build --release --workspace
 #   powershell -ExecutionPolicy Bypass -File packaging\windows\install.ps1            install or update
 #   powershell -ExecutionPolicy Bypass -File packaging\windows\install.ps1 -Remove    remove again
@@ -6,25 +6,25 @@
 param([switch]$Remove)
 $ErrorActionPreference = 'Stop'
 $built = Join-Path $PSScriptRoot '..\..\target\release'
-$target = Join-Path $env:LOCALAPPDATA 'Programs\BulkShare'
-$link = Join-Path ([Environment]::GetFolderPath('Programs')) 'BulkShare.lnk'
-$agent = Join-Path $target 'bulkshare-agent.exe'
-$files = 'bulkshare-agent.exe', 'bulkshare-ui.exe', 'bulkshare_menu.dll'
-# Older copies had these next to the program. Now BulkShare fetches them itself, see decision 0002.
+$target = Join-Path $env:LOCALAPPDATA 'Programs\Bulkferry'
+$link = Join-Path ([Environment]::GetFolderPath('Programs')) 'Bulkferry.lnk'
+$agent = Join-Path $target 'bulkferry-agent.exe'
+$files = 'bulkferry-agent.exe', 'bulkferry-ui.exe', 'bulkferry_menu.dll'
+# Older copies had these next to the program. Now Bulkferry fetches them itself, see decision 0002.
 $loader = 'Microsoft.WindowsAppRuntime.Bootstrap.dll', 'Microsoft.WindowsAppRuntime.Bootstrap.license.txt'
 
 if (-not $Remove) { foreach ($file in $files) { if (-not (Test-Path "$built\$file")) { throw "$file is missing. Run: cargo build --release --workspace" } } }
 
-# An update keeps what the person has switched off in the settings of BulkShare or in the Task Manager.
+# An update keeps what the person has switched off in the settings of Bulkferry or in the Task Manager.
 $options = @('--install')
 if (Test-Path $agent) {
   $start = 'HKCU:\Software\Microsoft\Windows\CurrentVersion'
-  $approved = (Get-ItemProperty "$start\Explorer\StartupApproved\Run" -ErrorAction SilentlyContinue).BulkShare
-  if (-not (Get-ItemProperty "$start\Run" -ErrorAction SilentlyContinue).BulkShare -or ($approved -and ($approved[0] -band 1))) { $options += '--no-autostart' }
-  if (-not (Test-Path 'HKCU:\Software\Classes\AllFilesystemObjects\shell\BulkShare')) { $options += '--no-menu' }
+  $approved = (Get-ItemProperty "$start\Explorer\StartupApproved\Run" -ErrorAction SilentlyContinue).Bulkferry
+  if (-not (Get-ItemProperty "$start\Run" -ErrorAction SilentlyContinue).Bulkferry -or ($approved -and ($approved[0] -band 1))) { $options += '--no-autostart' }
+  if (-not (Test-Path 'HKCU:\Software\Classes\AllFilesystemObjects\shell\Bulkferry')) { $options += '--no-menu' }
 }
 
-# Stops the running BulkShare and takes everything out of the registry.
+# Stops the running Bulkferry and takes everything out of the registry.
 if (Test-Path $agent) { Start-Process $agent '--uninstall' -Wait }
 
 # The Explorer keeps the menu library open. It can be renamed, but not always deleted.
@@ -38,8 +38,8 @@ if ($Remove) {
   if (Test-Path $link) { Remove-Item $link }
   if (Test-Path "$target\fonts") { Remove-Item "$target\fonts" -Recurse }
   if (Test-Path $target) {
-    if (Get-ChildItem $target) { "BulkShare is removed. One file is still open in the Explorer. After the next sign-in, $target can be deleted." }
-    else { Remove-Item $target; 'BulkShare is removed.' }
+    if (Get-ChildItem $target) { "Bulkferry is removed. One file is still open in the Explorer. After the next sign-in, $target can be deleted." }
+    else { Remove-Item $target; 'Bulkferry is removed.' }
   }
   return
 }
@@ -52,4 +52,4 @@ $shortcut.TargetPath = $agent; $shortcut.WorkingDirectory = $target; $shortcut.D
 $setup = Start-Process $agent $options -Wait -PassThru
 if ($setup.ExitCode -ne 0) { throw 'The setup did not finish.' }
 Start-Process $agent
-"BulkShare is installed in $target"
+"Bulkferry is installed in $target"

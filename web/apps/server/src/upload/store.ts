@@ -33,7 +33,7 @@ type Kept = { id: string; token: string; secret?: string };
 /** Known to this browser and still open on the server */
 export type Unfinished = Kept & { share: OwnShare };
 
-const KEY = "bulkshare.uploads";
+const KEY = "bulkferry.uploads";
 let current: Upload | undefined;
 let worker: Worker | undefined;
 /** Ends the worker, and lets the screen sleep again */

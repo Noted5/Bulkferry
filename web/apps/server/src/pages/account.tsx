@@ -247,15 +247,15 @@ function SignedIn({ sessions, onChange }: { sessions: Overview["sessions"]; onCh
 function Theme() {
   const { state } = useServer();
   // Without a choice of their own, people see what the admin chose for everybody.
-  const [theme, setTheme] = useState(() => localStorage.getItem("bulkshare.theme") ?? state.theme);
+  const [theme, setTheme] = useState(() => localStorage.getItem("bulkferry.theme") ?? state.theme);
   return (
     <SegmentedControl
       label={t("account.theme")}
       value={theme}
       onValueChange={(value) => {
         setTheme(value);
-        localStorage.setItem("bulkshare.theme", value);
-        dispatchEvent(new Event("bulkshare-theme"));
+        localStorage.setItem("bulkferry.theme", value);
+        dispatchEvent(new Event("bulkferry-theme"));
       }}
       options={(["system", "light", "dark"] as const).map((value) => ({ value, label: t(`account.theme.${value}`) }))}
     />
@@ -386,7 +386,7 @@ function saveForShareX(name: string, key: string) {
     ErrorMessage: "{json:error.message}",
   };
   const file = URL.createObjectURL(new Blob([JSON.stringify(uploader, null, 2)], { type: "application/json" }));
-  Object.assign(document.createElement("a"), { href: file, download: "BulkShare.sxcu" }).click();
+  Object.assign(document.createElement("a"), { href: file, download: "Bulkferry.sxcu" }).click();
   setTimeout(() => URL.revokeObjectURL(file), 10_000);
 }
 

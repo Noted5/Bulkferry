@@ -1,4 +1,4 @@
-# BulkShare: feature proposals
+# Bulkferry: feature proposals
 
 Tick what you want by changing `[ ]` to `[x]` (`[*]` works too). The build prompt only builds ticked features.
 
@@ -36,7 +36,7 @@ Already in your brief, so not listed: passwords, expiry, zip, bulk sending, logs
 | [x] | F14. Several users with limits | Invite friends, give each a storage and size limit | Pingvin X, chibisafe | M | |
 | [x] | F15. Passkeys and two-factor login | Safer admin login. Useful once the server is on the internet | Erugo, chibisafe | M | Yes |
 | [x] | F16. Single sign-on (OIDC) | Log in with Pocket ID, Authentik, Google or Discord | Pingvin X, Palmr, Erugo | M | |
-| [x] | F17. Virus scan | Check uploads with ClamAV. It needs far more memory than BulkShare itself, so keep it optional | Pingvin X | M | |
+| [x] | F17. Virus scan | Check uploads with ClamAV. It needs far more memory than Bulkferry itself, so keep it optional | Pingvin X | M | |
 | [x] | F18. Moderation | Block IP addresses, quarantine a file, limit file types | chibisafe | M | |
 | [x] | F19. Audit log | Records which admin changed what, separate from the normal log | chibisafe | S | |
 
@@ -76,10 +76,10 @@ Added after your first choices. Nothing here is ticked yet.
 
 | Add | Feature | What it does for you | Effort | Pick |
 | --- | --- | --- | --- | --- |
-| [*] | F34. Browser guests nearby | Someone on your Wi-Fi without BulkShare scans a QR code and sends or gets files in their browser, straight from your PC. No server needed | M | Yes |
+| [*] | F34. Browser guests nearby | Someone on your Wi-Fi without Bulkferry scans a QR code and sends or gets files in their browser, straight from your PC. No server needed | M | Yes |
 | [*] | F35. Send when it comes online | Your Mac is asleep? The files wait and go out when it appears | M | Yes |
-| [*] | F36. Send copied files | Copy files, press a keyboard shortcut, and the BulkShare window opens with them | S | Yes |
-| [ ] | F37. Favourites in the right-click menu | "BulkShare > My Mac" sends at once, without the window | S | |
+| [*] | F36. Send copied files | Copy files, press a keyboard shortcut, and the Bulkferry window opens with them | S | Yes |
+| [ ] | F37. Favourites in the right-click menu | "Bulkferry > My Mac" sends at once, without the window | S | |
 | [*] | F38. Receiving rules | Files from your Mac go to one folder, images to another | S | |
 | [*] | F39. Quiet mode | No windows or sounds during full-screen games, films and presentations. Offers wait in the tray | S | Yes |
 | [ ] | F40. Screenshot to link | Shortcut, select an area, get a link or send it to a device | M | |

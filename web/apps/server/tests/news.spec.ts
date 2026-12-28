@@ -69,7 +69,7 @@ test("a service is added, tested, changed and removed", async ({ page, ready }) 
 test("a new version shows up in the settings, with what changed", async ({ browser }) => {
   const github = await service({ tag_name: "v99.0.0", body: "- Faster\n- <b>Safer</b>", html_url: "https://example.com/r", published_at: null });
   const server = new Server();
-  await server.start({ BULKSHARE_RELEASES: `${github.url}/latest` });
+  await server.start({ BULKFERRY_RELEASES: `${github.url}/latest` });
   await server.setUp();
   const page = await (await browser.newContext()).newPage();
   await signIn(page, server.url);
@@ -91,7 +91,7 @@ test("a key comes with a file for ShareX that works", async ({ page, ready }) =>
   await page.getByRole("dialog").getByLabel("Name").fill("Screenshots");
   await page.getByRole("dialog").getByRole("button", { name: "Create key" }).click();
   const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Save file for ShareX" }).click()]);
-  expect(download.suggestedFilename()).toBe("BulkShare.sxcu");
+  expect(download.suggestedFilename()).toBe("Bulkferry.sxcu");
   const sharex = JSON.parse(readFileSync(await download.path(), "utf8"));
   expect(sharex.Body).toBe("Binary");
   // What ShareX does with it
@@ -108,7 +108,7 @@ test("a key comes with a file for ShareX that works", async ({ page, ready }) =>
 test("Telegram needs only the token of a bot", async ({ browser }) => {
   const telegram = await service({ ok: true, result: [{ update_id: 1, message: { chat: { id: 4711 } } }] });
   const server = new Server();
-  await server.start({ BULKSHARE_TELEGRAM: telegram.url });
+  await server.start({ BULKFERRY_TELEGRAM: telegram.url });
   await server.setUp();
   const page = await (await browser.newContext()).newPage();
   await signIn(page, server.url);

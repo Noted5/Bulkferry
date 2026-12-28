@@ -35,7 +35,7 @@ export const LIMITS = [2_000_000, 10_000_000, 50_000_000];
 
 export type Model = {
   agent: State;
-  /** How others start BulkShare on this computer */
+  /** How others start Bulkferry on this computer */
   program: string;
   screen: Screen;
   items: Item[];

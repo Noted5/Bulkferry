@@ -20,7 +20,7 @@ Nothing else moves. Hover, press and focus change at once. While a page slides i
 
 ## How
 
-Windows moves the parts itself (implicit transitions of WinUI). They have no springs and no curves of their own, so [`motion.rs`](../../crates/bs-ui-windows/src/motion.rs) plays phases: first past the target, then back to it. Real springs exist in the layer below, but the libraries used here do not reach it for WinUI, and the difference cannot be seen in movements this short.
+Windows moves the parts itself (implicit transitions of WinUI). They have no springs and no curves of their own, so [`motion.rs`](../../crates/bf-ui-windows/src/motion.rs) plays phases: first past the target, then back to it. Real springs exist in the layer below, but the libraries used here do not reach it for WinUI, and the difference cannot be seen in movements this short.
 
 Everything was filmed at 100 pictures per second. What did not work:
 

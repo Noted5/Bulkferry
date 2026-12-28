@@ -1,7 +1,7 @@
 //! Paths from a stranger. An accepted path always stays inside the chosen folder.
 #![no_main]
 
-use bs_core::filename::SafePath;
+use bf_core::filename::SafePath;
 use std::path::{Component, Path};
 
 libfuzzer_sys::fuzz_target!(|wire: &str| {

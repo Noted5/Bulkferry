@@ -416,6 +416,224 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
+name = "bf-agent"
+version = "1.0.1"
+dependencies = [
+ "arboard",
+ "aws-lc-rs",
+ "bf-client",
+ "bf-core",
+ "bf-ipc",
+ "bf-lan",
+ "bf-server",
+ "blake3",
+ "block2",
+ "dispatch2",
+ "futures-util",
+ "interprocess",
+ "ksni",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "objc2-service-management",
+ "objc2-user-notifications",
+ "rodio",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tray-icon",
+ "ureq",
+ "velopack",
+ "windows 0.101.0",
+ "windows-registry",
+ "windows-version",
+ "winresource",
+ "zbus",
+ "zip",
+]
+
+[[package]]
+name = "bf-cli"
+version = "1.0.1"
+dependencies = [
+ "bf-core",
+ "bf-lan",
+ "blake3",
+ "clap",
+ "jiff 0.2.46",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "winresource",
+]
+
+[[package]]
+name = "bf-client"
+version = "1.0.1"
+dependencies = [
+ "aws-lc-rs",
+ "base64 0.22.1",
+ "bf-core",
+ "bf-server",
+ "blake3",
+ "hyper",
+ "hyper-util",
+ "rcgen",
+ "rustls",
+ "rustls-platform-verifier",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "tokio-util",
+]
+
+[[package]]
+name = "bf-core"
+version = "1.0.1"
+dependencies = [
+ "blake3",
+ "jiff 0.2.46",
+ "proptest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "unicode-normalization",
+ "windows-sys 0.61.2",
+ "zip",
+]
+
+[[package]]
+name = "bf-ipc"
+version = "1.0.1"
+dependencies = [
+ "bf-core",
+ "interprocess",
+ "serde",
+ "serde_json",
+ "widestring",
+ "windows 0.101.0",
+]
+
+[[package]]
+name = "bf-lan"
+version = "1.0.1"
+dependencies = [
+ "base64 0.22.1",
+ "bf-core",
+ "blake3",
+ "hyper",
+ "hyper-util",
+ "if-addrs",
+ "mdns-sd",
+ "proptest",
+ "rcgen",
+ "rustix",
+ "rustls",
+ "serde",
+ "serde_json",
+ "socket2",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "tokio-util",
+ "windows-sys 0.61.2",
+ "xattr",
+]
+
+[[package]]
+name = "bf-server"
+version = "1.0.1"
+dependencies = [
+ "argon2",
+ "aws-lc-rs",
+ "axum",
+ "base64 0.22.1",
+ "bf-client",
+ "bf-core",
+ "blake3",
+ "crc32fast",
+ "fs4",
+ "futures-util",
+ "hyper",
+ "hyper-util",
+ "ipnet",
+ "jiff 0.2.46",
+ "lettre",
+ "qrcodegen",
+ "rcgen",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tempfile",
+ "time",
+ "tokio",
+ "tokio-rustls",
+ "tokio-util",
+ "webauthn-rs",
+ "x509-cert",
+ "zip",
+]
+
+[[package]]
+name = "bf-shell-windows"
+version = "1.0.1"
+dependencies = [
+ "bf-core",
+ "bf-ipc",
+ "windows 0.101.0",
+ "windows-core 0.101.0",
+ "winresource",
+]
+
+[[package]]
+name = "bf-ui-linux"
+version = "1.0.1"
+dependencies = [
+ "bf-core",
+ "bf-ipc",
+ "gtk",
+ "rfd",
+ "serde",
+ "tauri",
+ "tauri-build",
+]
+
+[[package]]
+name = "bf-ui-macos"
+version = "1.0.1"
+dependencies = [
+ "bf-core",
+ "bf-ipc",
+ "block2",
+ "dispatch2",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-foundation",
+ "objc2-quartz-core",
+ "qrcodegen",
+]
+
+[[package]]
+name = "bf-ui-windows"
+version = "1.0.1"
+dependencies = [
+ "bf-core",
+ "bf-ipc",
+ "qrcodegen",
+ "windows 0.101.0",
+ "windows-reactor",
+ "winresource",
+]
+
+[[package]]
 name = "bit-set"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -545,224 +763,6 @@ checksum = "968e28b51837a735d00f25c8d10cca6ab376cec4813a65bb8eab1bbce97502c2"
 dependencies = [
  "alloc-no-stdlib",
  "alloc-stdlib",
-]
-
-[[package]]
-name = "bs-agent"
-version = "1.0.0"
-dependencies = [
- "arboard",
- "aws-lc-rs",
- "blake3",
- "block2",
- "bs-client",
- "bs-core",
- "bs-ipc",
- "bs-lan",
- "bs-server",
- "dispatch2",
- "futures-util",
- "interprocess",
- "ksni",
- "objc2",
- "objc2-app-kit",
- "objc2-foundation",
- "objc2-service-management",
- "objc2-user-notifications",
- "rodio",
- "rustix",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tokio-util",
- "tray-icon",
- "ureq",
- "velopack",
- "windows 0.101.0",
- "windows-registry",
- "windows-version",
- "winresource",
- "zbus",
- "zip",
-]
-
-[[package]]
-name = "bs-cli"
-version = "1.0.0"
-dependencies = [
- "blake3",
- "bs-core",
- "bs-lan",
- "clap",
- "jiff 0.2.46",
- "tempfile",
- "tokio",
- "tokio-util",
- "winresource",
-]
-
-[[package]]
-name = "bs-client"
-version = "1.0.0"
-dependencies = [
- "aws-lc-rs",
- "base64 0.22.1",
- "blake3",
- "bs-core",
- "bs-server",
- "hyper",
- "hyper-util",
- "rcgen",
- "rustls",
- "rustls-platform-verifier",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tokio-rustls",
- "tokio-util",
-]
-
-[[package]]
-name = "bs-core"
-version = "1.0.0"
-dependencies = [
- "blake3",
- "jiff 0.2.46",
- "proptest",
- "serde",
- "serde_json",
- "tempfile",
- "unicode-normalization",
- "windows-sys 0.61.2",
- "zip",
-]
-
-[[package]]
-name = "bs-ipc"
-version = "1.0.0"
-dependencies = [
- "bs-core",
- "interprocess",
- "serde",
- "serde_json",
- "widestring",
- "windows 0.101.0",
-]
-
-[[package]]
-name = "bs-lan"
-version = "1.0.0"
-dependencies = [
- "base64 0.22.1",
- "blake3",
- "bs-core",
- "hyper",
- "hyper-util",
- "if-addrs",
- "mdns-sd",
- "proptest",
- "rcgen",
- "rustix",
- "rustls",
- "serde",
- "serde_json",
- "socket2",
- "tempfile",
- "tokio",
- "tokio-rustls",
- "tokio-util",
- "windows-sys 0.61.2",
- "xattr",
-]
-
-[[package]]
-name = "bs-server"
-version = "1.0.0"
-dependencies = [
- "argon2",
- "aws-lc-rs",
- "axum",
- "base64 0.22.1",
- "blake3",
- "bs-client",
- "bs-core",
- "crc32fast",
- "fs4",
- "futures-util",
- "hyper",
- "hyper-util",
- "ipnet",
- "jiff 0.2.46",
- "lettre",
- "qrcodegen",
- "rcgen",
- "rustls",
- "serde",
- "serde_json",
- "sqlx",
- "tempfile",
- "time",
- "tokio",
- "tokio-rustls",
- "tokio-util",
- "webauthn-rs",
- "x509-cert",
- "zip",
-]
-
-[[package]]
-name = "bs-shell-windows"
-version = "1.0.0"
-dependencies = [
- "bs-core",
- "bs-ipc",
- "windows 0.101.0",
- "windows-core 0.101.0",
- "winresource",
-]
-
-[[package]]
-name = "bs-ui-linux"
-version = "1.0.0"
-dependencies = [
- "bs-core",
- "bs-ipc",
- "gtk",
- "rfd",
- "serde",
- "tauri",
- "tauri-build",
-]
-
-[[package]]
-name = "bs-ui-macos"
-version = "1.0.0"
-dependencies = [
- "block2",
- "bs-core",
- "bs-ipc",
- "dispatch2",
- "objc2",
- "objc2-app-kit",
- "objc2-core-foundation",
- "objc2-core-graphics",
- "objc2-foundation",
- "objc2-quartz-core",
- "qrcodegen",
-]
-
-[[package]]
-name = "bs-ui-windows"
-version = "1.0.0"
-dependencies = [
- "bs-core",
- "bs-ipc",
- "qrcodegen",
- "windows 0.101.0",
- "windows-reactor",
- "winresource",
 ]
 
 [[package]]

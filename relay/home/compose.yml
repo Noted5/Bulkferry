@@ -1,5 +1,5 @@
 # Runs on your home server. Connects out to the relay, so no router ports
-# are opened. For now it shows a test page. BulkShare replaces it later.
+# are opened. For now it shows a test page. Bulkferry replaces it later.
 services:
   tunnel:
     image: fatedier/frpc:v0.72.1

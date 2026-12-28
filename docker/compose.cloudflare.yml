@@ -1,20 +1,20 @@
-# BulkShare Server on the internet through a Cloudflare Tunnel.
+# Bulkferry Server on the internet through a Cloudflare Tunnel.
 #
 # Good for small files only. The free plans of Cloudflare restrict traffic with large files: Cloudflare may
 # redirect it or take other action. For large files, take one of the other ways.
 #
-# In the dashboard of Cloudflare, create a tunnel with a public hostname that leads to http://bulkshare:8080
+# In the dashboard of Cloudflare, create a tunnel with a public hostname that leads to http://bulkferry:8080
 # In .env: SHARE_DOMAIN and TUNNEL_TOKEN
 # Start it with: docker compose -f compose.cloudflare.yml up -d
-name: bulkshare
+name: bulkferry
 
 services:
-  bulkshare:
-    extends: { file: compose.yml, service: bulkshare }
+  bulkferry:
+    extends: { file: compose.yml, service: bulkferry }
     environment:
-      BULKSHARE_WAY: cloudflare
-      BULKSHARE_PUBLIC_URL: https://${SHARE_DOMAIN:?Add SHARE_DOMAIN to .env}
-      BULKSHARE_TRUSTED_PROXIES: 172.30.50.200
+      BULKFERRY_WAY: cloudflare
+      BULKFERRY_PUBLIC_URL: https://${SHARE_DOMAIN:?Add SHARE_DOMAIN to .env}
+      BULKFERRY_TRUSTED_PROXIES: 172.30.50.200
     networks: [web]
 
   tunnel:

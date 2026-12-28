@@ -111,7 +111,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "bs-core"
+name = "bf-core"
 version = "0.1.0"
 dependencies = [
  "jiff",
@@ -121,11 +121,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "bs-lan"
+name = "bf-lan"
 version = "0.1.0"
 dependencies = [
  "blake3",
- "bs-core",
+ "bf-core",
  "if-addrs",
  "mdns-sd",
  "rcgen",
@@ -142,11 +142,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "bulkshare-fuzz"
+name = "bulkferry-fuzz"
 version = "0.0.0"
 dependencies = [
- "bs-core",
- "bs-lan",
+ "bf-core",
+ "bf-lan",
  "libfuzzer-sys",
 ]
 

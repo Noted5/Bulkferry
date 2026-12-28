@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prepares a fresh Ubuntu server on Oracle Cloud as the BulkShare relay.
+# Prepares a fresh Ubuntu server on Oracle Cloud as the Bulkferry relay.
 # Safe to run again.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -37,7 +37,7 @@ fi
 if [ ! -f tls/relay.crt ]; then
   mkdir -p tls
   (umask 077 && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 36500 \
-    -subj /CN=bulkshare-relay -addext subjectAltName=DNS:bulkshare-relay -keyout tls/relay.key -out tls/relay.crt 2>/dev/null)
+    -subj /CN=bulkferry-relay -addext subjectAltName=DNS:bulkferry-relay -keyout tls/relay.key -out tls/relay.crt 2>/dev/null)
 fi
 
 echo "4/4 Starting the relay"

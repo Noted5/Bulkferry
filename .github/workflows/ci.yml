@@ -43,9 +43,9 @@ jobs:
 
       # Draws every page of the window, and builds the app with its disk image
       - if: runner.os == 'macOS'
-        run: cargo run --locked -p bs-ui-macos --features pictures --example pages -- target/pages light
+        run: cargo run --locked -p bf-ui-macos --features pictures --example pages -- target/pages light
       - if: runner.os == 'macOS'
-        run: bash packaging/macos/build.sh && target/macos/BulkShare.app/Contents/MacOS/bulkshare-agent --version
+        run: bash packaging/macos/build.sh && target/macos/Bulkferry.app/Contents/MacOS/bulkferry-agent --version
 
   website:
     runs-on: ubuntu-latest
@@ -65,7 +65,7 @@ jobs:
       - run: npm run build:linux
       - run: npm audit --omit=dev
       # The browser tests use the Chrome of the runner
-      - run: cargo build -p bs-server --locked
+      - run: cargo build -p bf-server --locked
       - run: npm test
       - if: ${{ !cancelled() }}
         run: npm run test:linux
@@ -76,14 +76,14 @@ jobs:
       - uses: actions/checkout@v7
       - run: docker build -f packaging/linux/Dockerfile --output target/linux .
       - run: sudo apt-get update && sudo apt-get install -y ./target/linux/*.deb
-      - run: bulkshare --version
+      - run: bulkferry --version
 
   server-image:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - run: docker build -f docker/Dockerfile --platform linux/arm64 -t bulkshare-server:arm64 .
-      - run: docker build -f docker/Dockerfile -t ghcr.io/noted5/bulkshare-server .
+      - run: docker build -f docker/Dockerfile --platform linux/arm64 -t bulkferry-server:arm64 .
+      - run: docker build -f docker/Dockerfile -t ghcr.io/noted5/bulkferry-server .
       # Waits until the health check says that it works
       - run: docker compose -f docker/compose.yml up -d --no-build --wait
       - run: docker compose -f docker/compose.yml logs

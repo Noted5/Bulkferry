@@ -1,14 +1,16 @@
-# BulkShare plan
+# Bulkferry plan
 
 What gets built, in which order, and how we know a step is finished. The full specification is a private note of the owner, and the documents here quote what matters from it. Work stops after every milestone until the owner says go.
 
 ## Where we are
 
+**The name is new:** until 28 December 2026, Bulkferry was called BulkShare. The results of the milestones up to M8 still use the old name. See [decision 0025](decisions/0025-the-name.md).
+
 **M6 is built:** the Linux app with icon, notifications, entries in four file managers, a window made of Arc UI, a .deb and an AppImage. Transfers with Windows work both ways on GNOME and KDE. It was tested in a virtual machine, not on a real computer. See the [results of M6](m6-results.md).
 
 **M5 is built:** the app makes links on a server, uses the home address first, and takes files from the website. It was tested on one PC, also with a rebuilt relay. Its extra features are built too: messages to Discord, Slack, ntfy, Gotify and webhooks (F11), uploads from ShareX (F21), warnings about the server (F51) and the notice about new versions (F52). It was tested with a real relay at Oracle and a real home server: 5 GB arrived unchanged, also with a restart of the relay in the middle. See the [results of M5](m5-results.md).
 
-**M8, the first release, is ready to be published.** See the [results of M8](m8-results.md). More languages (F53) moved to version 1.1.
+**M8, the first release, is published,** as BulkShare 1.0.0. See the [results of M8](m8-results.md). More languages (F53) moved to version 1.1.
 
 **M7, the macOS app, is built and tested** on a Mac with Apple silicon, together with Windows and Linux. See the [results of M7](m7-results.md).
 
@@ -76,17 +78,17 @@ Every step ends with passing tests on Windows, Linux and macOS.
 | # | Step | Crate | Proof |
 | --- | --- | --- | --- |
 | 1 | Write `docs/protocol-lan.md`: identity, messages, limits, data header, resume, errors | | Owner can read it before code follows |
-| 2 | Safe file names: hostile paths, reserved names, overlong paths, hidden direction characters | `bs-core` | Unit tests and fuzzing |
-| 3 | Device identity, settings and known devices, trust tied to the fingerprint (F27) | `bs-core` | A changed fingerprint gives a warning |
-| 4 | Mutual TLS 1.3 and the control messages, with size limits | `bs-lan` | Tests with broken, slow and oversized input. Fuzzing |
-| 5 | Offer, accept, decline, expiry, and accepting only some files (F28) | `bs-lan` | Nothing is written before accepting |
-| 6 | One data connection: `.bspart` file, BLAKE3, rename, download mark | `bs-lan` | A killed transfer leaves no finished-looking file |
-| 7 | Resume and cancel | `bs-lan` | Tests that drop the connection at random points |
-| 8 | Several connections, packed small files, best network path, speed limit (F31) | `bs-lan` | 10,000 small files and speed targets |
-| 9 | Streamed zip with ZIP64 | `bs-core` | Opens in Windows, macOS and Linux tools |
-| 10 | Discovery with mDNS and manual address | `bs-lan` | PC and Mac find each other |
-| 11 | Text messages (F29), several receivers (F32), history (F30) | `bs-core`, `bs-lan` | End-to-end tests |
-| 12 | `bs-cli send`, `receive`, `bench`, and the measurements between PC and Mac | `bs-cli` | Report with numbers next to `iperf3` |
+| 2 | Safe file names: hostile paths, reserved names, overlong paths, hidden direction characters | `bf-core` | Unit tests and fuzzing |
+| 3 | Device identity, settings and known devices, trust tied to the fingerprint (F27) | `bf-core` | A changed fingerprint gives a warning |
+| 4 | Mutual TLS 1.3 and the control messages, with size limits | `bf-lan` | Tests with broken, slow and oversized input. Fuzzing |
+| 5 | Offer, accept, decline, expiry, and accepting only some files (F28) | `bf-lan` | Nothing is written before accepting |
+| 6 | One data connection: `.bspart` file, BLAKE3, rename, download mark | `bf-lan` | A killed transfer leaves no finished-looking file |
+| 7 | Resume and cancel | `bf-lan` | Tests that drop the connection at random points |
+| 8 | Several connections, packed small files, best network path, speed limit (F31) | `bf-lan` | 10,000 small files and speed targets |
+| 9 | Streamed zip with ZIP64 | `bf-core` | Opens in Windows, macOS and Linux tools |
+| 10 | Discovery with mDNS and manual address | `bf-lan` | PC and Mac find each other |
+| 11 | Text messages (F29), several receivers (F32), history (F30) | `bf-core`, `bf-lan` | End-to-end tests |
+| 12 | `bf-cli send`, `receive`, `bench`, and the measurements between PC and Mac | `bf-cli` | Report with numbers next to `iperf3` |
 
 With the first dependencies, `cargo audit` and `cargo deny` join the checks.
 
@@ -94,7 +96,7 @@ With the first dependencies, `cargo audit` and `cargo deny` join the checks.
 
 - **M2:** test a clean Windows without the runtime first. Leave Mica off. Hand over the foreground explicitly. Build the window in the style of [decision 0007](decisions/0007-native-window-in-arc-style.md).
 - **M4:** load the public page separately from the admin pages. Five Arc components already use 123 of 200 KB.
-- **M8:** BulkShare fetches Microsoft's loader for Windows 10 itself. See [decision 0002](decisions/0002-windows-app-runtime.md).
+- **M8:** Bulkferry fetches Microsoft's loader for Windows 10 itself. See [decision 0002](decisions/0002-windows-app-runtime.md).
 - **M8:** updates with our own signature, on all systems. See [decision 0003](decisions/0003-sign-updates-ourselves.md).
 
 ## Main risks
@@ -113,10 +115,10 @@ Only the crates for M1 exist now. The others from section 4 of the specification
 
 | Milestone | Adds |
 | --- | --- |
-| M1 | `crates/bs-core`, `bs-lan`, `bs-cli` |
-| M2 | `bs-ipc`, `bs-agent`, `bs-ui-windows`, `bs-shell-windows`, `packaging/`, `assets/` |
-| M3 | `bs-server`, `docker/` |
+| M1 | `crates/bf-core`, `bf-lan`, `bf-cli` |
+| M2 | `bf-ipc`, `bf-agent`, `bf-ui-windows`, `bf-shell-windows`, `packaging/`, `assets/` |
+| M3 | `bf-server`, `docker/` |
 | M4 | `web/packages/ui`, `web/apps/server` |
-| M5 | `bs-client` |
-| M6 | `bs-ui-linux`, `web/apps/linux` |
-| M7 | `bs-ui-macos` |
+| M5 | `bf-client` |
+| M6 | `bf-ui-linux`, `web/apps/linux` |
+| M7 | `bf-ui-macos` |

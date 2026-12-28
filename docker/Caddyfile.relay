@@ -18,5 +18,5 @@ http://{$SHARE_DOMAIN} {
 }
 
 https://{$SHARE_DOMAIN} {
-	reverse_proxy bulkshare:8080
+	reverse_proxy bulkferry:8080
 }

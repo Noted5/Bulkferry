@@ -23,21 +23,21 @@ Without these reviewers, every run for a tag could use the key without a questio
 7. Under **Releases** there is a draft. Load the file for your own system, install it and try it.
 8. Publish the draft. From now on, installed copies find it, and `latest` of the Docker image follows by itself.
 
-After the very first release, open the package `bulkshare-server` on GitHub and set its visibility to **public**. New packages are private.
+After the very first release, open the package `bulkferry-server` on GitHub and set its visibility to **public**. New packages are private.
 
 ## What is in it
 
 | File | For |
 | --- | --- |
-| `BulkShare-win-Setup.exe` | New installations on Windows |
-| `BulkShare-…-full.nupkg`, `releases.win.json` and its `.sig` | Updates on Windows |
-| `bulkshare_…_amd64.deb`, `…_arm64.deb` | Ubuntu, Debian and their relatives |
-| `BulkShare-…-x86_64.AppImage`, `…-aarch64.AppImage` | Other Linux systems |
-| `BulkShare-….dmg` | macOS, for Apple and Intel processors |
+| `Bulkferry-win-Setup.exe` | New installations on Windows |
+| `Bulkferry-…-full.nupkg`, `releases.win.json` and its `.sig` | Updates on Windows |
+| `bulkferry_…_amd64.deb`, `…_arm64.deb` | Ubuntu, Debian and their relatives |
+| `Bulkferry-…-x86_64.AppImage`, `…-aarch64.AppImage` | Other Linux systems |
+| `Bulkferry-….dmg` | macOS, for Apple and Intel processors |
 | `compose.yml`, `env.example` | The server, without the source code |
 | `SHA256SUMS` and its `.sig` | Checksums of all files, signed. Updates on Linux and macOS |
 
-The image of the server is `ghcr.io/noted5/bulkshare-server`, for amd64 and arm64.
+The image of the server is `ghcr.io/noted5/bulkferry-server`, for amd64 and arm64.
 
 ## If something is wrong
 

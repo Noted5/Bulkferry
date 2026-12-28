@@ -23,7 +23,7 @@ const EVENTS: [Happening, string][] = [
   ["link_ready", "Your link is ready"],
   ["failed", "Something went wrong"],
 ];
-const SOURCE = "https://github.com/Noted5/BulkShare";
+const SOURCE = "https://github.com/Noted5/Bulkferry";
 
 export function Settings() {
   const { agent } = useModel();
@@ -71,7 +71,7 @@ export function Profile() {
       </div>
       <Input label="Name" autoFocus maxLength={64} value={field} onChange={(event) => type(event.target.value)} onKeyDown={(event) => event.key === "Enter" && enter()} />
       <Group>
-        <Toggle title="Use BulkShare anonymously" detail="Hides your name and picture" on={settings.anonymous} onChange={(anonymous) => change({ anonymous })} />
+        <Toggle title="Use Bulkferry anonymously" detail="Hides your name and picture" on={settings.anonymous} onChange={(anonymous) => change({ anonymous })} />
       </Group>
     </Page>
   );
@@ -166,7 +166,7 @@ export function Sending() {
         <Fact icon={KeyboardIcon} title="Keys for copied files" detail={command} end={<Link name="Copy the command" onClick={() => void copy(command)}>Copy</Link>} />
       </Group>
       <Note>
-        In the keyboard settings of your system, give this command keys of your choice. Then copy files and press the keys, and BulkShare opens with them.
+        In the keyboard settings of your system, give this command keys of your choice. Then copy files and press the keys, and Bulkferry opens with them.
         It also works with a copied text or link.
       </Note>
     </Page>
@@ -334,9 +334,9 @@ export function General() {
       title="General"
       buttons={
         running && !expanded ? (
-          <Other onClick={() => edit({ expanded: true, notice: "Files are still on their way" })}>Quit BulkShare</Other>
+          <Other onClick={() => edit({ expanded: true, notice: "Files are still on their way" })}>Quit Bulkferry</Other>
         ) : (
-          <Other onClick={() => now("Quit")}>{running ? "Quit anyway" : "Quit BulkShare"}</Other>
+          <Other onClick={() => now("Quit")}>{running ? "Quit anyway" : "Quit Bulkferry"}</Other>
         )
       }
     >
@@ -347,7 +347,7 @@ export function General() {
       <Group>
         <Fact
           icon={RefreshIcon}
-          title={`BulkShare ${version}`}
+          title={`Bulkferry ${version}`}
           detail={updateWords(update)}
           wrap
           end={
@@ -366,7 +366,7 @@ export function General() {
       </div>
       <div className={styles.stack}>
         <Label>About</Label>
-        <Note>{`BulkShare ${version}\nCreated by Noted5 with Claude\nMIT licence`}</Note>
+        <Note>{`Bulkferry ${version}\nCreated by Noted5 with Claude\nMIT licence`}</Note>
         <div style={{ marginLeft: -10 }}><Link onClick={() => void system.browse(SOURCE)}>Source code on GitHub</Link></div>
       </div>
     </Page>

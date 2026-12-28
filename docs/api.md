@@ -1,4 +1,4 @@
-# The API of BulkShare Server
+# The API of Bulkferry Server
 
 Every call starts with `/api/v1` and speaks JSON. [`openapi.yaml`](openapi.yaml) lists all of them. Times are milliseconds since 1970, durations are milliseconds, sizes are bytes.
 
@@ -76,7 +76,7 @@ A link that is over answers 410 with the code `expired`, `revoked`, `failed` or 
 
 **News:** `POST /device/wait` with `name`, `receiving` and the `version` of the last answer as `seen`. The server answers when something is new, or after 50 seconds without `server` and `offers`. `receiving: false` means that nobody can send files to it.
 
-**Before sending a key to an `http://` address,** ask `GET /device/hello?id=…&nonce=…`. `proof` must be the BLAKE3 hash of `BulkShare hello 1`, the host with port and the nonce, one per line, keyed with the BLAKE3 hash of the key. Only the right server can answer that.
+**Before sending a key to an `http://` address,** ask `GET /device/hello?id=…&nonce=…`. `proof` must be the BLAKE3 hash of `Bulkferry hello 1`, the host with port and the nonce, one per line, keyed with the BLAKE3 hash of the key. Only the right server can answer that.
 
 **Files from the website to a computer:**
 
@@ -99,7 +99,7 @@ A link that is over answers 410 with the code `expired`, `revoked`, `failed` or 
 A webhook gets a `POST` with JSON. The token, if there is one, comes as `Authorization: Bearer …`. Answer with any status from 200 to 299. With 408, 429 and 500 or higher, the server tries again for one day, and it respects `Retry-After`.
 
 ```json
-{ "event": "health", "title": "The disk is almost full", "text": "There is room for 8.1 GB more. …", "server": "BulkShare", "time": 1798329600000 }
+{ "event": "health", "title": "The disk is almost full", "text": "There is room for 8.1 GB more. …", "server": "Bulkferry", "time": 1798329600000 }
 ```
 
 Telegram and the other services get the same words. `event` is `link`, `received`, `health`, `update` or `test`.

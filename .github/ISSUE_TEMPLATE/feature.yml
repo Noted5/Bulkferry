@@ -11,4 +11,4 @@ body:
   - type: textarea
     id: idea
     attributes:
-      label: How could BulkShare help?
+      label: How could Bulkferry help?

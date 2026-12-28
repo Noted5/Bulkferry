@@ -1,6 +1,8 @@
 # Results of milestone 8: release 1.0
 
-Tested on 28 December 2026, before the first release. Nothing was published for these tests. A server on the test computer took the place of GitHub, and test copies had a key of their own.
+Bulkferry was still called BulkShare then, so the names of files are the old ones.
+
+Tested on 28 December 2026. Everything up to "The public release" was tested before it, and nothing was published for these tests. A server on the test computer took the place of GitHub, and test copies had a key of their own.
 
 ## Installing like a new user
 
@@ -63,12 +65,28 @@ With real containers: the right certificate connects and a page opens through th
 
 None failed, and the code check has no warnings.
 
+## The public release
+
+Tested on 28 December 2026 with the published files of 1.0.0, loaded without signing in:
+
+| What | Result |
+| --- | --- |
+| Checksums and signatures of all files | Right. A changed list is refused |
+| Windows 10, fresh | Installs after the warning of Windows, and the window opens |
+| Windows 10, update from an older version | A test build with the number 0.9.0 found 1.0.0 on GitHub and was 1.0.0 after 4 seconds, with exactly the published program |
+| Windows 10, removing | Nothing of the program is left after 14 seconds |
+| Ubuntu 24.04, `.deb` and AppImage | Both start, and the window opens |
+| The same, sending to each other | 202 files with 1.5 GB, all checksums equal. Found by address, because the network of Docker did not let them see each other |
+| Linux on ARM, simulated | The `.deb` installs and runs, and the server program starts |
+| macOS 27.3, Apple processor | The signature is whole, the app runs, and it has parts for both processors |
+| The search for updates on Linux, ARM and macOS | "Newest", so the apps believe the signed list on GitHub |
+| A new server with only `compose.yml` | Loads the image from `ghcr.io`, and the website is there |
+| An older server with data | Updates, and everything is still there. The way back needs a copy of the database, as the message says |
+| A home server with Unraid and a relay | Away for 6 seconds, everything is still there, and it answers from the internet |
+
 ## Not tested
 
-- The steps on GitHub themselves: `release.yml` and `published.yml` were only checked for mistakes with `actionlint`. They run for the first time with the first tag.
-- Loading from the real `ghcr.io` and from a real release.
-- A copy on macOS that was loaded from the internet, with "Open Anyway".
-- A real Intel Mac. The Intel part of the app was only started through the translation of Apple.
-- The packages for Linux on ARM. They were not built yet.
-- Unraid with the published image. The server runs there already, but built from the source code.
+- macOS with "Open Anyway": Gatekeeper was switched off on the Mac of the test.
+- A real Intel Mac and a real computer with ARM and Linux. Both were only simulated, and the AppImage for ARM was not started.
+- An update from the public release on Linux and macOS. It was only tested before the release, with test versions.
 - Smart App Control of Windows 11.

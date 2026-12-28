@@ -1,5 +1,5 @@
 [package]
-name = "bulkshare-fuzz"
+name = "bulkferry-fuzz"
 version = "0.0.0"
 edition = "2024"
 license = "MIT"
@@ -9,8 +9,8 @@ publish = false
 cargo-fuzz = true
 
 [dependencies]
-bs-core = { path = "../crates/bs-core" }
-bs-lan = { path = "../crates/bs-lan" }
+bf-core = { path = "../crates/bf-core" }
+bf-lan = { path = "../crates/bf-lan" }
 libfuzzer-sys = "0.4"
 
 [[bin]]

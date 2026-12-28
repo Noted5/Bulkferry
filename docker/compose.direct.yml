@@ -1,17 +1,17 @@
-# BulkShare Server on the internet through your own router.
+# Bulkferry Server on the internet through your own router.
 # It needs a public IP address, and the ports 80 and 443 forwarded to this computer.
 # In .env: SHARE_DOMAIN, and DUCKDNS_TOKEN if the name ends with duckdns.org
 # Start it with: docker compose -f compose.direct.yml up -d
-name: bulkshare
+name: bulkferry
 
 services:
-  bulkshare:
-    extends: { file: compose.yml, service: bulkshare }
+  bulkferry:
+    extends: { file: compose.yml, service: bulkferry }
     environment:
-      BULKSHARE_WAY: direct
-      BULKSHARE_STATUS: /status
-      BULKSHARE_PUBLIC_URL: https://${SHARE_DOMAIN:?Add SHARE_DOMAIN to .env}
-      BULKSHARE_TRUSTED_PROXIES: 172.30.50.200
+      BULKFERRY_WAY: direct
+      BULKFERRY_STATUS: /status
+      BULKFERRY_PUBLIC_URL: https://${SHARE_DOMAIN:?Add SHARE_DOMAIN to .env}
+      BULKFERRY_TRUSTED_PROXIES: 172.30.50.200
     volumes:
       # Here DuckDNS writes down when it last succeeded, so the server can warn.
       - status:/status:ro
@@ -20,7 +20,7 @@ services:
   web:
     image: caddy:2.11.9-alpine
     restart: unless-stopped
-    command: caddy reverse-proxy --from ${SHARE_DOMAIN} --to bulkshare:8080
+    command: caddy reverse-proxy --from ${SHARE_DOMAIN} --to bulkferry:8080
     ports:
       - "80:80"
       - "443:443"

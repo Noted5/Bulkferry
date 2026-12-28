@@ -1,16 +1,16 @@
-# BulkShare Server on the internet through your own relay (docs/setup-oracle-relay.md).
+# Bulkferry Server on the internet through your own relay (docs/setup-oracle-relay.md).
 # This side dials out, so no port of your router is opened. HTTPS ends here, not on the relay.
 # In .env: SHARE_DOMAIN, RELAY_IP, FRP_TOKEN and RELAY_CERT
 # Start it with: docker compose -f compose.relay.yml up -d
-name: bulkshare
+name: bulkferry
 
 services:
-  bulkshare:
-    extends: { file: compose.yml, service: bulkshare }
+  bulkferry:
+    extends: { file: compose.yml, service: bulkferry }
     environment:
-      BULKSHARE_WAY: relay
-      BULKSHARE_PUBLIC_URL: https://${SHARE_DOMAIN:?Add SHARE_DOMAIN to .env}
-      BULKSHARE_TRUSTED_PROXIES: 172.30.50.200
+      BULKFERRY_WAY: relay
+      BULKFERRY_PUBLIC_URL: https://${SHARE_DOMAIN:?Add SHARE_DOMAIN to .env}
+      BULKFERRY_TRUSTED_PROXIES: 172.30.50.200
     networks: [web]
 
   web:

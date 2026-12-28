@@ -1,4 +1,4 @@
-// The BulkShare mark: a stack of three slabs, and the one in the middle is on its way out.
+// The Bulkferry mark: a stack of three slabs, and the one in the middle is on its way out.
 // It is drawn by this code for every size, for the tray and for the programs, so there are no picture files.
 // Used with `#[path]` by the agent and by the build scripts.
 

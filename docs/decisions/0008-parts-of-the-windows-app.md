@@ -4,9 +4,9 @@
 
 | Part | Runs | Does |
 | --- | --- | --- |
-| `bulkshare-agent.exe` | always | Tray icon, network, transfers, notifications, sounds, settings |
-| `bulkshare-ui.exe` | only while the window is open | Shows the state of the agent and sends commands |
-| `bulkshare_menu.dll` | inside the Explorer | Hands the selected paths to the agent |
+| `bulkferry-agent.exe` | always | Tray icon, network, transfers, notifications, sounds, settings |
+| `bulkferry-ui.exe` | only while the window is open | Shows the state of the agent and sends commands |
+| `bulkferry_menu.dll` | inside the Explorer | Hands the selected paths to the agent |
 
 The window needs about 90 MB, so it is a program of its own that ends when it is closed. A crash of the window does not stop a transfer.
 
@@ -16,7 +16,7 @@ One line of JSON per message, over a named pipe on Windows and a socket file on 
 
 ## Fewer libraries than the specification lists
 
-| Instead of | BulkShare uses | Why |
+| Instead of | Bulkferry uses | Why |
 | --- | --- | --- |
 | `rodio` for sounds | `PlaySoundW` from Windows | Five short sounds do not need an audio engine that holds the sound device open. The volume is applied to the samples |
 | A notification library | The Windows functions directly | About 100 lines, with buttons that work while the agent runs |
@@ -37,4 +37,4 @@ The owner chose the [PICO sound guidelines](https://developer.picoxr.com/documen
 
 An offer opens the window by itself, on top but without the keyboard. Windows has no simple switch for this with WinUI, so the window refuses to become active while it opens and gives the keyboard straight back. It stays closed during full-screen programs and presentations, see [0009](0009-waiting-guests-and-shortcut.md).
 
-What the window shows needs no notification, so BulkShare takes that one back. If a second offer arrives, the first one stays on screen until it is answered, and the second waits as a notification. Otherwise a click meant for one person could accept the files of another.
+What the window shows needs no notification, so Bulkferry takes that one back. If a second offer arrives, the first one stays on screen until it is answered, and the second waits as a notification. Otherwise a click meant for one person could accept the files of another.

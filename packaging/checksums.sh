@@ -9,7 +9,7 @@ cd "$1"
 
 # The key has to fit, or no installed app could ever load this release.
 public=$(openssl pkey -in "$key" -pubout -outform DER | tail -c 32 | od -An -tx1 | tr -d ' \n')
-expected=${BULKSHARE_TEST_KEY:-$(tr -d ' \r\n' < "$root/assets/update-key.txt")}
+expected=${BULKFERRY_TEST_KEY:-$(tr -d ' \r\n' < "$root/assets/update-key.txt")}
 [ "$public" = "$expected" ] || { echo "This key does not fit to assets/update-key.txt" >&2; exit 1; }
 
 sign() {

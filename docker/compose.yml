@@ -1,11 +1,11 @@
-# BulkShare Server in the local network, without encryption.
+# Bulkferry Server in the local network, without encryption.
 # Start it with: docker compose up -d
 # The setup code for the first start is in the log: docker compose logs
-name: bulkshare
+name: bulkferry
 
 services:
-  bulkshare:
-    image: ghcr.io/noted5/bulkshare-server:latest
+  bulkferry:
+    image: ghcr.io/noted5/bulkferry-server:latest
     # Only for "docker compose up -d --build", which makes the image from the source code
     build:
       context: ..
@@ -13,20 +13,20 @@ services:
     restart: unless-stopped
     user: "${PUID:-1000}:${PGID:-1000}"
     ports:
-      - "${BULKSHARE_PORT:-8080}:8080"
+      - "${BULKFERRY_PORT:-8080}:8080"
     environment:
-      BULKSHARE_LAN_URL: ${BULKSHARE_LAN_URL:-}
+      BULKFERRY_LAN_URL: ${BULKFERRY_LAN_URL:-}
       TZ: ${TZ:-UTC}
-      BULKSHARE_PUBLIC_URL: ${BULKSHARE_PUBLIC_URL:-}
-      BULKSHARE_TRUSTED_PROXIES: ${BULKSHARE_TRUSTED_PROXIES:-}
+      BULKFERRY_PUBLIC_URL: ${BULKFERRY_PUBLIC_URL:-}
+      BULKFERRY_TRUSTED_PROXIES: ${BULKFERRY_TRUSTED_PROXIES:-}
       # The names of the folders, as the website shows them, and which of the extra ones are in use
-      BULKSHARE_FILES_NAME: ${FILES_FOLDER:-}
-      BULKSHARE_FILES_2: ${FILES_FOLDER_2:+/storage/2}
-      BULKSHARE_FILES_2_NAME: ${FILES_FOLDER_2:-}
-      BULKSHARE_FILES_3: ${FILES_FOLDER_3:+/storage/3}
-      BULKSHARE_FILES_3_NAME: ${FILES_FOLDER_3:-}
-      BULKSHARE_FILES_4: ${FILES_FOLDER_4:+/storage/4}
-      BULKSHARE_FILES_4_NAME: ${FILES_FOLDER_4:-}
+      BULKFERRY_FILES_NAME: ${FILES_FOLDER:-}
+      BULKFERRY_FILES_2: ${FILES_FOLDER_2:+/storage/2}
+      BULKFERRY_FILES_2_NAME: ${FILES_FOLDER_2:-}
+      BULKFERRY_FILES_3: ${FILES_FOLDER_3:+/storage/3}
+      BULKFERRY_FILES_3_NAME: ${FILES_FOLDER_3:-}
+      BULKFERRY_FILES_4: ${FILES_FOLDER_4:+/storage/4}
+      BULKFERRY_FILES_4_NAME: ${FILES_FOLDER_4:-}
     volumes:
       # Choose both places in .env. Without a choice, Docker volumes hold everything.
       - ${APP_FOLDER:+${APP_FOLDER}/}data:/data

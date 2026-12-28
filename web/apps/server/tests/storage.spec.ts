@@ -12,7 +12,7 @@ const test = base.extend<{ home: Server; storage: { url: string; objects: Map<st
     const server = new Server();
     // Without its folder, a disk counts as not connected.
     mkdirSync(join(server.folder, "second"));
-    await server.start({ BULKSHARE_FILES_2: join(server.folder, "second"), BULKSHARE_FILES_NAME: "Small disk", BULKSHARE_FILES_2_NAME: "Large disk" });
+    await server.start({ BULKFERRY_FILES_2: join(server.folder, "second"), BULKFERRY_FILES_NAME: "Small disk", BULKFERRY_FILES_2_NAME: "Large disk" });
     await server.setUp();
     await signIn(page, server.url);
     await run(server);

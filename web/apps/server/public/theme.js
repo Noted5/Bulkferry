@@ -41,7 +41,7 @@
   const apply = () => {
     let chosen = null;
     try {
-      chosen = localStorage.getItem("bulkshare.theme");
+      chosen = localStorage.getItem("bulkferry.theme");
     } catch {
       // Without storage, the system decides.
     }
@@ -57,6 +57,6 @@
   apply();
   dark.addEventListener("change", apply);
   touch.addEventListener("change", apply);
-  addEventListener("bulkshare-theme", apply);
+  addEventListener("bulkferry-theme", apply);
   new MutationObserver(paint).observe(root, { attributeFilter: ["data-accent", "data-color"] });
 })();

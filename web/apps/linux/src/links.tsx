@@ -109,7 +109,7 @@ export function Inboxes() {
   return (
     <Page
       title="Receive files"
-      note="From phones and from people without BulkShare"
+      note="From phones and from people without Bulkferry"
       gap="tight"
       buttons={<Main onClick={() => go({ at: "newInbox" })}>New link</Main>}
     >

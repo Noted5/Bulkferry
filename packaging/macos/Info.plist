@@ -2,10 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleIdentifier</key><string>io.github.noted5.bulkshare</string>
-  <key>CFBundleName</key><string>BulkShare</string>
-  <key>CFBundleDisplayName</key><string>BulkShare</string>
-  <key>CFBundleExecutable</key><string>bulkshare-agent</string>
+  <key>CFBundleIdentifier</key><string>io.github.noted5.bulkferry</string>
+  <key>CFBundleName</key><string>Bulkferry</string>
+  <key>CFBundleDisplayName</key><string>Bulkferry</string>
+  <key>CFBundleExecutable</key><string>bulkferry-agent</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleIconName</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
@@ -20,15 +20,15 @@
   <key>LSEnvironment</key><dict><key>MallocSpaceEfficient</key><string>1</string></dict>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSHumanReadableCopyright</key><string>Created by Noted5 with Claude. MIT licence</string>
-  <key>NSLocalNetworkUsageDescription</key><string>BulkShare finds the computers of people nearby and sends files to them.</string>
-  <key>NSBonjourServices</key><array><string>_bulkshare._tcp</string></array>
+  <key>NSLocalNetworkUsageDescription</key><string>Bulkferry finds the computers of people nearby and sends files to them.</string>
+  <key>NSBonjourServices</key><array><string>_bulkferry._tcp</string></array>
   <!-- The entry for files and folders in the Finder -->
   <key>NSServices</key>
   <array>
     <dict>
-      <key>NSMenuItem</key><dict><key>default</key><string>BulkShare</string></dict>
+      <key>NSMenuItem</key><dict><key>default</key><string>Bulkferry</string></dict>
       <key>NSMessage</key><string>sendFiles</string>
-      <key>NSPortName</key><string>BulkShare</string>
+      <key>NSPortName</key><string>Bulkferry</string>
       <key>NSSendFileTypes</key><array><string>public.item</string></array>
       <key>NSRequiredContext</key><dict><key>NSServiceCategory</key><string>public.item</string></dict>
     </dict>

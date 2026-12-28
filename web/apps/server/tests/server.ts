@@ -6,11 +6,11 @@ import { join } from "node:path";
 import { Transform } from "node:stream";
 import { test as base, type Page } from "@playwright/test";
 
-const PROGRAM = process.env.BULKSHARE_SERVER ?? join(import.meta.dirname, "../../../../target/debug/bulkshare-server");
+const PROGRAM = process.env.BULKFERRY_SERVER ?? join(import.meta.dirname, "../../../../target/debug/bulkferry-server");
 export const PASSWORD = "correct horse battery";
 
 export class Server {
-  readonly folder = mkdtempSync(join(tmpdir(), "bulkshare-web-"));
+  readonly folder = mkdtempSync(join(tmpdir(), "bulkferry-web-"));
   port = 0;
   code = "";
   /** What the container log would show */
@@ -21,11 +21,11 @@ export class Server {
     const child = spawn(PROGRAM, [], {
       env: {
         ...process.env,
-        BULKSHARE_LISTEN: `127.0.0.1:${this.port}`,
-        BULKSHARE_DATA: join(this.folder, "data"),
-        BULKSHARE_FILES: join(this.folder, "files"),
+        BULKFERRY_LISTEN: `127.0.0.1:${this.port}`,
+        BULKFERRY_DATA: join(this.folder, "data"),
+        BULKFERRY_FILES: join(this.folder, "files"),
         // No test asks GitHub.
-        BULKSHARE_RELEASES: "http://127.0.0.1:9/",
+        BULKFERRY_RELEASES: "http://127.0.0.1:9/",
         ...more,
       },
       stdio: ["ignore", "pipe", "inherit"],

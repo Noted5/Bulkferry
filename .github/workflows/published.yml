@@ -12,7 +12,7 @@ jobs:
   latest:
     runs-on: ubuntu-latest
     env:
-      IMAGE: ghcr.io/noted5/bulkshare-server
+      IMAGE: ghcr.io/noted5/bulkferry-server
       TAG: ${{ github.event.release.tag_name }}
     steps:
       - run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin

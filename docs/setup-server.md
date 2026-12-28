@@ -1,4 +1,4 @@
-# Set up BulkShare Server
+# Set up Bulkferry Server
 
 The server runs on any computer with Docker, on amd64 and arm64: a Linux server, a NAS such as Unraid, or a PC with Docker Desktop.
 
@@ -6,7 +6,7 @@ The server runs on any computer with Docker, on amd64 and arm64: a Linux server,
 
 To choose where the app and the uploaded files are stored, read [the next section](#choose-where-everything-goes) first.
 
-Make a folder, and put [`compose.yml`](https://github.com/Noted5/BulkShare/releases/latest/download/compose.yml) from the newest release into it. In a terminal in this folder, run:
+Make a folder, and put [`compose.yml`](https://github.com/Noted5/Bulkferry/releases/latest/download/compose.yml) from the newest release into it. In a terminal in this folder, run:
 
 ```
 docker compose up -d
@@ -28,18 +28,18 @@ Do this before the first start. Copy `.env.example`, or `env.example` from the r
 
 Leave both empty, and Docker keeps everything in volumes of its own. You can also choose only one of them.
 
-Make the folders, and give them to the user in `PUID` and `PGID`. For example with `APP_FOLDER=/srv/bulkshare` and `FILES_FOLDER=/mnt/storage/bulkshare`:
+Make the folders, and give them to the user in `PUID` and `PGID`. For example with `APP_FOLDER=/srv/bulkferry` and `FILES_FOLDER=/mnt/storage/bulkferry`:
 
 ```
-mkdir -p /srv/bulkshare/data /mnt/storage/bulkshare
-chown 1000:1000 /srv/bulkshare/data /mnt/storage/bulkshare
+mkdir -p /srv/bulkferry/data /mnt/storage/bulkferry
+chown 1000:1000 /srv/bulkferry/data /mnt/storage/bulkferry
 ```
 
 On Unraid, with `PUID=99` and `PGID=100`:
 
 ```
-mkdir -p /mnt/user/appdata/bulkshare/data /mnt/user/uploads/bulkshare
-chown 99:100 /mnt/user/appdata/bulkshare/data /mnt/user/uploads/bulkshare
+mkdir -p /mnt/user/appdata/bulkferry/data /mnt/user/uploads/bulkferry
+chown 99:100 /mnt/user/appdata/bulkferry/data /mnt/user/uploads/bulkferry
 ```
 
 - **If the rights are wrong,** the server does not start, and the log says which folder it is about.
@@ -52,8 +52,8 @@ chown 99:100 /mnt/user/appdata/bulkshare/data /mnt/user/uploads/bulkshare
 `.env` has three more lines, `FILES_FOLDER_2` to `FILES_FOLDER_4`. Make each folder and give it to the same user as above. For example, with a large disk for videos:
 
 ```
-FILES_FOLDER=/mnt/ssd/bulkshare
-FILES_FOLDER_2=/mnt/large/bulkshare
+FILES_FOLDER=/mnt/ssd/bulkferry
+FILES_FOLDER_2=/mnt/large/bulkferry
 ```
 
 Start again with `docker compose up -d`. On the website, **Settings, Storage** then shows every disk and asks where new files go: a disk and a folder for everything, and others for pictures, videos, music, documents, archives or programs.
@@ -83,8 +83,8 @@ The simple start above has no encryption. Everybody in the same network could re
 These ways need a few more files, so load the whole repository, on the computer with the server:
 
 ```
-git clone https://github.com/Noted5/BulkShare.git
-cd BulkShare/docker
+git clone https://github.com/Noted5/Bulkferry.git
+cd Bulkferry/docker
 ```
 
 If the simple version runs already, stop it in its folder with `docker compose down`, and copy its `.env` here. Your data stays. Then fill in `.env` and start one of these files instead. You can change to another way later, also without losing anything.
@@ -104,10 +104,10 @@ docker compose -f compose.relay.yml up -d
 ```
 
 - `SHARE_DOMAIN` is the address that people open. If you have a domain, use a name of your own, such as `share.example.com`. Then links stay the same when the way changes. Changing it later breaks old links and passkeys.
-- Set `BULKSHARE_LAN_URL` to the address at home, such as `http://192.168.1.10:8080`. The app uses it at home, and uploads skip the tunnel.
+- Set `BULKFERRY_LAN_URL` to the address at home, such as `http://192.168.1.10:8080`. The app uses it at home, and uploads skip the tunnel.
 - **"Pool overlaps with other one on this address space":** your network already uses `172.30.50.0/24`. Change it everywhere in the compose file, and in `Caddyfile.relay`.
 
-**With a proxy of your own,** use `compose.yml` and set `BULKSHARE_TRUSTED_PROXIES` to the address of that proxy. Otherwise all visitors look like one, and the limits against guessing count them together.
+**With a proxy of your own,** use `compose.yml` and set `BULKFERRY_TRUSTED_PROXIES` to the address of that proxy. Otherwise all visitors look like one, and the limits against guessing count them together.
 
 ## Connect the app
 
@@ -192,14 +192,14 @@ Run these in the folder with your compose file.
 
 | | Command |
 | --- | --- |
-| Cannot sign in as an admin | Choose **I cannot sign in** on the website. A code then stands at the end of the log: `docker compose logs bulkshare` |
-| The same, without the website | `docker compose exec bulkshare /bulkshare-server reset-admin` |
-| Save settings, accounts and records | `docker compose exec bulkshare /bulkshare-server backup /data/today.backup` |
-| Bring them back | `docker compose exec bulkshare /bulkshare-server restore /data/today.backup`, then `docker compose restart` |
+| Cannot sign in as an admin | Choose **I cannot sign in** on the website. A code then stands at the end of the log: `docker compose logs bulkferry` |
+| The same, without the website | `docker compose exec bulkferry /bulkferry-server reset-admin` |
+| Save settings, accounts and records | `docker compose exec bulkferry /bulkferry-server backup /data/today.backup` |
+| Bring them back | `docker compose exec bulkferry /bulkferry-server restore /data/today.backup`, then `docker compose restart` |
 | Somebody else cannot sign in | On the website: **Settings, Users**, choose the person, **Make link** |
 | Is it working? | `docker compose ps` shows `healthy` |
 
-**Every night by itself:** choose a disk and a passphrase under Settings, Backup. The backups lie there in the folder `BulkShare backups`, and the server warns when one fails.
+**Every night by itself:** choose a disk and a passphrase under Settings, Backup. The backups lie there in the folder `Bulkferry backups`, and the server warns when one fails.
 
 A backup is encrypted with a passphrase that you choose. **It does not contain the uploaded files.** Without the passphrase, nobody can open it. Copy it to another computer, because in the data folder it would be lost together with the data.
 

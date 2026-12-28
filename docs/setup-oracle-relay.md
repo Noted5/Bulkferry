@@ -10,7 +10,7 @@ Your home server connects out to the Oracle server. Visitors reach Oracle, and O
 
 The same files work on any other server with a public IP address and Ubuntu.
 
-> `relay/home` shows a test page, to check the connection first. Step 9 puts BulkShare in its place.
+> `relay/home` shows a test page, to check the connection first. Step 9 puts Bulkferry in its place.
 
 ## Do you need this?
 
@@ -41,17 +41,17 @@ Windows (PowerShell):
 
 ```powershell
 mkdir $env:USERPROFILE\.ssh -Force
-ssh-keygen -t ed25519 -f $env:USERPROFILE\.ssh\bulkshare-relay
+ssh-keygen -t ed25519 -f $env:USERPROFILE\.ssh\bulkferry-relay
 ```
 
 macOS or Linux:
 
 ```bash
 mkdir -p ~/.ssh
-ssh-keygen -t ed25519 -f ~/.ssh/bulkshare-relay
+ssh-keygen -t ed25519 -f ~/.ssh/bulkferry-relay
 ```
 
-`bulkshare-relay.pub` goes to Oracle. `bulkshare-relay` is secret.
+`bulkferry-relay.pub` goes to Oracle. `bulkferry-relay` is secret.
 
 ## 3. Create the network and the server
 
@@ -59,7 +59,7 @@ ssh-keygen -t ed25519 -f ~/.ssh/bulkshare-relay
 
 1. Go to **Menu > Networking > Virtual cloud networks**.
 2. Choose **Start VCN Wizard** (it may be under "Actions"), then **Create VCN with Internet Connectivity**. "Create VCN" alone is not enough: it makes a network without a connection to the internet.
-3. Name it `bulkshare`, keep the other values, and create it.
+3. Name it `bulkferry`, keep the other values, and create it.
 
 **Then the server.** In the Oracle console: **Menu > Compute > Instances > Create instance**.
 
@@ -67,9 +67,9 @@ ssh-keygen -t ed25519 -f ~/.ssh/bulkshare-relay
 | --- | --- |
 | Image | Canonical Ubuntu 24.04 (not "Minimal") |
 | Shape | Ampere > VM.Standard.A1.Flex, 1 OCPU, 1 GB memory. It must say "Always Free-eligible" |
-| Network | Select existing virtual cloud network > `bulkshare` > existing subnet > the one with **public** in its name |
+| Network | Select existing virtual cloud network > `bulkferry` > existing subnet > the one with **public** in its name |
 | Public IPv4 address | Turn on "Automatically assign public IPv4 address" |
-| SSH keys | Upload `bulkshare-relay.pub` |
+| SSH keys | Upload `bulkferry-relay.pub` |
 | Boot volume | Default |
 
 Write down the **public IP address**. This is your `RELAY_IP`.
@@ -83,7 +83,7 @@ Write down the **public IP address**. This is your `RELAY_IP`.
 
 ## 4. Open the ports
 
-Go to **Networking > Virtual cloud networks > `bulkshare` > Security > Default Security List for bulkshare > Add Ingress Rules**:
+Go to **Networking > Virtual cloud networks > `bulkferry` > Security > Default Security List for bulkferry > Add Ingress Rules**:
 
 - Source CIDR: `0.0.0.0/0`
 - Protocol: TCP
@@ -91,11 +91,11 @@ Go to **Networking > Virtual cloud networks > `bulkshare` > Security > Default S
 
 ## 5. Install the relay
 
-Run this in the folder of this repository. On Windows, write `$env:USERPROFILE\.ssh\bulkshare-relay` instead of `~/.ssh/bulkshare-relay`.
+Run this in the folder of this repository. On Windows, write `$env:USERPROFILE\.ssh\bulkferry-relay` instead of `~/.ssh/bulkferry-relay`.
 
 ```
-scp -i ~/.ssh/bulkshare-relay -r relay/cloud ubuntu@RELAY_IP:relay
-ssh -i ~/.ssh/bulkshare-relay ubuntu@RELAY_IP "bash relay/setup.sh"
+scp -i ~/.ssh/bulkferry-relay -r relay/cloud ubuntu@RELAY_IP:relay
+ssh -i ~/.ssh/bulkferry-relay ubuntu@RELAY_IP "bash relay/setup.sh"
 ```
 
 The script opens the server's own firewall, installs Docker, creates a secret and starts the relay. At the end it prints two lines. `FRP_TOKEN=` is a secret, so treat it like a password. `RELAY_CERT=` tells your home server how to recognise this relay.
@@ -125,11 +125,11 @@ bash connect.sh RELAY_IP share.example.com
 1. If `docker compose version` does not work in the Unraid terminal, install a Docker Compose plugin from the Apps tab.
 2. Copy the files into appdata, from your computer:
    ```
-   scp -r relay/home root@HOME_IP:/mnt/user/appdata/bulkshare-relay
+   scp -r relay/home root@HOME_IP:/mnt/user/appdata/bulkferry-relay
    ```
 3. In the Unraid terminal:
    ```bash
-   cd /mnt/user/appdata/bulkshare-relay
+   cd /mnt/user/appdata/bulkferry-relay
    cp .env.example .env
    echo 'CADDY_DATA=./data' >> .env
    bash connect.sh RELAY_IP share.example.com
@@ -148,17 +148,17 @@ No ports are used on the home server, so this does not clash with the Unraid web
 
 Turn off Wi-Fi on your phone and open `https://share.example.com`. You should see "The relay works" and the phone's IP address, without a security warning.
 
-## 9. Replace the test page with BulkShare
+## 9. Replace the test page with Bulkferry
 
 You need the whole repository on the home server now, not only `relay/home`.
 
 1. Stop the test page. In its folder, run `docker compose down`.
-2. In the folder `docker` of the repository, copy `.env.example` to `.env`. Fill in `SHARE_DOMAIN`, `RELAY_IP`, `FRP_TOKEN` and `RELAY_CERT` with the values from the test page, and `BULKSHARE_LAN_URL` with the address of the server at home, such as `http://HOME_IP:8080`.
-3. On Unraid, also set the folders and the user, `APP_FOLDER` for the app in appdata, `FILES_FOLDER` for the uploads, `PUID=99` and `PGID=100`. See [Choose where everything goes](setup-server.md#choose-where-everything-goes). If another container uses port 8080 already, choose another `BULKSHARE_PORT`.
+2. In the folder `docker` of the repository, copy `.env.example` to `.env`. Fill in `SHARE_DOMAIN`, `RELAY_IP`, `FRP_TOKEN` and `RELAY_CERT` with the values from the test page, and `BULKFERRY_LAN_URL` with the address of the server at home, such as `http://HOME_IP:8080`.
+3. On Unraid, also set the folders and the user, `APP_FOLDER` for the app in appdata, `FILES_FOLDER` for the uploads, `PUID=99` and `PGID=100`. See [Choose where everything goes](setup-server.md#choose-where-everything-goes). If another container uses port 8080 already, choose another `BULKFERRY_PORT`.
 4. Start it, and read the setup code in the log:
    ```bash
    docker compose -f compose.relay.yml up -d
-   docker compose -f compose.relay.yml logs bulkshare
+   docker compose -f compose.relay.yml logs bulkferry
    ```
 5. Open `https://share.example.com` and set up the server.
 
@@ -179,7 +179,7 @@ You need the whole repository on the home server now, not only `relay/home`.
 - Visitors download at your **home upload speed**.
 - Oracle's free allowance has a monthly limit for outgoing traffic. It was 10 TB in December 2026.
 - Sign in to Oracle about once a month. Accounts left idle for 30 days may be suspended.
-- BulkShare Server looks at this way once a minute. If it is down for more than 5 minutes, the website shows it under Settings, Health, and sends a message if you have set that up.
+- Bulkferry Server looks at this way once a minute. If it is down for more than 5 minutes, the website shows it under Settings, Health, and sends a message if you have set that up.
 - Update the relay now and then: `sudo apt update && sudo apt upgrade -y`.
 - **A relay from before version 1.0** has no certificate yet, and goes on working. To add it, repeat step 5: the secret stays the same. Then add the new line `RELAY_CERT=` to `.env` at home and start again.
 - If the server disappears, repeat steps 3 to 5, and change the IP address in DNS and the values in `.env`. Files and links are not affected.

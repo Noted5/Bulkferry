@@ -68,7 +68,7 @@ function jobFor(id: string): Job | undefined {
   const [what, name] = id.split("-");
   const free = share.files.filter((file) => !file.held_back);
   if (what === "all") {
-    return { secret, name: `${share.title.replace(/[\\/:*?"<>|]/g, "_").trim() || "BulkShare"}.zip`, files: free.map((file, i) => part(link!, file, i > 0)) };
+    return { secret, name: `${share.title.replace(/[\\/:*?"<>|]/g, "_").trim() || "Bulkferry"}.zip`, files: free.map((file, i) => part(link!, file, i > 0)) };
   }
   const file = free.find((one) => one.id === name);
   if (!file) return;

@@ -2,7 +2,7 @@
 
 The full licence texts are in [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt), which is part of every package and of the Docker image. `cargo deny list` shows every Rust library that is compiled in, and `deny.toml` lists the licences that are allowed.
 
-The libraries that BulkShare uses directly:
+The libraries that Bulkferry uses directly:
 
 | Library | Used for | Licence |
 | --- | --- | --- |
@@ -48,14 +48,14 @@ The libraries that BulkShare uses directly:
 | winresource | Icon and version in the Windows programs, only while building | MIT |
 | windows-sys, rustix, xattr | Files on Windows, Linux and macOS | MIT or Apache-2.0 |
 
-Two fonts lie next to the Windows program, unchanged and with their licence files in `crates/bs-ui-windows/fonts`:
+Two fonts lie next to the Windows program, unchanged and with their licence files in `crates/bf-ui-windows/fonts`:
 
 | Font | Licence |
 | --- | --- |
 | [Geist](https://github.com/vercel/geist-font) | SIL Open Font License 1.1 |
 | [Inter](https://github.com/rsms/inter) | SIL Open Font License 1.1 |
 
-The window on Windows needs the Windows App Runtime of Microsoft, and on Windows 10 also its small loader, `Microsoft.WindowsAppRuntime.Bootstrap.dll`. Both are parts of Microsoft under the Microsoft Software License Terms. BulkShare does not contain them. It asks, and then loads them from Microsoft. See [decision 0002](docs/decisions/0002-windows-app-runtime.md).
+The window on Windows needs the Windows App Runtime of Microsoft, and on Windows 10 also its small loader, `Microsoft.WindowsAppRuntime.Bootstrap.dll`. Both are parts of Microsoft under the Microsoft Software License Terms. Bulkferry does not contain them. It asks, and then loads them from Microsoft. See [decision 0002](docs/decisions/0002-windows-app-runtime.md).
 
 An AppImage begins with the start program of the AppImage project, unchanged. `packaging/linux/build.sh` fetches it.
 

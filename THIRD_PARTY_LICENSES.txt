@@ -1,4 +1,4 @@
-Licence texts of the software that is part of BulkShare. THIRD_PARTY_NOTICES.md is the overview.
+Licence texts of the software that is part of Bulkferry. THIRD_PARTY_NOTICES.md is the overview.
 Made by scripts/licenses.py
 
 ====================================================================================================
@@ -19398,9 +19398,9 @@ Copyright (c) 2020 Yoshua Wuyts, Stjepan Glavina & Zeeshan Ali Khan
 These name their licence, but come without its text
 ====================================================================================================
 
-@bulkshare/linux-window 0.0.0: see its text
-@bulkshare/server-web 0.0.0: see its text
-@bulkshare/ui 0.0.0: see its text
+@bulkferry/linux-window 0.0.0: see its text
+@bulkferry/server-web 0.0.0: see its text
+@bulkferry/ui 0.0.0: see its text
 Arc UI 2, https://uiarc.dev: MIT
 alloc-stdlib 0.3.0: BSD-3-Clause. Daniel Reiter Horn <danielrh@dropbox.com>
 asn1-rs-impl 0.2.0: MIT/Apache-2.0. Pierre Chifflier <chifflier@wzdftpd.net>

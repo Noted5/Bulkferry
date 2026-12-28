@@ -171,7 +171,7 @@ test("settings are saved at once", async ({ page }) => {
   await button(page, "Custom").click();
   await page.getByRole("textbox", { name: /Own limit/ }).fill("7,5");
   await page.keyboard.press("Enter");
-  await expect(page.getByText("bulkshare --copied")).toBeVisible();
+  await expect(page.getByText("bulkferry --copied")).toBeVisible();
   await button(page, "Back").click();
   await page.getByRole("button", { name: /^Receiving/ }).click();
   await button(page, "By date").click();

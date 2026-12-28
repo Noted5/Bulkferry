@@ -102,7 +102,7 @@ test("only the whole link opens encrypted files", async ({ page, ready, browser 
   expect(asked.filter((one) => one.includes(secret))).toEqual([]);
 
   // Nothing readable is on the disk, neither in the files nor in the database.
-  const stored = [...files(ready), ...["bulkshare.db", "bulkshare.db-wal"].map((name) => join(ready.folder, "data", name))].map((name) => readFileSync(name));
+  const stored = [...files(ready), ...["bulkferry.db", "bulkferry.db-wal"].map((name) => join(ready.folder, "data", name))].map((name) => readFileSync(name));
   for (const word of ["harbour", "Diary", "sunset", "secret trip", "tell Kim", secret, film.subarray(5_000_000, 5_000_020)]) {
     expect(stored.some((data) => data.includes(word as string)), String(word).slice(0, 12)).toBe(false);
   }

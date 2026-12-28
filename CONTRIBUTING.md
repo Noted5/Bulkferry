@@ -1,6 +1,6 @@
 # Contributing
 
-Thank you for helping. BulkShare is small on purpose, so please open an issue before you build something new.
+Thank you for helping. Bulkferry is small on purpose, so please open an issue before you build something new.
 
 ## Build it
 

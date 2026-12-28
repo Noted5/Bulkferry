@@ -52,7 +52,7 @@ export async function open(page: Page, { state, settings: some, show = "Home", p
       const replies: Record<string, (args: never) => unknown> = {
         start: ({ channel }: { channel: { id: number } }) => {
           hear = channel.id;
-          return { state: now, show, place: "Centre", program: "bulkshare" };
+          return { state: now, show, place: "Centre", program: "bulkferry" };
         },
         ask: ({ command }: { command: Command }) => {
           const name = typeof command === "string" ? command : Object.keys(command)[0];

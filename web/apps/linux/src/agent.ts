@@ -1,4 +1,4 @@
-// What the agent and the window say to each other. The same as in crates/bs-ipc/src/messages.rs, as JSON.
+// What the agent and the window say to each other. The same as in crates/bf-ipc/src/messages.rs, as JSON.
 
 import { Channel, invoke } from "@tauri-apps/api/core";
 

@@ -1,6 +1,6 @@
 openapi: 3.1.0
 info:
-  title: BulkShare Server
+  title: Bulkferry Server
   version: "1"
   description: See docs/api.md for how an upload works. Times are milliseconds since 1970, sizes are bytes.
 servers:
@@ -177,7 +177,7 @@ paths:
         "200": { description: Done }
         default: { $ref: "#/components/responses/Error" }
     delete:
-      summary: Back to the one of BulkShare
+      summary: Back to the one of Bulkferry
       description: Admins only.
       security: [{ session: [] }]
       responses:
@@ -1506,7 +1506,7 @@ paths:
         default: { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
-    session: { type: apiKey, in: cookie, name: bulkshare_session }
+    session: { type: apiKey, in: cookie, name: bulkferry_session }
     bearer: { type: http, scheme: bearer, description: An API key (bsk_) or the token of one upload (bsu_) }
   responses:
     Error:

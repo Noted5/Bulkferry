@@ -2,6 +2,16 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.0.1]
+
+**BulkShare is now called Bulkferry,** because a paid service for sharing files already has the old name. Nothing else changed.
+
+### Coming from BulkShare 1.0.0
+
+- **The app:** install Bulkferry, then remove BulkShare. Version 1.0.0 cannot update itself to the new name. Both do not see each other in the network, so change all your computers. Settings and known devices start new.
+- **The server:** take the new `compose.yml`. In `.env`, every name that begins with `BULKSHARE_` now begins with `BULKFERRY_`. With your own folders in `APP_FOLDER` and `FILES_FOLDER`, everything is there again after the start. Links, passwords and backups keep working, and everybody signs in again.
+- **An own relay:** it can stay as it is. Only if `RELAY_CERT` is in your `.env`, delete the folder `tls` on the relay, run the new `setup.sh` there, and copy the new line.
+
 ## [1.0.0] - 2026-12-28
 
 The first public version. Everything below was built before it.

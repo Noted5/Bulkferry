@@ -1,6 +1,6 @@
 # BS-LAN v1
 
-How two BulkShare devices send files to each other on a local network. No server is involved.
+How two Bulkferry devices send files to each other on a local network. No server is involved.
 
 Words used here: the **sender** offers files, the **receiver** gets them. The sender opens all connections. The receiver only listens, so only one side needs an open firewall port.
 
@@ -14,7 +14,7 @@ Words used here: the **sender** offers files, the **receiver** gets them. The se
 
 ## 2. Discovery
 
-mDNS service `_bulkshare._tcp.local.`, announced only while the device is Online.
+mDNS service `_bulkferry._tcp.local.`, announced only while the device is Online.
 
 | TXT key | Value |
 | --- | --- |
@@ -27,8 +27,8 @@ The announcement carries no name and no picture. They are read over TLS afterwar
 ## 3. Transport
 
 - TCP, port **16979** by default. The port can be changed.
-- TLS 1.3 only, with certificates on both sides and ALPN `bulkshare/1`. No session resumption and no early data.
-- Certificates are not checked against an authority. The TLS handshake proves that the other side owns its key, and BulkShare then looks at the device ID.
+- TLS 1.3 only, with certificates on both sides and ALPN `bulkferry/1`. No session resumption and no early data.
+- Certificates are not checked against an authority. The TLS handshake proves that the other side owns its key, and Bulkferry then looks at the device ID.
 - The TLS handshake and the first message must be finished within 10 seconds.
 - The first byte inside TLS says what the connection is for: `1` control, `2` data, `3` connection check.
 
@@ -126,7 +126,7 @@ Then the sender writes records. All numbers are big endian.
 - parts that are too long are shortened in the middle, so the extension stays
 - letters with a separate accent become one character (Unicode NFC), so a name from a Mac looks the same to a search on Windows
 
-The same rules apply to the names inside a zip that BulkShare creates.
+The same rules apply to the names inside a zip that Bulkferry creates.
 
 This happens on every system, so a folder can be moved to another one later.
 
@@ -152,19 +152,19 @@ Several receivers are separate transfers that run at the same time.
 
 ## 10. What a stranger on the network can do
 
-They can see that a BulkShare device exists, its short ID and its system. They can connect, read the name and make an offer, which the owner sees as coming from a new device. They cannot read transfers between other devices, write anything without a yes, or pretend to be a known device.
+They can see that a Bulkferry device exists, its short ID and its system. They can connect, read the name and make an offer, which the owner sees as coming from a new device. They cannot read transfers between other devices, write anything without a yes, or pretend to be a known device.
 
 They cannot use the connection check, see how to wake a device, or open the page for guests without its code.
 
 ## 11. Connection check and waking
 
-**Check.** After the byte `3`, the asking device sends one byte for the direction (`1` from it, `2` to it) and the time in milliseconds as two bytes. The other one answers with what it uses (`0` cable, `1` Wi-Fi, `2` other) and the speed of its network card in bits per second as eight bytes, and waits for one more byte to start. Then pieces of up to 256 KiB follow, each with a 4-byte length, until a length of 0. For direction `1` the receiver answers with one byte at the end. BulkShare uses 4 connections and 1.5 seconds per direction, after a short look at which address is the fastest. A device answers only devices that it knows and has not blocked, for 5 seconds at most.
+**Check.** After the byte `3`, the asking device sends one byte for the direction (`1` from it, `2` to it) and the time in milliseconds as two bytes. The other one answers with what it uses (`0` cable, `1` Wi-Fi, `2` other) and the speed of its network card in bits per second as eight bytes, and waits for one more byte to start. Then pieces of up to 256 KiB follow, each with a 4-byte length, until a length of 0. For direction `1` the receiver answers with one byte at the end. Bulkferry uses 4 connections and 1.5 seconds per direction, after a short look at which address is the fastest. A device answers only devices that it knows and has not blocked, for 5 seconds at most.
 
 **Waking.** A device sends its hardware addresses in `hello` only to devices that it trusts. They can send the usual "magic packet" for Wake-on-LAN: six bytes `FF` and 16 times the hardware address, by UDP broadcast to port 9 on every network of the sender. This works only inside one network, and only if the sleeping computer allows it.
 
 ## 12. Guests with a browser
 
-For somebody without BulkShare, a device can open one small web page. It is there only while the person has it open, on port 16980 or another free one.
+For somebody without Bulkferry, a device can open one small web page. It is there only while the person has it open, on port 16980 or another free one.
 
 - The address holds a random code of 128 bits. The page itself can be loaded with the code, so a preview in a messenger does no harm. The first browser that runs it sends `join` and gets a random ticket as a cookie (`HttpOnly`, `SameSite=Strict`). Every other browser gets status 410.
 - Only requests with the right `Host` are answered, so another website cannot reach the page through a trick with names.

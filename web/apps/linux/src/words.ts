@@ -1,4 +1,4 @@
-// Numbers and times in words, the same as in crates/bs-core/src/text.rs
+// Numbers and times in words, the same as in crates/bf-core/src/text.rs
 
 import type { End, Kind, Life, Person, Server, Speed, Stage, Transfer, Way } from "./agent";
 

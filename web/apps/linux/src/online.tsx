@@ -58,7 +58,7 @@ export function NewLink() {
   let problem: string | undefined;
   if (server && !server.uploads) problem = `Only admins can upload to ${server.name}.`;
   else if (server && anonymous && !server.anonymous) {
-    problem = `${server.name} does not accept anonymous links. Enter a name under Settings, Profile, and turn off "Use BulkShare anonymously".`;
+    problem = `${server.name} does not accept anonymous links. Enter a name under Settings, Profile, and turn off "Use Bulkferry anonymously".`;
   } else if (server?.version && total > most) problem = `This is too large. ${server.name} takes ${size(most)} more in one link.`;
   const fine = lifetime(form, server).problem === undefined && !problem && !(form.locked && !field.trim());
   return (
@@ -154,7 +154,7 @@ export function Server() {
           <>
             <Fact icon={UserIcon} title="Account" detail={server.user} />
             <Fact icon={HardDriveIcon} title="Room for files" detail={`${size(server.room)} left`} />
-            <Fact icon={InformationCircleIcon} title="Version" detail={`BulkShare Server ${server.version}`} />
+            <Fact icon={InformationCircleIcon} title="Version" detail={`Bulkferry Server ${server.version}`} />
           </>
         )}
       </Group>

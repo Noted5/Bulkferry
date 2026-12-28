@@ -54,7 +54,7 @@ def main():
             text = "\n".join(line.rstrip() for line in path.read_text("utf-8", "replace").splitlines()).strip()
             texts.setdefault(text, set()).add(f"{name} {version}")
     with (ROOT / "THIRD_PARTY_LICENSES.txt").open("w", encoding="utf-8", newline="\n") as out:
-        out.write("Licence texts of the software that is part of BulkShare. THIRD_PARTY_NOTICES.md is the overview.\n")
+        out.write("Licence texts of the software that is part of Bulkferry. THIRD_PARTY_NOTICES.md is the overview.\n")
         out.write("Made by scripts/licenses.py\n")
         for text, names in sorted(texts.items(), key=lambda item: sorted(item[1])):
             out.write(f"\n{'=' * 100}\n{', '.join(sorted(names))}\n{'=' * 100}\n\n{text}\n")

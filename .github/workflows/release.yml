@@ -73,7 +73,7 @@ jobs:
       contents: read
       packages: write
     env:
-      IMAGE: ghcr.io/noted5/bulkshare-server
+      IMAGE: ghcr.io/noted5/bulkferry-server
       VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
@@ -84,7 +84,7 @@ jobs:
       # Only with its number. "latest" follows when the release is published.
       - run: >-
           docker buildx build -f docker/Dockerfile --platform linux/amd64,linux/arm64 --provenance=false
-          --label org.opencontainers.image.source=https://github.com/Noted5/BulkShare
+          --label org.opencontainers.image.source=https://github.com/Noted5/Bulkferry
           --label org.opencontainers.image.version="$VERSION"
           --label org.opencontainers.image.licenses=MIT
           --tag "$IMAGE:$VERSION" --push .
@@ -122,5 +122,5 @@ jobs:
           bash packaging/checksums.sh dist "$key"
       - run: |
           bash packaging/notes.sh "$VERSION" > notes.md
-          printf '\n[Code signing policy and privacy](https://github.com/Noted5/BulkShare#code-signing-policy)\n' >> notes.md
-      - run: gh release create "v$VERSION" --draft --verify-tag --title "BulkShare $VERSION" --notes-file notes.md dist/*
+          printf '\n[Code signing policy and privacy](https://github.com/Noted5/Bulkferry#code-signing-policy)\n' >> notes.md
+      - run: gh release create "v$VERSION" --draft --verify-tag --title "Bulkferry $VERSION" --notes-file notes.md dist/*

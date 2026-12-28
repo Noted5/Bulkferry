@@ -1,29 +1,29 @@
-# BulkShare Server on the internet through Tailscale Funnel. No domain and no open port needed.
+# Bulkferry Server on the internet through Tailscale Funnel. No domain and no open port needed.
 # Tailscale limits the speed of Funnel.
 #
 # Before the first start, allow Funnel and HTTPS in the admin console of Tailscale, and create an auth key.
-# In .env: TS_AUTHKEY, and SHARE_DOMAIN with the full name, such as bulkshare.your-network.ts.net
+# In .env: TS_AUTHKEY, and SHARE_DOMAIN with the full name, such as bulkferry.your-network.ts.net
 # Start it with: docker compose -f compose.tailscale.yml up -d
-name: bulkshare
+name: bulkferry
 
 services:
-  bulkshare:
-    extends: { file: compose.yml, service: bulkshare }
+  bulkferry:
+    extends: { file: compose.yml, service: bulkferry }
     environment:
-      BULKSHARE_WAY: tailscale
-      BULKSHARE_PUBLIC_URL: https://${SHARE_DOMAIN:?Add SHARE_DOMAIN to .env}
+      BULKFERRY_WAY: tailscale
+      BULKFERRY_PUBLIC_URL: https://${SHARE_DOMAIN:?Add SHARE_DOMAIN to .env}
       # Tailscale and the server share one network, so it comes from the same computer.
-      BULKSHARE_TRUSTED_PROXIES: 127.0.0.1
+      BULKFERRY_TRUSTED_PROXIES: 127.0.0.1
     ports: !reset []
     network_mode: service:tailscale
     depends_on: [tailscale]
 
   tailscale:
     image: tailscale/tailscale:v1.106.6
-    hostname: ${TS_NAME:-bulkshare}
+    hostname: ${TS_NAME:-bulkferry}
     restart: unless-stopped
     ports:
-      - "${BULKSHARE_PORT:-8080}:8080"
+      - "${BULKFERRY_PORT:-8080}:8080"
     environment:
       TS_AUTHKEY: ${TS_AUTHKEY:?Add TS_AUTHKEY to .env}
       TS_STATE_DIR: /var/lib/tailscale

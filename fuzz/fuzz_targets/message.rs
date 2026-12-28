@@ -1,8 +1,8 @@
 //! Control messages from a stranger, and the file list inside an offer.
 #![no_main]
 
-use bs_lan::internals::check_offer;
-use bs_lan::message::{Message, to_ranges};
+use bf_lan::internals::check_offer;
+use bf_lan::message::{Message, to_ranges};
 
 libfuzzer_sys::fuzz_target!(|data: &[u8]| {
     let Ok(message) = Message::decode(data) else { return };

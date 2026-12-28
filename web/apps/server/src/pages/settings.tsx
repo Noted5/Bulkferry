@@ -589,7 +589,7 @@ function Folder({ name, at, places, focus, onChange, onRemove }: { name: string;
 
 function Network() {
   const locked = (names: string[], name: "public_url" | "lan_url", hint: string) =>
-    names.includes(name) ? t("settings.locked", { name: `BULKSHARE_${name.toUpperCase()}` }) : hint;
+    names.includes(name) ? t("settings.locked", { name: `BULKFERRY_${name.toUpperCase()}` }) : hint;
   return (
     <Editor>
       {({ value, set, locked: names }) => (
@@ -721,8 +721,8 @@ function About() {
         <p className="quiet">{t("settings.aboutPrivacy")}</p>
         <p className="quiet">
           {t("settings.aboutLicence")}{" "}
-          <a className={styles.link} href="https://github.com/Noted5/BulkShare" target="_blank" rel="noreferrer">
-            github.com/Noted5/BulkShare
+          <a className={styles.link} href="https://github.com/Noted5/Bulkferry" target="_blank" rel="noreferrer">
+            github.com/Noted5/Bulkferry
           </a>
         </p>
       </div>

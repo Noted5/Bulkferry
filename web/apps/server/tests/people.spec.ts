@@ -34,7 +34,7 @@ test("somebody is invited, and an admin changes their limits", async ({ page, br
 
 test("sensitive changes ask for the password again, then go on", async ({ page, ready }) => {
   // The password was entered eleven minutes ago.
-  execFileSync(process.execPath, ["--no-warnings", "-e", `const { DatabaseSync } = require("node:sqlite"); new DatabaseSync(process.argv[1]).exec("UPDATE sessions SET confirmed = confirmed - 660000")`, join(ready.folder, "data/bulkshare.db")]);
+  execFileSync(process.execPath, ["--no-warnings", "-e", `const { DatabaseSync } = require("node:sqlite"); new DatabaseSync(process.argv[1]).exec("UPDATE sessions SET confirmed = confirmed - 660000")`, join(ready.folder, "data/bulkferry.db")]);
   await page.goto(`${ready.url}/settings/appearance`);
   await page.getByLabel("Name of this server").fill("Alex's files");
   await page.getByRole("button", { name: "Save changes" }).click();
@@ -63,7 +63,7 @@ test("a passkey signs in over https, and nothing breaks the content policy", asy
   });
   await new Promise<void>((resolve) => proxy.listen(0, resolve));
   const url = `https://localhost:${(proxy.address() as AddressInfo).port}`;
-  await server.start({ BULKSHARE_PUBLIC_URL: url, BULKSHARE_TRUSTED_PROXIES: "127.0.0.1" });
+  await server.start({ BULKFERRY_PUBLIC_URL: url, BULKFERRY_TRUSTED_PROXIES: "127.0.0.1" });
   await server.setUp();
 
   const page = await (await browser.newContext({ ignoreHTTPSErrors: true })).newPage();

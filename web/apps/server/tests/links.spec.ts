@@ -206,7 +206,7 @@ test("the nightly backup is switched on and off", async ({ page, ready }) => {
   await nightly.getByRole("button", { name: "Switch on and save the first one" }).click();
   await expect(nightly.getByText(/Last backup:/)).toBeVisible();
   await clean(page);
-  const folder = join(ready.folder, "files/BulkShare backups");
+  const folder = join(ready.folder, "files/Bulkferry backups");
   expect(existsSync(folder) && readdirSync(folder)).toHaveLength(1);
   await nightly.getByRole("button", { name: "Switch off" }).click();
   await nightly.getByRole("button", { name: "Switch off", exact: true }).last().click();

@@ -15,7 +15,7 @@ target/
 node_modules/
 dist/
 # Written by tauri at every build
-crates/bs-ui-linux/gen/
+crates/bf-ui-linux/gen/
 
 # System files
 .DS_Store

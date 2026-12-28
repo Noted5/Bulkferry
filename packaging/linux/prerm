@@ -1,11 +1,11 @@
 #!/bin/sh
-# Before the package goes: ends BulkShare and removes what it has written for the desktop of every user.
+# Before the package goes: ends Bulkferry and removes what it has written for the desktop of every user.
 # Settings and received files stay.
 set -e
 if [ "$1" = remove ]; then
     getent passwd | while IFS=: read -r name _ _ _ _ home _; do
-        if [ -e "$home/.local/share/bulkshare/linux.json" ]; then
-            runuser -u "$name" -- env -i HOME="$home" PATH=/usr/bin:/bin /usr/lib/bulkshare/bulkshare-agent --uninstall </dev/null || true
+        if [ -e "$home/.local/share/bulkferry/linux.json" ]; then
+            runuser -u "$name" -- env -i HOME="$home" PATH=/usr/bin:/bin /usr/lib/bulkferry/bulkferry-agent --uninstall </dev/null || true
         fi
     done
 fi

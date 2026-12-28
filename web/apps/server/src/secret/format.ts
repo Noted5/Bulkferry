@@ -1,4 +1,4 @@
-// How the files of an encrypted link are written. The app does the same in `crates/bs-client/src/secret.rs`,
+// How the files of an encrypted link are written. The app does the same in `crates/bf-client/src/secret.rs`,
 // and docs/encrypted-links.md describes it.
 
 /** One piece of an encrypted file: 12 bytes of chance, the content, and 16 bytes that show every change */
@@ -39,6 +39,7 @@ export const isSecret = (text: string) => /^[\w-]{22}$/.test(text);
 /** Every file has a key of its own, so the server cannot pass off one as another. */
 async function keyFor(secret: string, what: string): Promise<CryptoKey> {
   const base = await crypto.subtle.importKey("raw", decode(secret), "HKDF", false, ["deriveKey"]);
+  // The first name of this project. With another word here, no older link could be opened.
   const how = { name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: new TextEncoder().encode(`bulkshare ${what}`) };
   return crypto.subtle.deriveKey(how, base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
 }

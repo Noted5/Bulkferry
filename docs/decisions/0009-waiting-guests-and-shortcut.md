@@ -4,10 +4,10 @@
 
 ## Files wait where they are
 
-"Send when it comes online" (F35) and "Wake my PC" (F43) are one thing: the files wait, and if the device has told how, BulkShare wakes it. Only a list is written down (`waiting.json`), so it survives a restart and needs no space.
+"Send when it comes online" (F35) and "Wake my PC" (F43) are one thing: the files wait, and if the device has told how, Bulkferry wakes it. Only a list is written down (`waiting.json`), so it survives a restart and needs no space.
 
 - Only known devices can be waited for, because only their ID is certain.
-- If a file was changed or moved meanwhile, nothing is sent. BulkShare says so and asks.
+- If a file was changed or moved meanwhile, nothing is sent. Bulkferry says so and asks.
 - A device tells its hardware address only to devices that it trusts. No extra switch is needed: whoever may put files on a computer without asking may also wake it.
 
 ## Guests come through the normal door

@@ -45,7 +45,7 @@ export function App() {
           look.side = next.side;
           if (look.look !== next.theme) {
             look.look = next.theme;
-            dispatchEvent(new Event("bulkshare-theme"));
+            dispatchEvent(new Event("bulkferry-theme"));
           }
           document.title = next.name;
           setState(next);

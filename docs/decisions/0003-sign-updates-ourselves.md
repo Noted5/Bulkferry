@@ -1,4 +1,4 @@
-# 0003: BulkShare checks its own signature on updates
+# 0003: Bulkferry checks its own signature on updates
 
 **Status:** accepted after experiment 5, built on 26 December 2026 for Windows, and on 28 December 2026 for Linux and macOS
 
@@ -8,19 +8,19 @@ Velopack installed a foreign package once the update feed was replaced. It only 
 
 ## How an update works on Windows
 
-1. Once a day, and when somebody asks, BulkShare reads `releases.win.json` and `releases.win.json.sig` from `https://github.com/Noted5/BulkShare/releases/latest/download`. GitHub leads that address to the newest finished release. Drafts, previews and builds of GitHub Actions are not there. The daily look can be switched off. It sends nothing about the computer.
+1. Once a day, and when somebody asks, Bulkferry reads `releases.win.json` and `releases.win.json.sig` from `https://github.com/Noted5/Bulkferry/releases/latest/download`. GitHub leads that address to the newest finished release. Drafts, previews and builds of GitHub Actions are not there. The daily look can be switched off. It sends nothing about the computer.
 2. A list without a valid signature is refused, and so is one without SHA-256 checksums, for another program, or with unusual file names.
-3. If the version is newer, BulkShare says so. Nothing is loaded or installed until somebody presses "Update".
+3. If the version is newer, Bulkferry says so. Nothing is loaded or installed until somebody presses "Update".
 4. Velopack loads the package and compares size and checksum with the signed list.
-5. The installer starts when no transfer is running. It waits until BulkShare has ended, swaps the files, and starts the new version.
+5. The installer starts when no transfer is running. It waits until Bulkferry has ended, swaps the files, and starts the new version.
 
 An older version is never installed, even if it is signed. Small steps between versions (deltas) are off, because Velopack does not compare the result with a checksum.
 
-Only a copy from the installer (`BulkShare-win-Setup.exe`) can update itself. One from `install.ps1` says that it cannot.
+Only a copy from the installer (`Bulkferry-win-Setup.exe`) can update itself. One from `install.ps1` says that it cannot.
 
 ## Linux and macOS
 
-Velopack is not used there. On macOS its documentation asks for a paid certificate, and on Linux it knows only the AppImage. BulkShare does the few steps itself, in `crates/bs-agent/src/update.rs`:
+Velopack is not used there. On macOS its documentation asks for a paid certificate, and on Linux it knows only the AppImage. Bulkferry does the few steps itself, in `crates/bf-agent/src/update.rs`:
 
 1. It reads `SHA256SUMS` and its signature from the same address. The version is part of every file name, so nobody can pass off an old file as a new one.
 2. While loading, it computes the checksum. A file that does not fit is deleted.

@@ -1,6 +1,7 @@
 // The secrets of the links that were made in this browser. Nobody else knows them, not even the server.
 import type { Info } from "./format";
 
+// Still the first name of this project, so nobody loses the secrets that are there already.
 const KEY = "bulkshare.secrets";
 const MOST = 500;
 

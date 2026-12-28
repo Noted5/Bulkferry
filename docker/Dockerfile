@@ -1,5 +1,5 @@
-# BulkShare Server for amd64 and arm64. Build it from the main folder of the repository:
-#   docker build -f docker/Dockerfile -t bulkshare-server .
+# Bulkferry Server for amd64 and arm64. Build it from the main folder of the repository:
+#   docker build -f docker/Dockerfile -t bulkferry-server .
 FROM --platform=$BUILDPLATFORM tonistiigi/xx:1.9.0 AS xx
 
 FROM --platform=$BUILDPLATFORM node:24-alpine AS web
@@ -27,10 +27,10 @@ COPY . .
 COPY --from=web /src/web/apps/server/dist web/apps/server/dist
 # The caches make the next build faster. Each platform has its own folder for results.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/target,id=bulkshare-$TARGETPLATFORM \
-    xx-cargo build --release --locked -p bs-server --target-dir /target \
-    && cp "/target/$(xx-cargo --print-target-triple)/release/bulkshare-server" /bulkshare-server \
-    && xx-verify --static /bulkshare-server
+    --mount=type=cache,target=/target,id=bulkferry-$TARGETPLATFORM \
+    xx-cargo build --release --locked -p bf-server --target-dir /target \
+    && cp "/target/$(xx-cargo --print-target-triple)/release/bulkferry-server" /bulkferry-server \
+    && xx-verify --static /bulkferry-server
 # Writable for any user, because PUID and PGID can be changed. New Docker volumes take this over.
 RUN mkdir -p /volumes/data /volumes/files /volumes/storage/2 /volumes/storage/3 /volumes/storage/4 \
     && chmod 777 /volumes/data /volumes/files /volumes/storage/*
@@ -40,12 +40,12 @@ RUN apk add --no-cache ca-certificates-bundle
 
 FROM scratch
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-COPY --from=build /bulkshare-server /bulkshare-server
+COPY --from=build /bulkferry-server /bulkferry-server
 COPY --from=build /volumes/ /
 COPY LICENSE THIRD_PARTY_LICENSES.txt /
 USER 1000:1000
 WORKDIR /data
 VOLUME ["/data", "/files"]
 EXPOSE 8080
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s CMD ["/bulkshare-server", "health"]
-ENTRYPOINT ["/bulkshare-server"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s CMD ["/bulkferry-server", "health"]
+ENTRYPOINT ["/bulkferry-server"]
