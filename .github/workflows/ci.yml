@@ -83,7 +83,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: docker build -f docker/Dockerfile --platform linux/arm64 -t bulkshare-server:arm64 .
-      - run: docker build -f docker/Dockerfile -t bulkshare-server .
+      - run: docker build -f docker/Dockerfile -t ghcr.io/noted5/bulkshare-server .
       # Waits until the health check says that it works
       - run: docker compose -f docker/compose.yml up -d --no-build --wait
       - run: docker compose -f docker/compose.yml logs
