@@ -71,6 +71,18 @@ If your disks are too small, files can lie at a company such as Backblaze B2, Cl
 - The company can read the files, and asks for money by its own prices.
 - To stop using it, choose a disk again, press "Move them", and then "Remove".
 
+## Unraid
+
+The template from the **Apps** tab needs no terminal:
+
+1. Search for **Bulkferry** and install it. Choose a folder for the uploaded files, for example `/mnt/user/uploads/bulkferry`. Unraid makes the folders and gives them to the right user.
+2. In the **Docker** tab, click the icon of Bulkferry, then **Logs**. The log shows the setup code.
+3. Click the icon again, then **WebUI**, and enter the code. This makes you the admin.
+
+- **Online:** the template is for your home, or for a reverse proxy that you have already, such as Nginx Proxy Manager or SWAG. Enter your web address in **Public address**, and the address of the proxy in **Trusted proxy**. The [ways to the internet](#online) below bring their own proxy and use Compose instead.
+- **Another disk:** add a path with the container path `/storage/2`, and a variable `BULKFERRY_FILES_2` with the value `/storage/2`. The same works with 3 and 4.
+- **Update:** Unraid shows when a new version is there. Save a backup first, under Settings, Backup.
+
 ## Without HTTPS only at home
 
 The simple start above has no encryption. Everybody in the same network could read passwords. That is why the server
