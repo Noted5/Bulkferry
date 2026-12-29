@@ -1,0 +1,13 @@
+name: Question or feedback
+description: Ask something, or tell us how you like Bulkferry
+labels: [question]
+body:
+  - type: markdown
+    attributes:
+      value: Please leave out passwords, share links, IP addresses and names.
+  - type: textarea
+    id: text
+    attributes:
+      label: What would you like to ask or tell us?
+    validations:
+      required: true
