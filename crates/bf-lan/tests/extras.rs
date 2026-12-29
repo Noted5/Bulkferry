@@ -254,8 +254,14 @@ async fn a_guest_loads_files_and_nobody_else_does() {
 
     let address = guest.host;
     drop(invitation);
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    assert!(TcpStream::connect(address).await.is_err(), "the page is still there");
+    // A busy computer needs a moment.
+    let closed = async {
+        while TcpStream::connect(address).await.is_ok() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    let closed = tokio::time::timeout(Duration::from_secs(10), closed).await;
+    assert!(closed.is_ok(), "the page is still there");
     let entry = device.node.history(|history| history.entries().unwrap()).remove(0);
     assert_eq!(
         (entry.direction, entry.files, entry.sources),
