@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// Every step brings the database to the next version. Never change one that was released.
-const STEPS: [&str; 11] = [
+const STEPS: [&str; 12] = [
     include_str!("schema.sql"),
     include_str!("step2.sql"),
     include_str!("step3.sql"),
@@ -15,6 +15,7 @@ const STEPS: [&str; 11] = [
     include_str!("step9.sql"),
     include_str!("step10.sql"),
     include_str!("step11.sql"),
+    include_str!("step12.sql"),
 ];
 
 pub type Db = SqlitePool;

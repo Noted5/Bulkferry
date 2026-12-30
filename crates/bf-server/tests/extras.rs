@@ -621,3 +621,28 @@ async fn admins_manage_users() {
     assert_eq!(sam.get("/api/v1/account").await.status, 401);
     stop(server).await;
 }
+
+#[tokio::test]
+async fn two_additions_together_cannot_pass_the_limit() {
+    let root = tempfile::tempdir().unwrap();
+    let (server, stranger, admin) = ready(config(root.path())).await;
+    let old = share(&admin, &[("a.txt", b"four")], json!({})).await;
+    let own = format!("/api/v1/shares/{}", text(&old, "id"));
+    let mut settings = admin.get("/api/v1/admin/settings").await.ok()["settings"].take();
+    settings["max_share_size"] = json!(10);
+    admin.json("PUT", "/api/v1/admin/settings", settings).await.ok();
+    // Each of them fits on its own.
+    let mut added = Vec::new();
+    for name in ["b.txt", "c.txt"] {
+        let wish = json!({ "files": [{ "path": name, "size": 5 }] });
+        added.push(admin.post(&format!("{own}/files"), wish).await.ok());
+    }
+    let complete = format!("{own}/complete");
+    admin.part(text(&added[0]["files"][0], "id"), 0, b"first").await.ok();
+    admin.post(&complete, json!({})).await.ok();
+    admin.part(text(&added[1]["files"][0], "id"), 0, b"other").await.ok();
+    assert_eq!(admin.post(&complete, json!({})).await.code(), "too_large");
+    let public = format!("/api/v1/shares/{}", text(&old, "slug"));
+    assert_eq!(names(&stranger.get(&public).await.ok()["files"]), ["a.txt", "b.txt"]);
+    stop(server).await;
+}

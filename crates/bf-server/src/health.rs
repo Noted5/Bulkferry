@@ -46,13 +46,15 @@ pub enum Kind {
     Cloud,
     /// Files cannot get to their new place.
     Move,
+    /// The virus scanner does not work.
+    Scanner,
 }
 
 impl Kind {
     /// A short trouble is nobody's business.
     fn patience(self) -> i64 {
         match self {
-            Self::Reach | Self::Certificate | Self::Cloud | Self::Move => 5 * MINUTE,
+            Self::Reach | Self::Certificate | Self::Cloud | Self::Move | Self::Scanner => 5 * MINUTE,
             Self::Disk | Self::Folder | Self::Duckdns | Self::Backup => 0,
         }
     }
@@ -67,6 +69,7 @@ impl Kind {
             Self::Backup => "The backup of the night works again",
             Self::Cloud => "The S3 storage answers again",
             Self::Move => "Files get to their new place again",
+            Self::Scanner => "The virus scanner works again",
         }
     }
 }
@@ -162,6 +165,7 @@ pub async fn round(app: &App, now: i64) -> Result<()> {
             Kind::Disk | Kind::Folder | Kind::Duckdns | Kind::Cloud | Kind::Move => true,
             // Somebody may have switched it off instead.
             Kind::Backup => crate::backup::is_on(app).await?,
+            Kind::Scanner => app.settings().scan,
         };
         if told.is_some() && better {
             let text = format!("The problem lasted {}.", span(now - since));
@@ -227,6 +231,23 @@ async fn look(app: &App, now: i64) -> Result<(Health, Vec<Problem>)> {
             "Files cannot be moved",
             format!("{why}. They stay where they are, and their links work. It is tried again every minute."),
             &["The new place is full, not connected, or cannot be written to."],
+        ));
+    }
+    if app.settings().scan
+        && let Some(why) = app.scanner.trouble()
+    {
+        let then = match app.settings().scan_trouble {
+            crate::scan::Trouble::Hold => "New files wait until it works again.",
+            crate::scan::Trouble::LetThrough => "New files go through without a check. It comes later.",
+        };
+        found.push(Problem::new(
+            Kind::Scanner,
+            "The virus scanner does not work",
+            format!("{why}. {then}"),
+            &[
+                "Its container is stopped, or was removed from the compose file.",
+                "The computer has too little memory. You can switch the virus scan off under Security.",
+            ],
         ));
     }
     if let Some((why, made)) = crate::backup::problem(app).await? {

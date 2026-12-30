@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 pub struct Rule(&'static str, u32, Duration);
 
 const QUARTER: Duration = Duration::from_secs(15 * 60);
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 pub const LOGIN: Rule = Rule("login", 10, QUARTER);
 /// Against many addresses that guess for one account or share together
 pub const LOGIN_NAME: Rule = Rule("login name", 100, QUARTER);
@@ -31,9 +32,14 @@ pub const NEW_SHARE_ANYONE: Rule = Rule("new share anyone", 30, QUARTER);
 pub const MAIL: Rule = Rule("mail", 30, QUARTER);
 /// Codes for the own address, sent and typed
 pub const MAIL_CODE: Rule = Rule("mail code", 10, QUARTER);
+/// They can go to anybody, so they must not be good for bothering people.
+pub const MAIL_CODE_DAY: Rule = Rule("mail code day", 20, DAY);
+/// Messages about viruses, for one account. A stranger can send thousands of infected files at once.
+pub const VIRUS: Rule = Rule("virus", 1, QUARTER);
 
+/// Since when, how often, and for how long that counts
 #[derive(Default)]
-pub struct Limits(Mutex<HashMap<Key, (Instant, u32)>>);
+pub struct Limits(Mutex<HashMap<Key, (Instant, u32, Duration)>>);
 
 /// The rule, and who it is about
 type Key = (&'static str, String);
@@ -44,13 +50,16 @@ impl Limits {
         let Rule(name, most, span) = rule;
         let now = Instant::now();
         let mut counts = self.0.lock().unwrap();
-        let (start, count) = counts.entry((name, who.to_owned())).or_insert((now, 0));
+        let (start, count, _) = counts.entry((name, who.to_owned())).or_insert((now, 0, span));
         if now.duration_since(*start) >= span {
             (*start, *count) = (now, 0);
         }
         if *count >= most {
             let wait = (span - now.duration_since(*start)).as_secs() + 1;
-            let message = format!("Too many tries. Wait {} minutes and try again", wait.div_ceil(60));
+            let message = match wait.div_ceil(60) {
+                minutes @ ..120 => format!("Too many tries. Wait {minutes} minutes and try again"),
+                minutes => format!("Too many tries. Wait {} hours and try again", minutes.div_ceil(60)),
+            };
             return Err(Fail::new(StatusCode::TOO_MANY_REQUESTS, "too_many", message).with("wait_seconds", wait));
         }
         *count += 1;
@@ -64,13 +73,16 @@ impl Limits {
 
     /// Takes one try back, because it was no guess.
     pub fn give_back(&self, rule: Rule, who: &str) {
-        if let Some((_, count)) = self.0.lock().unwrap().get_mut(&(rule.0, who.to_owned())) {
+        if let Some((_, count, _)) = self.0.lock().unwrap().get_mut(&(rule.0, who.to_owned())) {
             *count = count.saturating_sub(1);
         }
     }
 
     pub fn clean(&self) {
-        self.0.lock().unwrap().retain(|_, (start, _)| start.elapsed() < QUARTER);
+        self.0
+            .lock()
+            .unwrap()
+            .retain(|_, (start, _, span)| start.elapsed() < *span);
     }
 }
 
@@ -142,6 +154,22 @@ mod tests {
         limits.count(SHARE, "a").unwrap();
         limits.forget(LOGIN, "a");
         limits.count(LOGIN, "a").unwrap();
+    }
+
+    #[test]
+    fn a_limit_for_a_day_outlives_the_short_ones() {
+        let limits = Limits::default();
+        limits.count(LOGIN, "a").unwrap();
+        limits.count(MAIL_CODE_DAY, "a").unwrap();
+        for (start, ..) in limits.0.lock().unwrap().values_mut() {
+            *start -= 2 * QUARTER;
+        }
+        limits.clean();
+        let left = limits.0.lock().unwrap();
+        assert_eq!(
+            left.keys().map(|(name, _)| *name).collect::<Vec<_>>(),
+            ["mail code day"]
+        );
     }
 
     #[test]

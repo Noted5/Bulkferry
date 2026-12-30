@@ -435,11 +435,15 @@ async fn state(app: &App, user: &User, device: &str) -> Result<Value> {
     .await?;
     let mut offers = Vec::with_capacity(shares.len());
     for share in shares {
-        let files: Vec<Value> = share
-            .files(app)
-            .await?
+        let files = share.files(app).await?;
+        let scanning = files.iter().any(|file| file.scanning);
+        // Nobody asks for these, so they come when they were checked, all together.
+        if scanning && share.deliver.is_some() {
+            continue;
+        }
+        let files: Vec<Value> = files
             .iter()
-            .filter(|f| f.quarantine.is_none())
+            .filter(|f| f.quarantine.is_none() || f.scanning)
             .map(|f| json!({ "id": f.id, "path": f.path, "size": f.size, "modified": f.modified }))
             .collect();
         if files.is_empty() {
@@ -447,7 +451,7 @@ async fn state(app: &App, user: &User, device: &str) -> Result<Value> {
         }
         offers.push(json!({
             "id": share.id, "from": share.sender, "near": share.near, "files": files,
-            "accepted": share.offer == Some(Offer::Accepted), "ready": share.status == Status::Ready,
+            "accepted": share.offer == Some(Offer::Accepted), "ready": share.status == Status::Ready && !scanning,
             // The computer made a link for them, so nobody has to be asked. Its title gives the folder a name.
             "expected": share.deliver.is_some(), "title": share.title,
         }));
@@ -677,9 +681,7 @@ pub async fn piece(app: S, device: Device, Path((id, file, n)): Path<(String, St
         return Err(over());
     }
     let file = share.file(&app, &file).await?;
-    if file.quarantine.is_some() {
-        return Err(Fail::forbidden("An admin of this server holds this file back"));
-    }
+    file.check_free()?;
     let start = i64::from(n) * PIECE;
     if start >= file.size {
         return Err(Fail::not_found());

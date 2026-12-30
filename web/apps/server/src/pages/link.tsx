@@ -51,7 +51,7 @@ export function LinkPage({ id }: { id: string }) {
   const loaded = useLoad<OwnShare>(`/shares/${id}/details`);
   const share = useReadable(loaded.data);
   const running = share?.status === "uploading" || share?.status === "stalled";
-  useAgain(loaded.reload, running);
+  useAgain(loaded.reload, running || !!share?.scanning);
   return (
     <>
       <header className={styles.title}>
@@ -192,6 +192,12 @@ function Files({ share, onChange, reload }: { share: OwnShare; onChange: (share:
   const free = !share.password && !share.as_zip && !share.encrypted;
   const lookable = free ? share.files.filter((file) => file.view && !file.held_back) : [];
   const [open, setOpen] = useState<string>();
+  const held = share.files.filter((file) => file.held_back && !file.scanning);
+  const { state } = useServer();
+  const letGo = useAction(async (file: string) => {
+    await api("PUT", `/admin/files/${file}/hold`, { reason: null });
+    reload();
+  });
   return (
     <section className="section" aria-labelledby="files">
       <div className="head">
@@ -205,6 +211,7 @@ function Files({ share, onChange, reload }: { share: OwnShare; onChange: (share:
       {!!(more.error || change.error) && <Alert tone="danger" title={explain(more.error ?? change.error)} />}
       <FileList
         items={items}
+        note={(file) => (file.scanning ? t("scan.now") : file.held_back ? t("share.heldBack") : file.scan === "large" ? t("scan.large") : undefined)}
         look={(file) => (lookable.some((one) => one.id === file.id) ? () => setOpen(file.id) : undefined)}
         end={(file, name) => (
           <>
@@ -221,8 +228,36 @@ function Files({ share, onChange, reload }: { share: OwnShare; onChange: (share:
           </>
         )}
       />
+      {!!letGo.error && <Alert tone="danger" title={explain(letGo.error)} />}
+      {held.length > 0 && (
+        <ul className="group">
+          {held.map((file) => (
+            <li key={file.id}>
+              <Row title={<span className="wrap">{file.path}</span>} hint={t("scan.held", { reason: String(file.held_back) })}>
+                {state.user?.role === "admin" && (
+                  <ConfirmMorph
+                    tone="danger"
+                    label={
+                      <>
+                        {t("scan.letGo")}
+                        <span className="hidden"> {file.path}</span>
+                      </>
+                    }
+                    prompt={t("scan.letGoAsk")}
+                    confirmLabel={t("scan.letGo")}
+                    cancelLabel={t("common.back")}
+                    errorLabel={t("error.title")}
+                    retryLabel={t("common.retry")}
+                    onConfirm={() => letGo.run(file.id)}
+                  />
+                )}
+              </Row>
+            </li>
+          ))}
+        </ul>
+      )}
       {!share.password && !share.encrypted && share.files.length > 1 && (
-        <Button variant="secondary" onClick={() => location.assign(`/s/${slug}/zip`)}>
+        <Button variant="secondary" disabled={share.scanning} onClick={() => location.assign(`/s/${slug}/zip`)}>
           <Icon icon={Download04Icon} />
           {t("share.downloadAll")}
         </Button>

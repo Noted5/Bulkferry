@@ -24,6 +24,7 @@ mod pages;
 mod passkeys;
 mod requests;
 mod s3;
+mod scan;
 mod sealed;
 pub mod session;
 mod settings;
@@ -188,6 +189,8 @@ fn router(app: Arc<App>) -> Router {
             "/admin/storage/s3",
             get(storage::s3).put(storage::set_s3).delete(storage::remove_s3),
         )
+        .route("/admin/scanner", get(scan::show))
+        .route("/admin/scanner/old", post(scan::check_old))
         .route("/admin/statistics", get(stats::show))
         .route("/admin/health", get(health::show))
         .route("/admin/updates", post(updates::check_now))
@@ -286,6 +289,7 @@ async fn run(app: Arc<App>, listener: TcpListener) {
                 backup::run(&app),
                 mover::run(&app),
                 twins::run(&app),
+                scan::run(&app),
                 health::measure(&app)
             )
         }

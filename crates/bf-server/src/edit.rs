@@ -26,7 +26,7 @@ async fn live(app: &App, user: &User, id: &str) -> Result<Share> {
 }
 
 /// The limits of whoever owns the link, also when an admin changes it
-async fn owner(app: &App, share: &Share) -> Result<Option<User>> {
+pub async fn owner(app: &App, share: &Share) -> Result<Option<User>> {
     match &share.owner {
         Some(id) => User::owner(app, id).await.map(Some),
         None => Ok(None),
@@ -53,14 +53,9 @@ pub async fn add_files(
     share.check_readable()?;
     let (files, size) = shares::check_files(&app, &add.files)?;
     let owner = owner(&app, &share).await?;
-    let kept: i64 = share
-        .files(&app)
-        .await?
-        .iter()
-        .filter(|old| !files.iter().any(|new| new.path == old.path))
-        .map(|file| file.size)
-        .sum();
-    shares::check_size(&app, owner.as_ref(), None, kept + size)?;
+    let new = files.iter().map(|file| (file.path.as_str(), file.size));
+    let whole = shares::size_with(&app, &share, new).await?;
+    shares::check_size(&app, owner.as_ref(), None, whole)?;
     let _turn = app.reserving.lock().await;
     let places = files.iter().map(|file| (file.home.at.place.as_str(), file.size));
     shares::check_space(&app, owner.as_ref(), places).await?;
@@ -311,9 +306,9 @@ pub async fn copy(app: S, user: User, visitor: Visitor, Path(id): Path<String>) 
     }
     for (name, file) in &copies {
         sqlx::query(
-            "INSERT INTO files (id, share_id, position, path, size, modified, quarantine, thumb, origin, place, folder,
+            "INSERT INTO files (id, share_id, position, path, size, modified, quarantine, scan, thumb, origin, place, folder,
                                 object, hash, goal_place, goal_folder)
-             SELECT ?1, ?2, position, path, size, modified, quarantine, thumb, coalesce(origin, id), place, folder,
+             SELECT ?1, ?2, position, path, size, modified, quarantine, scan, thumb, coalesce(origin, id), place, folder,
                     object, hash, goal_place, goal_folder
              FROM files WHERE id = ?3",
         )

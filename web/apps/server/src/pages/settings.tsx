@@ -47,6 +47,7 @@ import { CheckNow, HealthSection } from "./health";
 import { ServicesSection } from "./services";
 import { StatisticsSection } from "./statistics";
 import { LogSection } from "./logs";
+import { ScannerSection } from "./scanner";
 import { Cloud, Moves, type Moving } from "./places";
 import styles from "./settings.module.css";
 import { UsersSection } from "./users";
@@ -81,6 +82,8 @@ export type Settings = {
   free_percent: number;
   type_rule: "all" | "except" | "only";
   types: string[];
+  scan: boolean;
+  scan_trouble: "hold" | "let_through";
   log_days: number;
   log_addresses: boolean;
   update_check: boolean;
@@ -622,6 +625,7 @@ function Security() {
   const addresses = useId();
   return (
     <div className="sections">
+      <ScannerSection />
       <Blocked />
       <Editor>
         {({ value, set }) => (

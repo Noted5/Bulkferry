@@ -1,6 +1,7 @@
 //! What an admin can change while the server runs.
 
 use crate::config;
+use crate::scan::Trouble;
 use crate::storage::Folders;
 use serde::{Deserialize, Serialize};
 
@@ -122,6 +123,9 @@ pub struct Settings {
     pub type_rule: TypeRule,
     /// Endings without the dot
     pub types: Vec<String>,
+    /// Lets ClamAV check uploads
+    pub scan: bool,
+    pub scan_trouble: Trouble,
     /// How long replaced and removed files can come back
     pub version_days: u16,
     pub log_days: u16,
@@ -168,6 +172,8 @@ impl Default for Settings {
             free_percent: 5,
             type_rule: TypeRule::All,
             types: Vec::new(),
+            scan: false,
+            scan_trouble: Trouble::Hold,
             version_days: 7,
             log_days: 30,
             log_addresses: true,

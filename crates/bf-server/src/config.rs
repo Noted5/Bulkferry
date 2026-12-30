@@ -29,6 +29,10 @@ pub struct Config {
     pub way: Option<Way>,
     /// A folder where other containers write down how they are
     pub status: Option<PathBuf>,
+    /// Name or address of ClamAV, with its port
+    pub scanner: Option<String>,
+    /// The folder that tells its container when to work. Without it, the scanner always runs.
+    pub scanner_folder: Option<PathBuf>,
     /// Where to ask for new versions
     pub releases: String,
     pub telegram: String,
@@ -103,6 +107,11 @@ impl Config {
                 })
                 .transpose()?,
             status: get("BULKFERRY_STATUS").map(Into::into),
+            scanner: get("BULKFERRY_SCANNER").map(|address| match address.rsplit_once(':') {
+                Some((_, port)) if port.parse::<u16>().is_ok() => address,
+                _ => format!("{address}:3310"),
+            }),
+            scanner_folder: get("BULKFERRY_SCANNER_FOLDER").map(Into::into),
             telegram: get("BULKFERRY_TELEGRAM").unwrap_or_else(|| "https://api.telegram.org".into()),
             releases: get("BULKFERRY_RELEASES").unwrap_or_else(|| crate::updates::RELEASES.into()),
         })

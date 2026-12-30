@@ -28,12 +28,31 @@ const CLOUD_CHUNK: u64 = 4 << 20;
 const ONE_VISIT: i64 = 10 * 60_000;
 
 impl File {
+    /// Says why nobody gets this file, if that is so.
+    pub fn check_free(&self) -> Result<()> {
+        match (&self.quarantine, self.scan.as_deref()) {
+            (None, _) => Ok(()),
+            (_, Some("waiting")) => Err(being_checked()),
+            (_, Some("infected")) => Err(Fail::new(
+                StatusCode::FORBIDDEN,
+                "virus",
+                "A virus was found in this file, so nobody can load it",
+            )),
+            _ => Err(Fail::forbidden("An admin of this server holds this file back")),
+        }
+    }
+
     fn data(&self, app: &App, share: &str) -> Result<Data> {
         Ok(Data {
             id: self.id.clone(),
             spot: app.spot(&self.at, self.object.as_deref(), share, &self.id)?,
         })
     }
+}
+
+fn being_checked() -> Fail {
+    let message = "The files are being checked for viruses. Try again in a moment";
+    Fail::conflict("scanning", message)
 }
 
 async fn open(app: &App, slug: &str, user: Option<&User>, headers: &HeaderMap) -> Result<Share> {
@@ -92,9 +111,7 @@ pub async fn file(
         return Err(Fail::not_found());
     }
     let file = share.file(&app, &id).await?;
-    if file.quarantine.is_some() {
-        return Err(Fail::forbidden("An admin of this server holds this file back"));
-    }
+    file.check_free()?;
     let name = file.path.rsplit('/').next().unwrap_or_default().to_owned();
     let pieces = vec![Piece::File {
         data: file.data(&app, &share.id)?,
@@ -127,12 +144,12 @@ pub async fn all(
 ) -> Result<Response> {
     let share = open(&app, &slug, user.as_ref(), &headers).await?;
     share.check_readable()?;
-    let files: Vec<File> = share
-        .files(&app)
-        .await?
-        .into_iter()
-        .filter(|file| file.quarantine.is_none())
-        .collect();
+    let files = share.files(&app).await?;
+    // Without them, the zip would look complete.
+    if files.iter().any(|file| file.scanning) {
+        return Err(being_checked());
+    }
+    let files: Vec<File> = files.into_iter().filter(|file| file.quarantine.is_none()).collect();
     if files.is_empty() {
         return Err(Fail::forbidden("An admin of this server holds these files back"));
     }

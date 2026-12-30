@@ -7,9 +7,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 
 - **Phones with the free [LocalSend](https://localsend.org) app** can send files and texts to Bulkferry, and get them from it. They appear under "Nearby" and go through the same question as everybody else. Computers with LocalSend work too. It can be switched off under Settings, General.
+- **Virus scan on the server:** ClamAV can check every upload before anybody can load it. An admin switches it on under Settings, Security. It is off at first, because it needs about 1.5 GB of memory. For this, take the new `compose.yml`. The part `scanner` in it uses 2 MB of memory while the scan is off.
 
 ### Security
 
+- **App:** a device that you send files to could fill the memory of your computer with a false answer. An offer with false sizes could do the same after you accepted a part of it.
+- **Server:** two additions to a link at the same time could pass the largest size that an admin allows. Codes for an own email address are limited to 20 a day, and wrong passwords in an open session also count for the account.
 - **Linux app:** a newer `zbus`, the library for messages between programs. With the old one, another program of the same user could use up memory or cut Bulkferry off from the desktop ([RUSTSEC-2026-0740](https://rustsec.org/advisories/RUSTSEC-2026-0740)).
 
 ## [1.0.1] - 2026-12-28

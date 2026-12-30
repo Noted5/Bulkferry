@@ -45,3 +45,61 @@ Seven tests use a phone that was written from the description of the protocol. T
 - Two computers with LocalSend and a real Wi-Fi between them. Some routers keep such announcements from phones. Then the address can be typed in.
 - The running app on Linux and macOS. The code compiles for macOS.
 - An older version of LocalSend, except with the phone of the automatic tests.
+
+## Virus scan (F17)
+
+ClamAV can check every upload before anybody can load it. The reasons are in [decision 0027](decisions/0027-virus-scan.md), and the [guide](setup-server.md#virus-scan) says how to use it.
+
+### Tested with the real ClamAV
+
+On 30 December 2026 with ClamAV 1.5.5 and the containers of `compose.yml`, in Docker on a Windows PC with 12 threads:
+
+| What | Result |
+| --- | --- |
+| Memory while the scan is off | 2 MB |
+| From the switch to the first check | 19 seconds, with loading the definitions. Later 11 seconds |
+| Memory while it is on | 1.05 GB, and 1.10 GB with new definitions. Large files also fill the cache of the system, which it can take back |
+| The usual test file for scanners, alone and inside a zip | Found. The download is refused |
+| A clean text | Checked in less than 0.1 seconds |
+| 400 MB | 13 to 25 seconds |
+| 1.9 GB | Clean, after more than 90 seconds |
+| 2.1 GB | Not checked, goes through at once |
+| A file that comes while new definitions are loaded | Waits 21 seconds |
+| The container is stopped | The website says so after 5 seconds, and new files wait. When it is back, they are checked by themselves |
+| Only 700 MB of memory for the scanner | The website says that the memory is too small. New files wait, or go through after a minute |
+| Another ClamAV that takes only 10 MB | Larger files count as too large and go through |
+
+The test with too little memory showed a mistake: the scanner started again every 30 seconds, and each try reset the clock. So files never went through, and the health page would have said nothing. This is corrected and has a test.
+
+### Automatic tests
+
+Seven tests of the server and three in the browser use a stand-in for ClamAV. They cover waiting, live news for visitors, copies of the same file, files for a computer, a restart, a false alarm, trouble with the scanner, and the email to the owner of infected files.
+
+### Not tested
+
+- Unraid with a ClamAV from its Apps, a small computer such as a Raspberry Pi, and ARM.
+- The four ways to the internet together with the scanner. Docker accepts their files.
+- Files in the S3 storage. The scanner gets them in pieces from there.
+- Encrypted links, which the scan leaves out.
+- A whole night with new definitions every 3 hours. Loading them again by hand works.
+
+## Review of everything (30 December 2026)
+
+All libraries, container images, build tools and GitHub actions were compared with the public lists of security problems: [OSV](https://osv.dev), the advisories on GitHub, and `npm audit`. 704 Rust libraries and 151 npm packages have no known hole. One entry says that `chrono` is no longer maintained. It is only in the list of versions, and no program contains it. Caddy, frp, cloudflared, Tailscale, ClamAV and curl are at versions with all published fixes that matter here.
+
+Then the code was read: the server, the network code, the shared background program, updates, the website and all files for Docker, the relay and GitHub. The code that only draws the windows was searched for risky calls, but not read line by line.
+
+| Found | Who could use it | Now |
+| --- | --- | --- |
+| Every infected file sent an email to the owner and a message to the admins | Anybody with a link for receiving files, with thousands of small files | One in a quarter of an hour for each account. The log still has all of them |
+| A computer that accepts files could answer with a list that repeats itself, and fill the memory of the sender | A device that somebody sends files to | Every file counts once |
+| Offered files that nobody accepted took memory for their claimed size | A device whose offer is accepted in part | They take none |
+| Long lists from LocalSend devices had no common limit | Anybody in the same network | Three at a time, as with Bulkferry devices |
+| Two additions to a link at the same time could pass the largest size of a link | Somebody with an account | Checked again at the end |
+| Codes for an own email address could go to anybody, 960 a day | Somebody with an account | 20 a day |
+| Guessing the password again in an open session had only a limit for each address | Somebody with a stolen session | Also a limit for each account |
+| A file was checked for viruses twice if the server found its twin meanwhile | Nobody, it only cost time | Once |
+
+The virus scan and LocalSend were not in any released version yet. Everything else in the table was in 1.0.1.
+
+One thing stays as it is: somebody who may upload can send up to 20,000 empty files with one link. They take no room that counts, but every one is a line in the database. The limits for new links slow this down.

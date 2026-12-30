@@ -16,12 +16,12 @@ const seen = (answer: Answer): View => {
 const over = (error: unknown): View =>
   error instanceof ApiError && error.status !== 0 && error.status < 500 ? { kind: "over", code: error.code } : { kind: "offline" };
 
-/** What is behind a link, and every change of it while somebody still uploads. */
+/** What is behind a link, and every change of it until all files are there and were checked. */
 export function useShare(slug: string) {
   const [view, setView] = useState<View>({ kind: "loading" });
   const [round, setRound] = useState(0);
   const kind = view.kind === "share" ? view.share.status : view.kind;
-  const live = kind === "uploading" || kind === "stalled";
+  const live = kind === "uploading" || kind === "stalled" || (view.kind === "share" && !!view.share.scanning);
 
   useEffect(() => {
     const stop = new AbortController();

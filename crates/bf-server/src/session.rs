@@ -280,6 +280,8 @@ pub async fn confirm(app: S, user: User, visitor: Visitor, In(confirm): In<Confi
 pub async fn check_own_password(app: &App, user: &User, visitor: &Visitor, password: &str) -> Result<()> {
     let who = limit::who(visitor.ip);
     app.limits.count(limit::LOGIN, &who)?;
+    // Signing in to another account from the same address starts the count above again.
+    app.limits.count(limit::LOGIN_NAME, &user.id)?;
     let hash: String = sqlx::query_scalar("SELECT password FROM users WHERE id = ?")
         .bind(&user.id)
         .fetch_one(&app.db)
@@ -297,6 +299,7 @@ pub async fn check_own_password(app: &App, user: &User, visitor: &Visitor, passw
         ));
     }
     app.limits.forget(limit::LOGIN, &who);
+    app.limits.forget(limit::LOGIN_NAME, &user.id);
     Ok(())
 }
 

@@ -176,6 +176,25 @@ Optional. You register your server at the service once, and the website guides y
 
 Everybody then connects the service once under **Account**. If new people should get an account by signing in, switch that on for the service. Names and passwords go on working.
 
+## Virus scan
+
+From version 1.1, [ClamAV](https://www.clamav.net) can check every upload before anybody can load it. It is off at first.
+
+1. Open **Settings, Security** and switch on **Check uploads for viruses**. The website says how much memory is free before that.
+2. The first time, the scanner loads about 300 MB of definitions. After that, it renews them every few hours by itself.
+
+- **Memory:** ClamAV needs about 1.5 GB while it is on, and almost nothing while it is off. Do not switch it on if the computer has less than that to spare.
+- **Speed:** a fast computer checks about 1 GB in a minute, a small one is much slower. Visitors see that the files are being checked, and the page goes on by itself.
+- **A virus was found:** nobody can load the file, and its owner sees why. With [messages](#when-something-breaks), you hear about it, at most once in 15 minutes for each account. The log shows all of them. After a false alarm, open the link as an admin and choose **Let it go**.
+- **What it cannot check:** files over 2 GB, and links with end-to-end encryption, because the server cannot read them. Both go through. You can forbid encrypted links under **Settings, Access**.
+- **If the scanner does not work,** new files wait until it does. You can let them through instead.
+
+No scanner finds everything. It helps against known viruses, not against new ones.
+
+**If the website says that there is no scanner,** your `compose.yml` is from an older version. Load the new one, and run `docker compose up -d`. If you never want a scanner, delete the part `scanner:` from the file. Everything else works without it.
+
+**On Unraid,** install a ClamAV from the **Apps** tab. In the settings of the Bulkferry container, add a variable `BULKFERRY_SCANNER` with its address, such as `192.168.1.10:3310`. It then runs all the time. Its own limit for the size of a file is often much lower: `StreamMaxLength` in its `clamd.conf`. Larger files go through without a check.
+
 ## When something breaks
 
 **Settings, Health** shows problems with the disk, the way from the internet, the certificate and DuckDNS, with the likely reasons. A dot on **Settings** tells you to look there. It also shows how fast visitors can download, once somebody did.

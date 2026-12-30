@@ -681,6 +681,32 @@ pub async fn warn(app: &App) -> Result<()> {
     Ok(())
 }
 
+/// Tells the owner of a link that a file in it is held back.
+pub async fn virus(app: &App, share: &Share, to: &str, virus: &str) -> Result<()> {
+    if app.mail().is_none() {
+        return Ok(());
+    }
+    let settings = app.settings();
+    let base = settings.public_url.as_ref().or(settings.lan_url.as_ref());
+    let letter = Letter {
+        subject: "A virus was found in one of your files".into(),
+        title: "A virus was found in one of your files".into(),
+        text: vec![
+            "Nobody can load this file any more. The other files of the link are not affected.".into(),
+            "Check the computer that it comes from. If you are sure that this is a mistake, ask an admin of the server to let the file go.".into(),
+        ],
+        button: base.map(|base| ("Look at the link".into(), format!("{base}/links/{}", share.id))),
+        facts: vec![(name_of(app, share).await?, virus.to_owned())],
+        automatic: true,
+        ..Letter::default()
+    };
+    let mut tx = crate::db::write(&app.db).await?;
+    queue(app, &mut tx, None, None, to, &letter).await?;
+    tx.commit().await?;
+    app.letters.notify_one();
+    Ok(())
+}
+
 /// The title, or the first file or folder
 async fn name_of(app: &App, share: &Share) -> Result<String> {
     if !share.title.trim().is_empty() {
@@ -724,6 +750,7 @@ pub async fn set_own(app: S, user: User, visitor: Visitor, In(own): In<Own>) -> 
     app.limits.count(limit::MAIL_CODE, &user.id)?;
     let hour = now_ms() / HOUR;
     let Some(code) = own.code else {
+        app.limits.count(limit::MAIL_CODE_DAY, &user.id)?;
         let letter = Letter {
             subject: "Your code".into(),
             title: format!("Your code is {}", proof(&app, &user, &address, hour)),

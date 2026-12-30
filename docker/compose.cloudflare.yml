@@ -17,6 +17,10 @@ services:
       BULKFERRY_TRUSTED_PROXIES: 172.30.50.200
     networks: [web]
 
+  scanner:
+    extends: { file: compose.yml, service: scanner }
+    networks: [web]
+
   tunnel:
     image: cloudflare/cloudflared:2026.12.2
     command: tunnel --no-autoupdate run
@@ -39,3 +43,5 @@ networks:
 volumes:
   data:
   files:
+  scanner:
+  definitions:

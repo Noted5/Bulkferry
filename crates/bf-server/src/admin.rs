@@ -68,6 +68,12 @@ pub async fn save_settings(
             ))
         })?;
     }
+    if new.scan && !old.scan && app.config.scanner.is_none() {
+        return Err(Fail::invalid(
+            "There is no virus scanner yet. The guide for the server says how to add it",
+        ));
+    }
+    let scan = (old.scan, old.scan_trouble) != (new.scan, new.scan_trouble);
     for (name, fixed, wish) in [
         ("BULKFERRY_PUBLIC_URL", &app.config.public_url, &new.public_url),
         ("BULKFERRY_LAN_URL", &app.config.lan_url, &new.lan_url),
@@ -92,6 +98,9 @@ pub async fn save_settings(
         .collect();
     if !changes.is_empty() {
         app.save_settings(new).await?;
+        if scan {
+            crate::scan::switched(&app).await?;
+        }
         app.audit(&admin, &visitor, "settings.change", "", &changes.join(", "))
             .await?;
         app.log(Category::Settings, "The settings were changed")
@@ -328,7 +337,10 @@ pub async fn hold_back(
     In(hold): In<Hold>,
 ) -> Result<Json<Value>> {
     let reason = hold.reason.map(|r| web::line(&r, 200));
-    let share: Option<String> = sqlx::query_scalar("UPDATE files SET quarantine = ? WHERE id = ? RETURNING share_id")
+    let share: Option<String> = sqlx::query_scalar(
+        "UPDATE files SET quarantine = ?1, scan = CASE WHEN ?1 IS NULL AND scan IS NOT NULL THEN 'released' ELSE scan END
+         WHERE id = ?2 RETURNING share_id",
+    )
         .bind(&reason)
         .bind(&id)
         .fetch_optional(&app.db)

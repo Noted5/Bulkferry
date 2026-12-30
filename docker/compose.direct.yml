@@ -17,6 +17,10 @@ services:
       - status:/status:ro
     networks: [web]
 
+  scanner:
+    extends: { file: compose.yml, service: scanner }
+    networks: [web]
+
   web:
     image: caddy:2.11.9-alpine
     restart: unless-stopped
@@ -65,5 +69,7 @@ networks:
 volumes:
   data:
   files:
+  scanner:
+  definitions:
   caddy_data:
   status:

@@ -11,6 +11,7 @@ use crate::mail::Account;
 use crate::mover::Moving;
 use crate::passkeys::Pending;
 use crate::s3::S3;
+use crate::scan::Scanner;
 use crate::settings::Settings;
 use crate::signin::Travellers;
 use crate::web::Visitor;
@@ -53,6 +54,7 @@ pub struct App {
     pub hashed: Notify,
     pub moving: Mutex<Moving>,
     s3: RwLock<Option<Arc<S3>>>,
+    pub scanner: Scanner,
     /// A message waits to be sent.
     pub outbox: Notify,
     mail: RwLock<Option<Arc<Account>>>,
@@ -119,6 +121,7 @@ impl App {
             hashed: Notify::new(),
             moving: Mutex::default(),
             s3: RwLock::default(),
+            scanner: Scanner::default(),
             outbox: Notify::new(),
             mail: RwLock::default(),
             letters: Notify::new(),

@@ -51,7 +51,7 @@ export function SharePage({ slug }: { slug: string }) {
   // An encrypted link needs a moment more, or its key.
   const waits = view.kind === "share" && !share ? opened.kind : undefined;
   const running = share && share.status !== "ready";
-  const reminder = useReminder(share?.status === "ready", share ? heading(share) : "");
+  const reminder = useReminder(share?.status === "ready" && !share.scanning, share ? heading(share) : "");
   return (
     <Backdrop look={look}>
       <Brand look={look} />
@@ -233,6 +233,11 @@ function Ready({ share, door }: { share: Share; door: Door }) {
           {share.expires ? t("share.until", { date: date(share.expires) }) : t("share.forever")}.
         </p>
       </header>
+      {share.scanning && (
+        <Alert tone="info" title={t("scan.visitor")}>
+          {t("scan.visitorHint")}
+        </Alert>
+      )}
       <Message text={share.message} />
       {pictures.length > 0 && pictures.length < share.files.length && (
         <SegmentedControl
@@ -259,7 +264,7 @@ function Ready({ share, door }: { share: Share; door: Door }) {
       ) : (
         <FileList
           items={items}
-          note={(file) => (file.held_back ? t("share.heldBack") : undefined)}
+          note={(file) => (file.scanning ? t("scan.now") : file.held_back ? t("share.heldBack") : undefined)}
           look={(file) => (file.view && !file.held_back && !share.as_zip ? () => setOpen(file.id) : undefined)}
           end={(file, name) =>
             !share.as_zip && !single && !file.held_back ? (
@@ -269,7 +274,7 @@ function Ready({ share, door }: { share: Share; door: Door }) {
         />
       )}
       <div className="lines">
-        <Button size="lg" disabled={free.length === 0} onClick={door.saveAll}>
+        <Button size="lg" disabled={free.length === 0 || share.scanning} onClick={door.saveAll}>
           <Icon icon={Download04Icon} />
           {t(single ? "share.download" : share.as_zip ? "share.downloadZip" : "share.downloadAll")}
           <span className={styles.size}>{bytes(size)}</span>

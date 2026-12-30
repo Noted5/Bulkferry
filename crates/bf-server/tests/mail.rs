@@ -483,3 +483,92 @@ async fn people_hear_about_links_that_end() {
     assert_eq!(admin.get("/api/v1/account").await.ok()["mail"], Value::Null);
     stop(server).await;
 }
+
+/// Stands in for ClamAV and finds something in every file.
+async fn suspicious_scanner() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut command = Vec::new();
+                while let byte @ 1.. = stream.read_u8().await? {
+                    command.push(byte);
+                }
+                if command == b"zVERSION" {
+                    return stream.write_all(b"ClamAV 1.5.5\0").await;
+                }
+                while let size @ 1.. = stream.read_u32().await? {
+                    stream.read_exact(&mut vec![0; size as usize]).await?;
+                }
+                stream.write_all(b"stream: Test.Virus-1 FOUND\0").await
+            });
+        }
+    });
+    address
+}
+
+#[tokio::test]
+async fn many_viruses_are_one_letter() {
+    let root = tempfile::tempdir().unwrap();
+    let config = Config {
+        scanner: Some(suspicious_scanner().await),
+        ..config(root.path())
+    };
+    let (server, stranger, admin) = ready(config).await;
+    let post = Post::new().await;
+    post.set_up(&server, &admin).await;
+    server.app.scanner.hurry();
+    let own = "/api/v1/account/mail";
+    let mut wish = json!({ "address": "alex@example.com" });
+    admin.post(own, wish.clone()).await.ok();
+    wish["code"] = post.wait_for(1).await[0].code().into();
+    admin.post(own, wish).await.ok();
+    let channel = json!({ "kind": "email", "name": "Me", "url": "admin@example.com", "events": ["health"] });
+    admin.post("/api/v1/admin/channels", channel).await.ok();
+    post.letters.lock().unwrap().clear();
+    let mut settings = admin.get("/api/v1/admin/settings").await.ok()["settings"].take();
+    settings["scan"] = json!(true);
+    admin.json("PUT", "/api/v1/admin/settings", settings).await.ok();
+
+    // A stranger can send as many as they want through a link for receiving.
+    let request = admin.post("/api/v1/requests", json!({ "title": "Photos" })).await.ok();
+    let slug = request["url"].as_str().unwrap().rsplit('/').next().unwrap();
+    let files: Vec<Value> = (0..12)
+        .map(|n| json!({ "path": format!("{n}.exe"), "size": 3 }))
+        .collect();
+    let share = stranger
+        .post(&format!("/api/v1/requests/{slug}/shares"), json!({ "files": files }))
+        .await
+        .ok();
+    let sender = stranger.token(&share["upload_token"]);
+    for file in share["files"].as_array().unwrap() {
+        sender.part(file["id"].as_str().unwrap(), 0, b"bad").await.ok();
+    }
+    let id = share["id"].as_str().unwrap();
+    sender
+        .post(&format!("/api/v1/shares/{id}/complete"), json!({}))
+        .await
+        .ok();
+    for _ in 0..200 {
+        if admin.get("/api/v1/admin/scanner").await.ok()["infected"] == 12 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(admin.get("/api/v1/admin/scanner").await.ok()["infected"], 12);
+    post.wait_for(2).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let letters = post.all();
+    let to = |who: &str| letters.iter().filter(|letter| letter.to == who).collect::<Vec<_>>();
+    let (owner, channel) = (to("alex@example.com"), to("admin@example.com"));
+    assert_eq!((owner.len(), channel.len()), (1, 1), "{letters:#?}");
+    let words = owner[0].text();
+    assert!(
+        words.contains("A virus was found") && words.contains("Photos: Test.Virus-1") && !words.contains(".exe"),
+        "{words}"
+    );
+    let logs = admin.get("/api/v1/admin/logs").await.ok()["entries"].to_string();
+    assert_eq!(logs.matches("A virus was found").count(), 12, "the log has all of them");
+    stop(server).await;
+}

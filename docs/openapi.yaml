@@ -275,7 +275,7 @@ paths:
   /account/mail:
     post:
       summary: Use an own email address for warnings
-      description: Without a code, one is sent there. With the code, the address counts. Ten tries in 15 minutes.
+      description: Without a code, one is sent there. With the code, the address counts. Ten tries in 15 minutes, and 20 codes a day.
       security: [{ session: [] }]
       requestBody:
         content:
@@ -1061,6 +1061,22 @@ paths:
   /admin/statistics:
     get:
       summary: Numbers per day, and files that are there twice
+      description: Admins only.
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /admin/scanner:
+    get:
+      summary: The virus scanner, what waits for it, and how much memory it needs
+      description: "Admins only. `state` is `missing`, `off`, `loading`, `starting`, `ready` or `error`. The switch is `scan` in the settings."
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /admin/scanner/old:
+    post:
+      summary: Check the files from before the scan was switched on. They stay available meanwhile
       description: Admins only.
       security: [{ session: [] }]
       responses:

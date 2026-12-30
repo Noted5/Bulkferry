@@ -126,7 +126,12 @@ export type SharedFile = {
   received?: number;
   /** Its number in an encrypted link */
   n?: number;
+  /** For its owner, the reason */
   held_back?: boolean | string | null;
+  /** The virus scanner has not looked at it yet. */
+  scanning?: boolean;
+  /** For its owner: what the scanner said */
+  scan?: "waiting" | "queued" | "clean" | "infected" | "large" | "failed" | "released" | null;
   thumb?: boolean;
   view?: "image" | "video" | "audio" | "pdf" | "text" | null;
 };
@@ -160,6 +165,8 @@ export type Share = {
   received?: number;
   speed?: number;
   seconds_left?: number | null;
+  /** Some files wait for the virus scanner. */
+  scanning?: boolean;
   files: SharedFile[];
 };
 

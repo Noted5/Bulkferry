@@ -95,7 +95,12 @@ pub struct File {
     pub modified: Option<i64>,
     pub crc: Option<i64>,
     pub downloads: i64,
+    /// Why nobody gets it
     pub quarantine: Option<String>,
+    /// It waits for the virus scanner, which is one of the reasons above.
+    pub scanning: bool,
+    /// What the scanner said
+    pub scan: Option<String>,
     pub thumb: bool,
     pub replaced: Option<i64>,
     /// In finished parts
@@ -181,7 +186,9 @@ impl Share {
             Which::Old => "replaced IS NOT NULL",
         };
         let sql = format!(
-            "SELECT id, path, size, modified, crc, downloads, quarantine, thumb, replaced, place, folder, object,
+            "SELECT id, path, size, modified, crc, downloads, scan, coalesce(scan = 'waiting', 0) AS scanning,
+                    CASE WHEN scan = 'waiting' THEN 'It is being checked for viruses' ELSE quarantine END AS quarantine,
+                    thumb, replaced, place, folder, object,
                     CASE WHEN crc IS NOT NULL THEN size
                          ELSE coalesce((SELECT sum(size) FROM parts WHERE file_id = files.id), 0) END AS stored
              FROM files WHERE share_id = ?1 AND (?2 IS NULL OR id = ?2) AND {which} ORDER BY position"
@@ -432,6 +439,14 @@ pub fn check_size(app: &App, owner: Option<&User>, more: Option<i64>, size: i64)
         )),
         _ => Ok(()),
     }
+}
+
+/// How large the link is with these files in it. They take the place of others with the same name.
+pub async fn size_with(app: &App, share: &Share, new: impl Iterator<Item = (&str, i64)>) -> Result<i64> {
+    let new: HashMap<&str, i64> = new.collect();
+    let files = share.files(app).await?;
+    let kept = files.iter().filter(|old| !new.contains_key(old.path.as_str()));
+    Ok(kept.map(|file| file.size).chain(new.values().copied()).sum())
 }
 
 /// Only while `app.reserving` is locked, so that the free space is given away only once.
@@ -754,6 +769,9 @@ pub async fn public(app: &App, share: &Share) -> Result<Value> {
     let received: i64 = files.iter().map(stored).sum();
     let size: i64 = files.iter().map(|file| file.size).sum();
     let mut view = outline(app, share, size, received, speed);
+    if files.iter().any(|file| file.scanning) {
+        view["scanning"] = true.into();
+    }
     if share.status == Status::Ready && !share.encrypted {
         view["zip_size"] = crate::downloads::zip_size(app, share, &files).into();
     }
@@ -763,6 +781,9 @@ pub async fn public(app: &App, share: &Share) -> Result<Value> {
             let mut entry = json!({ "id": file.id, "path": file.path, "size": file.size, "modified": file.modified });
             if share.status == Status::Uploading {
                 entry["received"] = stored(file).into();
+            }
+            if file.scanning {
+                entry["scanning"] = true.into();
             }
             if file.quarantine.is_some() {
                 entry["held_back"] = true.into();
@@ -854,12 +875,14 @@ pub async fn events(
                 };
                 let (name, view) = match share {
                     Ok(share) => {
-                        over = share.status == Status::Ready;
-                        let view = if many && !over {
+                        let ready = share.status == Status::Ready;
+                        let view = if many && !ready {
                             progress(&app, &share).await.ok()?
                         } else {
                             public(&app, &share).await.ok()?
                         };
+                        // The files still have to go past the virus scanner.
+                        over = ready && view["scanning"].is_null();
                         if let Some(files) = view["files"].as_array() {
                             many = files.len() > FILES_IN_EVENTS;
                         }
@@ -917,6 +940,7 @@ pub async fn details(app: &App, visitor: &Visitor, share: &Share) -> Result<Valu
     for (entry, file) in view["files"].as_array_mut().into_iter().flatten().zip(files) {
         entry["downloads"] = file.downloads.into();
         entry["held_back"] = file.quarantine.into();
+        entry["scan"] = file.scan.into();
     }
     Ok(view)
 }
@@ -1364,7 +1388,15 @@ pub async fn complete(
                 .filter(|file| file.stored == file.size)
                 .cloned()
                 .collect();
-            if there.is_empty() { pending } else { there }
+            if there.is_empty() {
+                pending
+            } else {
+                // Two additions at the same time can fit one by one, but not together.
+                let new = there.iter().map(|file| (file.path.as_str(), file.size));
+                let whole = size_with(&app, &share, new).await?;
+                check_size(&app, crate::edit::owner(&app, &share).await?.as_ref(), None, whole)?;
+                there
+            }
         }
         Status::Uploading => share.files(&app).await?,
         _ => {
@@ -1397,6 +1429,7 @@ pub async fn conclude(app: &App, share: &Share, files: &[File], visitor: &Visito
     crate::stats::count(app, "uploads", 1).await?;
     crate::stats::count(app, "received", size).await?;
     app.work.notify_waiters();
+    app.scanner.wake.notify_one();
     app.hub.changed(&share.id);
     if let Some(device) = share.device_id.as_ref().or(share.deliver.as_ref()) {
         app.devices.tell(device);
@@ -1498,8 +1531,9 @@ async fn finish(app: &App, share: &Share, files: &[File]) -> Result<()> {
             .bind(&file.id)
             .execute(&mut *tx)
             .await?;
-        sqlx::query("UPDATE files SET crc = ? WHERE id = ?")
+        sqlx::query("UPDATE files SET crc = ?, scan = ? WHERE id = ?")
             .bind(i64::from(crc))
+            .bind(crate::scan::first(app, share, file.size))
             .bind(&file.id)
             .execute(&mut *tx)
             .await?;
