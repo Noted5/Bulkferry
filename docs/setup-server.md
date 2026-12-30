@@ -81,6 +81,7 @@ The template from the **Apps** tab needs no terminal:
 
 - **Online:** the template is for your home, or for a reverse proxy that you have already, such as Nginx Proxy Manager or SWAG. Enter your web address in **Public address**, and the address of the proxy in **Trusted proxy**. The [ways to the internet](#online) below bring their own proxy and use Compose instead.
 - **Another disk:** add a path with the container path `/storage/2`, and a variable `BULKFERRY_FILES_2` with the value `/storage/2`. The same works with 3 and 4.
+- **Virus scan:** it needs a second container. [ClamAV on Unraid](#clamav-on-unraid) shows how to add it, also to an older installation.
 - **Update:** Unraid shows when a new version is there. Save a backup first, under Settings, Backup.
 
 ## Without HTTPS only at home
@@ -184,16 +185,63 @@ From version 1.1, [ClamAV](https://www.clamav.net) can check every upload before
 2. The first time, the scanner loads about 300 MB of definitions. After that, it renews them every few hours by itself.
 
 - **Memory:** ClamAV needs about 1.5 GB while it is on, and almost nothing while it is off. Do not switch it on if the computer has less than that to spare.
-- **Speed:** a fast computer checks about 1 GB in a minute, a small one is much slower. Visitors see that the files are being checked, and the page goes on by itself.
+- **Speed:** a fast computer checks about 1 GB in a minute. A small one can need 7 minutes for 400 MB, most of all for archives and installers. Visitors see that the files are being checked, and the page goes on by itself.
 - **A virus was found:** nobody can load the file, and its owner sees why. With [messages](#when-something-breaks), you hear about it, at most once in 15 minutes for each account. The log shows all of them. After a false alarm, open the link as an admin and choose **Let it go**.
-- **What it cannot check:** files over 2 GB, and links with end-to-end encryption, because the server cannot read them. Both go through. You can forbid encrypted links under **Settings, Access**.
+- **What it cannot check:** files over 2 GB, files that take longer than the [time limit](#time-for-large-files), and links with end-to-end encryption, because the server cannot read them. All of them go through. You can forbid encrypted links under **Settings, Access**.
 - **If the scanner does not work,** new files wait until it does. You can let them through instead.
 
 No scanner finds everything. It helps against known viruses, not against new ones.
 
-**If the website says that there is no scanner,** your `compose.yml` is from an older version. Load the new one, and run `docker compose up -d`. If you never want a scanner, delete the part `scanner:` from the file. Everything else works without it.
+### If there is no scanner
 
-**On Unraid,** install a ClamAV from the **Apps** tab. In the settings of the Bulkferry container, add a variable `BULKFERRY_SCANNER` with its address, such as `192.168.1.10:3310`. It then runs all the time. Its own limit for the size of a file is often much lower: `StreamMaxLength` in its `clamd.conf`. Larger files go through without a check.
+- **With Compose,** your `compose.yml` is from an older version. Load the new one into the same folder, and run `docker compose up -d`. Your `.env` and your data stay. It brings ClamAV with the right settings.
+- **On Unraid,** and with a single container, add ClamAV yourself, as below.
+
+If you never want a scanner, delete the part `scanner:` from `compose.yml`. Everything else works without it.
+
+### ClamAV on Unraid
+
+Here ClamAV runs all the time and keeps its memory, also while the scan is off in Bulkferry.
+
+**1. Install ClamAV.** Search for **ClamAV** in the **Apps** tab, and take the one with the repository `clamav/clamav:latest`. The others only scan folders. Name it `clamav`, and use **Add another Path, Port, Variable, Label or Device** for these:
+
+| Type | Container path or key | Value |
+| --- | --- | --- |
+| Path | `/var/lib/clamav` | `/mnt/user/appdata/clamav` |
+| Variable | `CLAMD_CONF_StreamMaxLength` | `2000M` |
+| Variable | `CLAMD_CONF_MaxFileSize` | `2000M` |
+| Variable | `CLAMD_CONF_MaxScanSize` | `2000M` |
+| Variable | `CLAMD_CONF_MaxScanTime` | `3000000` |
+| Variable | `CLAMD_CONF_AlertExceedsMax` | `yes` |
+| Variable | `CLAMD_CONF_ConcurrentDatabaseReload` | `no` |
+| Variable | `CLAMD_CONF_EnableShutdownCommand` | `no` |
+
+- The path keeps the definitions, so that an update does not load them again.
+- The three sizes let it check files up to 2 GB. Without them, larger files go through without a check from about 100 MB on.
+- `AlertExceedsMax` makes ClamAV say when it could not check everything. Without it, such a file counts as clean.
+- `ConcurrentDatabaseReload` with `no` needs much less memory each time new definitions arrive. Files wait a moment then.
+- `EnableShutdownCommand` with `no` stops others in your network from switching ClamAV off.
+
+Press **Apply**, and wait until the log of ClamAV says `socket found, clamd started`. The first start loads the definitions.
+
+**2. Connect Bulkferry.** Look at **Network Type** in the settings of the Bulkferry container:
+
+- **Bridge,** as in the template: leave ClamAV on **Bridge** with its port 3310. The address is that of your Unraid server, such as `192.168.1.10:3310`. Do not open this port to the internet.
+- **A network of your own:** choose the same one for ClamAV, and remove its port. The address is `clamav:3310`, and nobody else reaches it.
+
+Then add a variable to the Bulkferry container, with the key `BULKFERRY_SCANNER` and that address as its value. **Apply** starts Bulkferry again, so do it while nobody is uploading.
+
+**3. Switch it on.** In Bulkferry, open **Settings, Security** and switch on **Check uploads for viruses**. It shows **On** with the date of the definitions as soon as it reaches ClamAV.
+
+**4. Let ClamAV start with Unraid.** Switch on **Autostart** for it in the **Docker** tab. Otherwise new uploads wait for it after a restart.
+
+Any other ClamAV that listens on a port works too. It needs the same settings in its `clamd.conf`, there without `CLAMD_CONF_`.
+
+### Time for large files
+
+ClamAV stops after a while, and Bulkferry then lets the file through as too large to check. The limit is `MaxScanTime`, in milliseconds: `3000000` is 50 minutes. In our `compose.yml`, it is `600000`, so 10 minutes. On a slow computer, raise it there and run `docker compose up -d`. Do not go over 50 minutes, because Bulkferry itself waits for one hour.
+
+A higher limit means that links with large files open later.
 
 ## When something breaks
 
