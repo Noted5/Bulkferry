@@ -73,7 +73,7 @@ Load the file for your system from the **[newest release](https://github.com/Not
 3. Choose **Send to someone nearby** and pick the other computer.
 4. On the other one, press **Accept**.
 
-A phone does not need the app: Bulkferry shows a QR code, and any browser in the same network can load the files.
+A phone does not need Bulkferry: it appears under "Nearby" with the free [LocalSend](https://localsend.org) app. Or scan a QR code, and any browser in the same network can load the files.
 
 ## Your own server, in five minutes
 
@@ -103,6 +103,7 @@ This works in your home network. [Set up Bulkferry Server](docs/setup-server.md)
 | **Goes on by itself** | After a lost connection or a restart, a transfer continues where it stopped |
 | **Waits for others** | The other computer is off? The files go out when it comes back |
 | **Several people at once** | One offer, many receivers. Texts and links work too |
+| **Phones with LocalSend** | Android and iPhone with the free [LocalSend](docs/install.md#phones-with-localsend) app send and receive like any other device nearby |
 | **Phones without an app** | A QR code opens a page in the browser to get files and to send some back |
 | **You decide** | Accept only some files, always accept your own computers, or block somebody |
 | **Everything in its place** | Own folders for pictures, videos and other types, or for one device |
@@ -135,6 +136,7 @@ This works in your home network. [Set up Bulkferry Server](docs/setup-server.md)
 | **People** | Accounts with roles, limits and invitations |
 | **Safe sign-in** | Passkeys, authenticator apps, or Google, Discord and any other service with OpenID Connect |
 | **Storage** | Up to four disks, folders for each type of file, or S3 storage. The same file is kept only once |
+| **Virus scan** | [ClamAV](docs/setup-server.md#virus-scan) can check every upload before anybody can load it. You switch it on, because it needs about 1.5 GB of memory |
 | **Your design** | Name, logo, colours, light and dark, and background pictures, also as a slideshow |
 | **Messages** | To Discord, Telegram, Slack, ntfy, Gotify, email or a program of your own |
 | **Takes care of itself** | Encrypted backups every night, and a warning when the disk is almost full or the internet cannot reach it |
@@ -177,7 +179,7 @@ If you like Bulkferry, a star helps others to find it.
 
 ## Code signing policy
 
-Bulkferry applies for free code signing. Until then, the programs for Windows are not signed. Afterwards: Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+Bulkferry plans to apply for free code signing. Until then, the programs for Windows are not signed. Afterwards: Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
 
 - Committer, reviewer and approver: [Noted5](https://github.com/Noted5)
 - Every release is built by GitHub from the public source code, and a person approves it. See [Make a release](docs/releasing.md).
@@ -187,8 +189,9 @@ Bulkferry applies for free code signing. Until then, the programs for Windows ar
 This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it, except for the search for updates:
 
 - **Updates:** once a day, the app and the server ask GitHub for the newest version. They send nothing about you or your computer, but GitHub sees your IP address, as with every visit ([privacy statement of GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)). You can switch this off in the settings.
-- **In your network:** while Bulkferry is online, other computers there can see that it is running, and on which system. They learn its name only when they ask it directly, as Bulkferry on another computer does.
+- **In your network:** while Bulkferry is online, other computers there can see that it is running, and on which system. They learn its name only when they ask it directly, as Bulkferry on another computer or LocalSend on a phone does. You can switch LocalSend off in the settings.
 - **On Windows,** Bulkferry asks before it loads the Windows App Runtime from Microsoft ([privacy statement of Microsoft](https://www.microsoft.com/en-us/privacy/privacystatement)).
+- **The virus scan** of a server loads its definitions from ClamAV, but only after an admin has switched it on. No file leaves the server for it.
 - **Servers** get what you send them. Whoever runs a server can read the files there, except in end-to-end encrypted links.
 
 ---

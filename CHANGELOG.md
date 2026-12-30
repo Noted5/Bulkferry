@@ -4,6 +4,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-30
+
+Phones with LocalSend, a virus scan for your server, and fixes from a review of the whole code. Update the app on all your computers: two of the fixes protect it from other devices.
+
+**The server:** links, accounts, settings and connected computers stay as they are. Make a backup before the update, because version 1.0.1 cannot open the database any more afterwards.
+
 ### Added
 
 - **Phones with the free [LocalSend](https://localsend.org) app** can send files and texts to Bulkferry, and get them from it. They appear under "Nearby" and go through the same question as everybody else. Computers with LocalSend work too. It can be switched off under Settings, General.
@@ -11,7 +17,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Security
 
-- **App:** a device that you send files to could fill the memory of your computer with a false answer. An offer with false sizes could do the same after you accepted a part of it.
+- **App:** a device that you send files to could fill the memory of your computer with a false answer. At worst, Bulkferry stopped. Nobody got access to files. An offer with false sizes could do the same after you accepted a part of it.
 - **Server:** two additions to a link at the same time could pass the largest size that an admin allows. Codes for an own email address are limited to 20 a day, and wrong passwords in an open session also count for the account.
 - **Linux app:** a newer `zbus`, the library for messages between programs. With the old one, another program of the same user could use up memory or cut Bulkferry off from the desktop ([RUSTSEC-2026-0740](https://rustsec.org/advisories/RUSTSEC-2026-0740)).
 

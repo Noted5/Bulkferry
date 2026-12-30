@@ -1,6 +1,6 @@
 # Results of M9
 
-Version 1.1 is built in parts. Nothing of it is released yet.
+What is in version 1.1, and how it was tested.
 
 ## Phones with LocalSend (F26)
 
@@ -23,6 +23,20 @@ On 30 December 2026, on Windows 11, against the official command-line version of
 
 The test can be repeated: `the_real_program` in `crates/bf-lan/tests/localsend.rs` says how.
 
+### Tested on a real Mac
+
+On 30 December 2026, with a test copy next to the installed app, over the network at home, against the command-line version of LocalSend on a Windows PC:
+
+| What | Result |
+| --- | --- |
+| LocalSend finds the Mac and sends a text | 10 of 10 in a row, after the fix below |
+| It sends a folder and an empty file, 200 MB | Arrived unchanged in 2 seconds |
+| The Mac sends the same files, and as a zip | Arrived unchanged |
+| The Mac cancels in the middle | No half file is left |
+| The switch in the settings | Is there, and its text fits |
+
+The test showed a mistake: Bulkferry ignored a device for 5 seconds after it had answered it. Somebody who closed LocalSend and opened it again did not find the computer. Now it is one second.
+
 ### Tested with a real phone
 
 On 30 December 2026 by the owner, over Wi-Fi, with the LocalSend app and the release build on Windows 11:
@@ -43,7 +57,7 @@ Seven tests use a phone that was written from the description of the protocol. T
 
 - A folder to a real phone, and many or very large files from one. Only the command-line version has done this.
 - Two computers with LocalSend and a real Wi-Fi between them. Some routers keep such announcements from phones. Then the address can be typed in.
-- The running app on Linux and macOS. The code compiles for macOS.
+- The running app on Linux. Only the automatic tests run there.
 - An older version of LocalSend, except with the phone of the automatic tests.
 
 ## Virus scan (F17)
@@ -100,6 +114,12 @@ Then the code was read: the server, the network code, the shared background prog
 | Guessing the password again in an open session had only a limit for each address | Somebody with a stolen session | Also a limit for each account |
 | A file was checked for viruses twice if the server found its twin meanwhile | Nobody, it only cost time | Once |
 
-The virus scan and LocalSend were not in any released version yet. Everything else in the table was in 1.0.1.
+The virus scan and LocalSend were not in any version before 1.1. Everything else in the table was in 1.0.1.
 
 One thing stays as it is: somebody who may upload can send up to 20,000 empty files with one link. They take no room that counts, but every one is a line in the database. The limits for new links slow this down.
+
+## From 1.0.1 to 1.1
+
+- **Server:** data of 1.0.1 was opened with 1.1, after 1.0.1 was killed in the middle. The session, links, a password, an API key, a connected computer, the settings and the content of a file were still there. A backup from 1.0.1 can be restored in 1.1. The other way round, 1.0.1 refuses the newer database and says so.
+- **App:** 200 MB went from 1.0.1 to 1.1 and back, unchanged.
+- **Updates:** the code for updates is the same as in 1.0.1, and was tested with that. The update to 1.1 itself can only be tried once it is published.
