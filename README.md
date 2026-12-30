@@ -29,14 +29,14 @@
 
 Bulkferry has two parts, and the second one is optional:
 
-- **The app** for Windows, macOS and Linux sits quietly in the tray. It sends files straight to other computers in your network, at full speed and without a server.
+- **The app** for Windows, macOS and Linux sits quietly in the tray. It sends files straight to other computers in your network, and to phones with the free LocalSend app, at full speed and without a server.
 - **The server** runs on your own computer or NAS with Docker. It adds links that work anywhere, with a password and an end date.
 
 Nobody can put a file on your computer without you accepting it. Files are encrypted on their way. There is no account to make, and no statistics about you.
 
 ## Send to somebody nearby
 
-Choose the files, choose the person. The other side sees what is coming and takes all of it or only some files.
+Choose the files, choose the person. The other side sees what is coming and takes all of it or only some files. Phones with [LocalSend](docs/install.md#phones-with-localsend) show up in the same list.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/nearby-dark.webp">
@@ -86,7 +86,7 @@ docker compose logs
 
 Open `http://localhost:8080`, or the address of that computer with `:8080`, and enter the **setup code** from the log.
 
-This works in your home network. [Set up Bulkferry Server](docs/setup-server.md) explains how to put it online with HTTPS in four ways, how to choose the disks, how to install it on [Unraid](docs/setup-server.md#unraid), and how to connect the app.
+This works in your home network. [Set up Bulkferry Server](docs/setup-server.md) explains how to put it online with HTTPS in four ways, how to choose the disks, how to install it on [Unraid](docs/setup-server.md#unraid), how to [check uploads for viruses](docs/setup-server.md#virus-scan), and how to connect the app.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/server-dark.webp">
@@ -103,7 +103,7 @@ This works in your home network. [Set up Bulkferry Server](docs/setup-server.md)
 | **Goes on by itself** | After a lost connection or a restart, a transfer continues where it stopped |
 | **Waits for others** | The other computer is off? The files go out when it comes back |
 | **Several people at once** | One offer, many receivers. Texts and links work too |
-| **Phones with LocalSend** | Android and iPhone with the free [LocalSend](docs/install.md#phones-with-localsend) app send and receive like any other device nearby |
+| **Phones with LocalSend** | Android and iPhone with the free [LocalSend](docs/install.md#phones-with-localsend) app send and receive like any other device nearby. Computers with LocalSend work too |
 | **Phones without an app** | A QR code opens a page in the browser to get files and to send some back |
 | **You decide** | Accept only some files, always accept your own computers, or block somebody |
 | **Everything in its place** | Own folders for pictures, videos and other types, or for one device |
@@ -156,8 +156,10 @@ The app is made for each system on its own: a native window on Windows, Liquid G
 | --- | --- |
 | Install, update or remove the app | [Install Bulkferry](docs/install.md) |
 | Find out why nobody shows up nearby | [Nobody shows up under "nearby"](docs/install.md#nobody-shows-up-under-nearby) |
+| Exchange files with a phone | [Phones with LocalSend](docs/install.md#phones-with-localsend) |
 | Run my own server | [Set up Bulkferry Server](docs/setup-server.md) |
 | Put it online without a public address at home | [A relay in the Oracle Cloud](docs/setup-oracle-relay.md) |
+| Check uploads for viruses | [Virus scan](docs/setup-server.md#virus-scan), also [on Unraid](docs/setup-server.md#clamav-on-unraid) |
 | Fix a problem with the server | [Help with problems](docs/setup-server.md#help-with-problems) |
 | Write a script or a program for it | [API of the server](docs/api.md) and its [OpenAPI file](docs/openapi.yaml) |
 | Know how it works inside | [Protocol in the local network](docs/protocol-lan.md), [encrypted links](docs/encrypted-links.md) and [technical decisions](docs/decisions/) |
