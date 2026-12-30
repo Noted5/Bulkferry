@@ -40,8 +40,8 @@ const LIST_TIME: Duration = Duration::from_secs(30);
 const MAX_NEAR: usize = 256;
 /// Devices that are asked for their name at the same time
 const MAX_CALLS: usize = 16;
-/// Two devices would otherwise answer each other for ever.
-const JUST_MET: Duration = Duration::from_secs(5);
+/// Nobody can keep us busy with announcements. Longer, and somebody who opens LocalSend again would not find us.
+const JUST_MET: Duration = Duration::from_secs(1);
 
 /// The part that is always there, also to send while nobody can send to this device
 pub(crate) struct Shared {

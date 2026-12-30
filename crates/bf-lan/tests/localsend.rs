@@ -774,6 +774,12 @@ async fn phones_come_and_go() {
     };
     assert_eq!((peer.id, peer.name.as_str()), (phone.id(), "Clever Mango"));
 
+    // LocalSend was closed and opened again, and its list is empty. It hears from us at once.
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    phone.call(port, "register", phone.info(), true).await;
+    let again = tokio::time::timeout(Duration::from_secs(3), computer.events.recv()).await;
+    assert!(matches!(again, Ok(Some(Event::Near(_)))), "it was ignored");
+
     // Somebody claims that another device is at the address of this phone.
     let mut lies = phone.info();
     lies["fingerprint"] = json!("CD".repeat(32));
