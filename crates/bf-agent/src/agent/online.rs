@@ -858,7 +858,7 @@ fn link_name(title: &str, first: Option<&str>, count: usize) -> String {
         // The folder says more than one of the files in it.
         ("", Some(first)) => match first.split_once('/') {
             Some((folder, _)) => folder.to_owned(),
-            None => format!("{first} and {} more", count - 1),
+            None => format!("{first} and {} more", count.saturating_sub(1)),
         },
         ("", None) => files(count),
         (title, _) => title.to_owned(),

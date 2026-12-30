@@ -407,7 +407,11 @@ pub fn copied_text(owner: isize) -> Option<String> {
     }
 }
 
+/// Only websites. Windows would start programs with this too.
 pub fn open_link(link: &str) {
+    if !["https://", "http://"].iter().any(|start| link.starts_with(start)) {
+        return;
+    }
     // SAFETY: only strings go in.
     unsafe {
         ShellExecuteW(

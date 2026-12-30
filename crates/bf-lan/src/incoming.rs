@@ -281,7 +281,9 @@ impl Incoming {
                 name: name.clone(),
                 part,
             });
-            let blocks = Blocks::new(file.size.and_then(blocks::count).unwrap_or(0));
+            // Only what somebody wants. The other side can claim any size.
+            let size = file.size.filter(|_| wanted[id]);
+            let blocks = Blocks::new(size.and_then(blocks::count).unwrap_or(0));
             slots.push(Mutex::new(Slot {
                 state: if wanted[id] { State::Open } else { State::NotWanted },
                 part: None,
@@ -754,10 +756,14 @@ async fn within<T>(work: impl Future<Output = std::io::Result<T>>) -> Result<T, 
     }
 }
 
-/// Valid file IDs in some ranges.
+/// Valid file IDs in some ranges. They come in order, and the other side cannot make us count anything twice.
 pub fn ids(ranges: &[Range], files: usize) -> impl Iterator<Item = u32> {
-    let end = u32::try_from(files).unwrap_or(u32::MAX);
-    ranges.iter().flat_map(move |&(from, to)| from..to.min(end))
+    let (mut next, end) = (0, u32::try_from(files).unwrap_or(u32::MAX));
+    ranges.iter().flat_map(move |&(from, to)| {
+        let ids = from.max(next)..to.min(end);
+        next = next.max(ids.end);
+        ids
+    })
 }
 
 /// Brings a choice of files into order.
@@ -776,4 +782,43 @@ pub fn random_token() -> Token {
         .fill(&mut bytes)
         .expect("the system has random numbers");
     crate::message::Hex(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::message::Hex;
+
+    #[test]
+    fn repeated_ranges_count_only_once() {
+        let all = |ranges: &[Range], files| ids(ranges, files).collect::<Vec<_>>();
+        assert_eq!(all(&[(0, 2), (3, 9)], 5), [0, 1, 3, 4]);
+        assert_eq!(all(&[(0, 3), (0, 3), (1, 2), (2, 5)], 9), [0, 1, 2, 3, 4]);
+        // An answer that is full of them would otherwise fill the memory of whoever sends.
+        assert_eq!(ids(&vec![(0, 1000); 1000], 1000).count(), 1000);
+    }
+
+    #[test]
+    fn files_that_nobody_wants_need_no_memory() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = |path: &str, size| crate::message::File {
+            path: path.into(),
+            size: Some(size),
+            ..Default::default()
+        };
+        let offer = Offer {
+            transfer: Hex([3; 16]),
+            files: vec![file("huge", 1 << 40), file("small", 5)],
+        };
+        let place = Place {
+            folder: folder.path().join("files"),
+            kinds: BTreeMap::new(),
+            replace: false,
+        };
+        let notes = folder.path().join("notes");
+        let incoming = Incoming::create(DeviceId([1; 32]), "Evil".into(), offer, vec![(1, 2)], place, &notes).unwrap();
+        // Nothing to wait for, and one block to wait for
+        let full = |id: usize| incoming.slots[id].lock().unwrap().stored.is_full();
+        assert_eq!((full(0), full(1)), (true, false));
+    }
 }

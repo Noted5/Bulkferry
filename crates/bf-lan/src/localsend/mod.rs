@@ -7,13 +7,14 @@ pub(crate) mod send;
 mod wire;
 
 use crate::body::{Out, SILENCE, collect, drain, store};
+use crate::control::LONG;
 use crate::incoming::{Incoming, random_token};
-use crate::message::{Hex, MAX_FILES, Offer, Reason, TransferId};
+use crate::message::{Hex, MAX_FILES, Offer, Reason, SMALL, TransferId};
 use crate::node::{Event, Inner};
 use crate::tls::Tls;
 use crate::{Error, Peer, Target};
 use bf_core::devices::{DeviceId, Trust, parse_hex, to_hex};
-use hyper::body::Incoming as Body;
+use hyper::body::{Body as _, Incoming as Body};
 use hyper::header::{self, HeaderValue};
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
@@ -34,6 +35,8 @@ const MAX_CONNECTIONS: usize = 64;
 const MAX_INFO: usize = 64 << 10;
 /// Long lists of files, with small pictures in them
 const MAX_LIST: usize = 16 << 20;
+/// Others may wait for their turn.
+const LIST_TIME: Duration = Duration::from_secs(30);
 const MAX_NEAR: usize = 256;
 /// Devices that are asked for their name at the same time
 const MAX_CALLS: usize = 16;
@@ -151,6 +154,13 @@ fn json(status: StatusCode, value: &impl serde::Serialize) -> Answer {
 /// LocalSend shows these words to the person there.
 fn refusal(status: StatusCode, message: &str) -> Answer {
     json(status, &HashMap::from([("message", message)]))
+}
+
+/// Strangers can send long lists too, and many at once would fill the memory.
+async fn list(mut body: Body) -> Option<Vec<u8>> {
+    let short = body.size_hint().upper().is_some_and(|size| size <= SMALL as u64);
+    let _turn = if short { None } else { Some(LONG.acquire().await.ok()?) };
+    timeout(LIST_TIME, collect(&mut body, MAX_LIST)).await.ok()?
 }
 
 fn random() -> String {
@@ -295,13 +305,14 @@ impl Desk {
     // Files for this device
 
     /// Answers when the person here has decided.
-    async fn prepare(self: &Arc<Self>, mut body: Body, id: Option<DeviceId>, from: SocketAddr) -> Answer {
-        let Some(list) = collect(&mut body, MAX_LIST).await else {
+    async fn prepare(self: &Arc<Self>, body: Body, id: Option<DeviceId>, from: SocketAddr) -> Answer {
+        let Some(list) = list(body).await else {
             return plain(StatusCode::PAYLOAD_TOO_LARGE);
         };
-        let Ok(wish) = serde_json::from_slice::<Wish>(&list) else {
+        let Ok(mut wish) = serde_json::from_slice::<Wish>(&list) else {
             return refusal(StatusCode::BAD_REQUEST, "The list of files cannot be read");
         };
+        drop(list);
         if wish.files.is_empty() || wish.files.len() > MAX_FILES {
             return refusal(StatusCode::BAD_REQUEST, "No files, or too many");
         }
@@ -328,6 +339,8 @@ impl Desk {
             self.node.emit(Event::Text { peer, body });
             return plain(StatusCode::NO_CONTENT);
         }
+        // The question can stay open for minutes, and nobody here looks at the small pictures.
+        wish.files.values_mut().for_each(|file| file.preview = None);
         // This function just ends when the sender hangs up, so the question is asked by another task.
         let gone = CancellationToken::new();
         let _hung_up = gone.clone().drop_guard();

@@ -595,6 +595,18 @@ async fn bad_requests_do_no_harm() {
         );
     }
 
+    // More than anybody needs, and lists that never end. A long one still gets its turn.
+    let endless = vec![b' '; 17 * MB];
+    assert_eq!(phone.raw(port, "prepare-upload", endless, true).await.0, 413);
+    let mut long = phone.wish(&[("long.jpg", b"good")]);
+    long["files"]["long.jpg"]["preview"] = json!("x".repeat(3 * MB));
+    let ask = {
+        let phone = phone.clone();
+        tokio::spawn(async move { phone.call(port, "prepare-upload", long, true).await })
+    };
+    _ = computer.offer().await.answer.send(Answer::Decline);
+    assert_eq!(ask.await.unwrap().0, 403);
+
     // A damaged file is not kept.
     let mut wish = phone.wish(&[("a.jpg", b"good"), ("b.jpg", b"good")]);
     wish["files"]["a.jpg"]["sha256"] = json!(hex(&aws_digest(b"good")));

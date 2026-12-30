@@ -14,7 +14,7 @@ use tokio::time::timeout;
 const PING_EVERY: Duration = Duration::from_secs(5);
 const SILENCE: Duration = Duration::from_secs(20);
 /// Lists with thousands of files. Many of them at once would fill the memory, and strangers can send them too.
-static LONG: Semaphore = Semaphore::const_new(3);
+pub(crate) static LONG: Semaphore = Semaphore::const_new(3);
 
 pub struct Control {
     outbox: Option<mpsc::Sender<Message>>,
