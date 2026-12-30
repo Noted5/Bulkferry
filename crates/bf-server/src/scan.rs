@@ -299,7 +299,12 @@ async fn look(app: &App) -> Report {
     }
     let version = async {
         let mut line = ask(address, "VERSION").await?;
-        answer(&mut line, Duration::from_secs(10)).await
+        let text = answer(&mut line, Duration::from_secs(10)).await?;
+        // It hung up without a word, as while it ends or starts.
+        if text.is_empty() {
+            return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof));
+        }
+        Ok(text)
     };
     match version.await.map(|text| read_version(&text)) {
         Ok(Some((version, definitions))) => Report {

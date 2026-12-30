@@ -38,9 +38,16 @@ impl Clam {
         let mood = Arc::<Mood>::default();
         let all = mood.clone();
         tokio::spawn(async move {
-            while let Ok((stream, _)) = listener.accept().await {
+            let mut polite = false;
+            while let Ok((mut stream, _)) = listener.accept().await {
                 if !all.down.load(Ordering::Relaxed) {
                     tokio::spawn(Self::talk(stream, all.clone()));
+                    continue;
+                }
+                // Every second time it reads the question first. Then the line ends without an error and without a word.
+                polite = !polite;
+                if polite {
+                    while stream.read_u8().await.is_ok_and(|byte| byte != 0) {}
                 }
             }
         });

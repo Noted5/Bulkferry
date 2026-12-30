@@ -159,8 +159,14 @@ fn refusal(status: StatusCode, message: &str) -> Answer {
 /// Strangers can send long lists too, and many at once would fill the memory.
 async fn list(mut body: Body) -> Option<Vec<u8>> {
     let short = body.size_hint().upper().is_some_and(|size| size <= SMALL as u64);
-    let _turn = if short { None } else { Some(LONG.acquire().await.ok()?) };
-    timeout(LIST_TIME, collect(&mut body, MAX_LIST)).await.ok()?
+    let turn = if short { None } else { Some(LONG.acquire().await.ok()?) };
+    let list = timeout(LIST_TIME, collect(&mut body, MAX_LIST)).await.ok().flatten();
+    drop(turn);
+    if list.is_none() {
+        // Otherwise the phone never sees why it was refused.
+        drain(&mut body).await;
+    }
+    list
 }
 
 fn random() -> String {
