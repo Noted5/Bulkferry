@@ -6,7 +6,7 @@ import type { Command, Item, MyLink, Offer, Past, Person, Push, Server, Settings
 const all = (on: boolean) => ({ incoming: on, received: on, sent: on, link_ready: on, failed: on, downloaded: on });
 export const settings: Settings = {
   name: "Alex", anonymous: false, welcomed: true, online: true, port: 16979, download_dir: null, sort: "off", kind_folders: {}, existing: "keep_both",
-  speed_limit: null, theme: "light", sound: true, volume: 70, sounds: all(true), notifications: all(true), quiet: true, link_server: "",
+  speed_limit: null, theme: "light", sound: true, volume: 70, sounds: all(true), notifications: all(true), quiet: true, localsend: true, link_server: "",
 };
 export const person = (id: string, name: string, more: Partial<Person> = {}): Person => ({
   id, name, os: "windows", known: true, trusted: false, name_taken: false, picture: null, guest: false, server: null, ...more,
@@ -36,7 +36,7 @@ export type Desk = { commands: () => Promise<Command[]>; push: (push: Push) => P
 export async function open(page: Page, { state, settings: some, show = "Home", picked = [], past = [], answers = {}, problems = {} }: Setup = {}): Promise<Desk> {
   const now: State = {
     version: "0.1.0", settings: { ...settings, ...some }, online: true, problem: null, addresses: ["192.0.2.7"], nearby: [], offers: [], transfers: [], texts: [],
-    devices: [], autostart: true, menu: true, guest: null, check: null, update: "None", servers: [], links: null, ...state,
+    devices: [], autostart: true, menu: true, localsend_problem: null, guest: null, check: null, update: "None", servers: [], links: null, ...state,
   };
   await page.addInitScript(
     ({ now, show, picked, past, answers, problems }) => {

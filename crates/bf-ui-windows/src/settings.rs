@@ -7,7 +7,7 @@ use bf_core::devices::Trust;
 use bf_core::kind::Kind;
 use bf_core::settings::{Events, Existing, Happening, Settings, Shortcut, Sort, Theme};
 use bf_core::text::{count, size};
-use bf_ipc::words::explain;
+use bf_ipc::words::{LOCALSEND, explain};
 use bf_ipc::{Check, Command, Known, Update};
 use windows_reactor::*;
 
@@ -662,6 +662,13 @@ impl Window {
                     "On Windows 11 under \"Show more options\"",
                     state.menu,
                     does(Command::Menu(!state.menu)),
+                )
+                .into(),
+                look.toggle(
+                    "Phones with LocalSend",
+                    state.localsend_problem.as_deref().unwrap_or(LOCALSEND),
+                    state.settings.localsend,
+                    context.message(Message::Set(|settings| settings.localsend ^= true)),
                 )
                 .into(),
             ])

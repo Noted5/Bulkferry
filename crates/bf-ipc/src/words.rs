@@ -4,6 +4,9 @@ use crate::{Life, Link, Medium, MyLink, Person, Server, Speed, Stage, Transfer, 
 use bf_core::history::{Direction, Entry};
 use bf_core::text::{count, until};
 
+/// Under the switch for phones
+pub const LOCALSEND: &str = "They can send files here. Switch it off to use the LocalSend app on this computer";
+
 pub fn system_name(os: &str) -> &str {
     match os {
         "windows" => "Windows PC",

@@ -171,3 +171,17 @@ For somebody without Bulkferry, a device can open one small web page. It is ther
 - The guest sees only the files that were chosen for the page. Files from the guest go through the same offer, the same checks and the same code as those of any other device. Folders in a name are not possible. A guest cannot become a trusted or known device.
 - Content rules allow no code or connections from elsewhere.
 - **The connection is plain HTTP.** Browsers refuse certificates that no authority has signed, and a warning page would teach people to ignore warnings. Somebody who can listen in this network could read the files and the code. The window says so.
+
+## 13. Devices with LocalSend
+
+Bulkferry also speaks the [protocol of LocalSend](https://github.com/localsend/protocol), version 2.2, as a sender and as a receiver. The reasons are in [decision 0026](decisions/0026-localsend.md).
+
+- **Port 53317**, TCP and UDP, only while the device is online and the switch in the settings is on.
+- TLS 1.3 with the same key and certificate as for Bulkferry. LocalSend names a device by the same fingerprint, so section 1 applies to it as well. Plain HTTP is not supported.
+- The announcement to the multicast group `224.0.0.167` has the name and the model "Bulkferry", never the name of the person. Devices with this model are ignored there, because section 2 finds them.
+- Only announcements from an own network get an answer. Nobody appears in the list before the certificate at the announced address has the announced fingerprint.
+- Without a certificate, a sender gets a made-up ID for its address. It can make offers, but cannot become known or trusted.
+- Every accepted file has a random token. It works only together with the certificate that made the offer.
+- A list may have 16 MiB, and a text 64 KiB. The limits for open offers and texts are those of section 4.
+- If a file comes with a SHA-256 hash, it is checked before the file gets its name.
+- A transfer without any data for 2 minutes ends. Files that arrived before stay.

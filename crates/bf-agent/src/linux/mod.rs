@@ -205,6 +205,7 @@ async fn start(data_dir: PathBuf, first: Option<Command>, updated: bool) -> Resu
         data_dir,
         listen: Listen::Everywhere,
         discovery: true,
+        localsend: Some(bf_lan::LOCALSEND_PORT),
     };
     let agent = match crate::start(options, host).await {
         Ok(agent) => agent,

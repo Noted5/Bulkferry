@@ -128,6 +128,7 @@ fn start(data_dir: PathBuf, first: Vec<Command>, news: Option<Note>) -> Result<(
         data_dir,
         listen: Listen::Everywhere,
         discovery: true,
+        localsend: Some(bf_lan::LOCALSEND_PORT),
         updates: update::Updater::new().map(|updater| Arc::new(updater) as _),
     };
     let agent = match runtime.block_on(crate::start(options, host)) {

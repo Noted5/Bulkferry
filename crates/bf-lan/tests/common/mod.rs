@@ -59,6 +59,7 @@ impl Device {
         Target {
             addresses: vec![(HERE, self.node.port()).into()],
             id: Some(self.node.id().to_string()),
+            localsend: false,
         }
     }
 
@@ -232,6 +233,7 @@ impl Wire {
         Target {
             addresses: vec![self.address],
             id: Some(device.node.id().to_string()),
+            localsend: false,
         }
     }
 }

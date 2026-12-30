@@ -2,6 +2,7 @@
 
 mod adapters;
 mod blocks;
+mod body;
 mod check;
 mod control;
 mod data;
@@ -12,6 +13,7 @@ pub mod identity;
 mod incoming;
 mod journal;
 mod limiter;
+mod localsend;
 pub mod message;
 mod node;
 mod outgoing;
@@ -24,6 +26,7 @@ pub use blocks::BLOCK;
 pub use check::Check;
 pub use error::Error;
 pub use guest::{GuestNews, Invitation};
+pub use localsend::PORT as LOCALSEND_PORT;
 pub use message::Reason;
 pub use node::BoxFuture;
 pub use node::{Answer, Config, Event, Listen, Node, Offered, OfferedFile, Peer, Received, Target};

@@ -62,16 +62,19 @@ impl Hello {
 
     /// The name in a form that is safe to show in one line.
     pub fn shown_name(&self) -> String {
-        let name: String = bf_core::filename::local_name(self.name.trim())
-            .chars()
-            .take(MAX_NAME_CHARS)
-            .collect();
-        if self.name.trim().is_empty() {
-            "Unnamed device".into()
-        } else {
-            name
-        }
+        shown_name(&self.name)
     }
+}
+
+pub fn shown_name(name: &str) -> String {
+    let name = name.trim();
+    if name.is_empty() {
+        return "Unnamed device".into();
+    }
+    bf_core::filename::local_name(name)
+        .chars()
+        .take(MAX_NAME_CHARS)
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

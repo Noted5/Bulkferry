@@ -66,6 +66,8 @@ impl Outside {
             picture: None,
             guest: true,
             server: Some(self.near),
+            localsend: false,
+            nameless: true,
             addresses: Vec::new(),
             wake: Vec::new(),
             folder: self.expected.clone(),

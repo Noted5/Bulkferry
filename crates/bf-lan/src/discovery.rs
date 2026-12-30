@@ -94,6 +94,7 @@ impl Search {
                         target: Target {
                             addresses,
                             id: Some(id.clone()),
+                            localsend: false,
                         },
                         id,
                         os,

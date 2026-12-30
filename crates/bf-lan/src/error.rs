@@ -40,7 +40,7 @@ impl fmt::Display for Error {
             // What the system says about it stays in the debug output. It helps nobody here.
             Self::Lost(_) => f.write_str("The connection was lost. Check the network and send again"),
             Self::Unreachable(_) => f.write_str(
-                "The device does not answer. Check that Bulkferry runs there, is online, and that its firewall allows it",
+                "The device does not answer. Check that Bulkferry or LocalSend is open there, and that its firewall allows it",
             ),
             Self::Protocol(why) => write!(f, "The other device sent something unexpected: {why}"),
             Self::Declined(reason) => f.write_str(reason.text()),

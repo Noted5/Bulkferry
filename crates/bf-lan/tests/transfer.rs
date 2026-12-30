@@ -370,6 +370,7 @@ async fn text_and_wrong_targets() {
     let nobody = Target {
         addresses: vec![(HERE, 1).into()],
         id: None,
+        localsend: false,
     };
     assert!(matches!(send(nobody, "x").await, Err(Error::Unreachable(_))));
     let looked = sender.node.look(&receiver.target()).await.unwrap();

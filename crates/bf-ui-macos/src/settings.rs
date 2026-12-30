@@ -7,7 +7,7 @@ use bf_core::devices::Trust;
 use bf_core::kind::Kind;
 use bf_core::settings::{Events, Existing, Happening, Settings, Shortcut, Sort};
 use bf_core::text::{count, size};
-use bf_ipc::words::explain;
+use bf_ipc::words::{LOCALSEND, explain};
 use bf_ipc::{Check, Command, Known, Stage, Update, Way};
 
 const SOURCE: &str = "https://github.com/Noted5/Bulkferry";
@@ -505,6 +505,9 @@ fn general(model: &Model) -> Page {
     let menu = Row::new("Right-click in the Finder", menu)
         .symbol("contextualmenu.and.cursorarrow")
         .wrap();
+    let phones = state.localsend_problem.as_deref().unwrap_or(LOCALSEND);
+    let phones = Row::new("Phones with LocalSend", phones).wrap();
+    let localsend = set(model, |settings| settings.localsend ^= true);
     let mut content = vec![
         Part::Group(vec![
             start.switch(state.autostart, does(Command::Autostart(!state.autostart))),
@@ -513,6 +516,7 @@ fn general(model: &Model) -> Page {
                 "Open the keyboard settings",
                 Message::Browse(SERVICES.into()),
             )),
+            phones.switch(state.settings.localsend, localsend),
         ]),
         Part::Group(vec![update(model)]),
     ];

@@ -631,3 +631,44 @@ async fn a_transfer_can_pause() {
 async fn a_pause_can_be_long() {
     pause_for(Duration::from_secs(75)).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_port_for_phones_can_belong_to_somebody_else() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("alex");
+    Agent::start(home.clone(), "Alex").await.quit().await;
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = taken.local_addr().unwrap().port();
+    let (send, heard) = channel();
+    let with = Options {
+        localsend: Some(port),
+        ..options(&home)
+    };
+    let alex = Agent::with(with, home, send, heard, Arc::default()).await;
+    let mut window = alex.window();
+    let state = window.until(|state| state.localsend_problem.is_some()).clone();
+    assert!(state.online && state.problem.is_none(), "everything else goes on");
+
+    let switch = |on| {
+        let settings = Settings {
+            localsend: on,
+            ..state.settings.clone()
+        };
+        alex.ask(Command::Save(Box::new(settings)))
+    };
+    switch(false).await.unwrap();
+    window.until(|state| state.localsend_problem.is_none());
+    drop(taken);
+    let answers = || std::net::TcpStream::connect(("127.0.0.1", port)).is_ok();
+    assert!(!answers());
+    switch(true).await.unwrap();
+    assert!(
+        answers()
+            && window
+                .until(|state| state.settings.localsend)
+                .localsend_problem
+                .is_none()
+    );
+    alex.ask(Command::Online(false)).await.unwrap();
+    assert!(!answers(), "offline is offline for phones too");
+}

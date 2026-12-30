@@ -24,6 +24,7 @@ export type Settings = {
   sounds: Events;
   notifications: Events;
   quiet: boolean;
+  localsend: boolean;
   link_server: string;
 };
 
@@ -131,6 +132,7 @@ export type State = {
   devices: Known[];
   autostart: boolean;
   menu: boolean;
+  localsend_problem: string | null;
   guest: { address: string; files: number; downloaded: number; busy: boolean; browser: string | null } | null;
   check: { device: string; result: { Ok: Speed } | { Err: string } | null } | null;
   update: Update;

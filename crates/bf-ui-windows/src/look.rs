@@ -605,10 +605,11 @@ impl Look {
                 .vertical_alignment(VerticalAlignment::Center)
                 .children((self.strong(label),))
         } else {
-            lines(self.strong(label), self.small(detail))
+            lines(self.strong(label), self.small(detail).text_wrapping(TextWrapping::Wrap))
+                .margin(Thickness::xy(0.0, 9.0))
         };
         let content = Grid::new()
-            .height(if detail.is_empty() { 48.0 } else { 56.0 })
+            .min_height(if detail.is_empty() { 48.0 } else { 56.0 })
             .margin(Thickness::xy(12.0, 0.0))
             .columns([GridLength::STAR, GridLength::Auto])
             .column_spacing(12.0)

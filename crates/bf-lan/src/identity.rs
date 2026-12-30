@@ -43,13 +43,15 @@ impl Identity {
 }
 
 pub(crate) fn device_id(certificate: &CertificateDer<'_>) -> DeviceId {
-    let digest = rustls::crypto::aws_lc_rs::cipher_suite::TLS13_AES_128_GCM_SHA256
-        .tls13()
-        .expect("a TLS 1.3 suite")
-        .common
-        .hash_provider
-        .hash(certificate);
-    DeviceId(digest.as_ref().try_into().expect("SHA-256 has 32 bytes"))
+    let mut hash = sha256();
+    hash.update(certificate);
+    DeviceId(hash.finish().as_ref().try_into().expect("SHA-256 has 32 bytes"))
+}
+
+/// The one that TLS uses anyway
+pub(crate) fn sha256() -> Box<dyn rustls::crypto::hash::Context> {
+    let suite = rustls::crypto::aws_lc_rs::cipher_suite::TLS13_AES_128_GCM_SHA256;
+    suite.tls13().expect("a TLS 1.3 suite").common.hash_provider.start()
 }
 
 fn create() -> Result<(Vec<u8>, Vec<u8>), rcgen::Error> {

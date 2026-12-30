@@ -9,7 +9,7 @@ use crate::message::{
 };
 use crate::node::{Inner, Peer, Target};
 use crate::tls::Stream;
-use crate::{Error, platform};
+use crate::{Error, localsend, platform};
 use bf_core::devices::DeviceId;
 use bf_core::history::{Direction, Entry};
 use bf_core::sources::Source;
@@ -137,15 +137,20 @@ async fn send_text(
     }
     let started = Instant::now();
     let work = async {
-        let (mut control, peer, _) = node.open_control(target).await?;
-        progress.send_modify(|p| (p.phase, p.peer) = (Phase::Asking, Some(peer.clone())));
-        control.send(Message::Text { body: body.clone() }).await?;
-        match control.receive().await? {
-            Message::Complete { .. } => {}
-            other => return Err(unexpected(other)),
-        }
-        control.close().await;
-        node.remember(&peer);
+        let peer = if target.localsend {
+            localsend::send::text(node, target, body.clone(), progress).await?
+        } else {
+            let (mut control, peer, _) = node.open_control(target).await?;
+            progress.send_modify(|p| (p.phase, p.peer) = (Phase::Asking, Some(peer.clone())));
+            control.send(Message::Text { body: body.clone() }).await?;
+            match control.receive().await? {
+                Message::Complete { .. } => {}
+                other => return Err(unexpected(other)),
+            }
+            control.close().await;
+            node.remember(&peer);
+            peer
+        };
         Ok(Report {
             peer,
             files: 0,
@@ -174,22 +179,22 @@ fn unexpected(message: Message) -> Error {
     }
 }
 
-struct Job {
-    node: Arc<Inner>,
-    target: Target,
-    files: Arc<Files>,
+pub(crate) struct Job {
+    pub node: Arc<Inner>,
+    pub target: Target,
+    pub files: Arc<Files>,
     selected: Vec<PathBuf>,
-    progress: watch::Sender<Progress>,
-    cancel: CancellationToken,
-    held: watch::Receiver<bool>,
+    pub progress: watch::Sender<Progress>,
+    pub cancel: CancellationToken,
+    pub held: watch::Receiver<bool>,
 }
 
 /// The files as they are offered.
-struct Files {
-    sources: Vec<Source>,
-    zip: bool,
-    offered: Vec<File>,
-    current: Arc<AtomicU32>,
+pub(crate) struct Files {
+    pub sources: Vec<Source>,
+    pub zip: bool,
+    pub offered: Vec<File>,
+    pub current: Arc<AtomicU32>,
 }
 
 impl Files {
@@ -199,7 +204,7 @@ impl Files {
 }
 
 /// Removes the note about a running transfer, however it ends.
-struct Running<'a>(&'a Inner, TransferId);
+pub(crate) struct Running<'a>(pub &'a Inner, pub TransferId);
 
 impl Drop for Running<'_> {
     fn drop(&mut self) {
@@ -275,6 +280,13 @@ impl Job {
 
     /// Connects, and connects again after a break, until the transfer ends one way or another.
     async fn run(self) -> Result<Report, Error> {
+        if self.target.localsend {
+            let (peer, result) = localsend::send::run(&self).await;
+            if let Some(peer) = peer {
+                self.write_history(&peer, &result);
+            }
+            return result;
+        }
         let mut state = Attempt {
             peer: None,
             accepted: None,
@@ -379,7 +391,7 @@ impl Job {
     }
 
     /// The same files for the same device always have the same ID. See section 8 of the protocol.
-    fn transfer_id(&self, receiver: DeviceId) -> TransferId {
+    pub(crate) fn transfer_id(&self, receiver: DeviceId) -> TransferId {
         let mut hash = blake3::Hasher::new_derive_key("Bulkferry 2026 LAN transfer ID");
         hash.update(&receiver.0);
         let sources = self.files.sources.iter();
@@ -929,7 +941,7 @@ impl Reader<'_> {
     }
 }
 
-fn unchanged(source: &Source, file: &std::fs::File) -> std::io::Result<()> {
+pub(crate) fn unchanged(source: &Source, file: &std::fs::File) -> std::io::Result<()> {
     let meta = file.metadata()?;
     if meta.len() == source.size && meta.modified().ok().map(bf_core::to_ms) == source.modified {
         return Ok(());

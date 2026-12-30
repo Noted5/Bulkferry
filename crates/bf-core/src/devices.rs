@@ -85,6 +85,9 @@ pub struct Device {
     /// Where it was last, to reach it without a search.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub addresses: Vec<SocketAddr>,
+    /// It has the LocalSend app instead of Bulkferry.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub localsend: bool,
     /// Hardware addresses of its network cards, if it lets this device wake it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub wake: Vec<String>,
@@ -163,6 +166,7 @@ impl Devices {
             last_seen: now,
             folder: None,
             addresses: Vec::new(),
+            localsend: false,
             wake: Vec::new(),
         });
         device.name = name.to_owned();
@@ -206,14 +210,21 @@ impl Devices {
     }
 
     /// Notes how to reach a known device. Most of the time nothing is new and nothing is written.
-    pub fn met(&mut self, id: DeviceId, addresses: &[SocketAddr], wake: &[String]) -> std::io::Result<()> {
+    pub fn met(
+        &mut self,
+        id: DeviceId,
+        addresses: &[SocketAddr],
+        wake: &[String],
+        localsend: bool,
+    ) -> std::io::Result<()> {
         let Some(device) = self.list.get_mut(&id.to_string()) else {
             return Ok(());
         };
-        if device.addresses == addresses && device.wake == wake {
+        if device.addresses == addresses && device.wake == wake && device.localsend == localsend {
             return Ok(());
         }
         (device.addresses, device.wake) = (addresses.to_vec(), wake.to_vec());
+        device.localsend = localsend;
         store::save(&self.path, &self.list)
     }
 

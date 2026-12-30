@@ -16,7 +16,11 @@ use tokio_rustls::{TlsAcceptor, TlsConnector, TlsStream};
 pub type Stream = TlsStream<TcpStream>;
 
 #[derive(Debug)]
-struct AnyDevice(Arc<CryptoProvider>);
+struct AnyDevice {
+    provider: Arc<CryptoProvider>,
+    /// Whether the other side must show a certificate
+    required: bool,
+}
 
 impl AnyDevice {
     fn verify(
@@ -29,7 +33,7 @@ impl AnyDevice {
             message,
             certificate,
             signature,
-            &self.0.signature_verification_algorithms,
+            &self.provider.signature_verification_algorithms,
         )
     }
 }
@@ -69,11 +73,15 @@ impl ServerCertVerifier for AnyDevice {
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.0.signature_verification_algorithms.supported_schemes()
+        self.provider.signature_verification_algorithms.supported_schemes()
     }
 }
 
 impl ClientCertVerifier for AnyDevice {
+    fn client_auth_mandatory(&self) -> bool {
+        self.required
+    }
+
     fn root_hint_subjects(&self) -> &[DistinguishedName] {
         &[]
     }
@@ -106,9 +114,12 @@ impl ClientCertVerifier for AnyDevice {
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.0.signature_verification_algorithms.supported_schemes()
+        self.provider.signature_verification_algorithms.supported_schemes()
     }
 }
+
+/// HTTP, for devices with LocalSend
+const WEB: &[u8] = b"http/1.1";
 
 pub struct Tls {
     acceptor: TlsAcceptor,
@@ -117,8 +128,20 @@ pub struct Tls {
 
 impl Tls {
     pub fn new(identity: &Identity) -> Result<Self, rustls::Error> {
+        Self::with(identity, ALPN, true)
+    }
+
+    /// The same identity for LocalSend. Its older versions do not show a certificate when they send.
+    pub fn web(identity: &Identity) -> Result<Self, rustls::Error> {
+        Self::with(identity, WEB, false)
+    }
+
+    fn with(identity: &Identity, protocol: &[u8], required: bool) -> Result<Self, rustls::Error> {
         let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-        let any = Arc::new(AnyDevice(provider.clone()));
+        let any = Arc::new(AnyDevice {
+            provider: provider.clone(),
+            required,
+        });
         let versions = &[&rustls::version::TLS13];
         let certificate = || vec![identity.certificate.clone()];
 
@@ -126,7 +149,7 @@ impl Tls {
             .with_protocol_versions(versions)?
             .with_client_cert_verifier(any.clone())
             .with_single_cert(certificate(), identity.key.clone_key())?;
-        server.alpn_protocols = vec![ALPN.to_vec()];
+        server.alpn_protocols = vec![protocol.to_vec()];
         server.send_tls13_tickets = 0;
         server.session_storage = Arc::new(rustls::server::NoServerSessionStorage {});
 
@@ -135,7 +158,7 @@ impl Tls {
             .dangerous()
             .with_custom_certificate_verifier(any)
             .with_client_auth_cert(certificate(), identity.key.clone_key())?;
-        client.alpn_protocols = vec![ALPN.to_vec()];
+        client.alpn_protocols = vec![protocol.to_vec()];
         client.resumption = rustls::client::Resumption::disabled();
         client.enable_sni = false;
 
@@ -152,19 +175,38 @@ impl Tls {
     }
 
     pub async fn connect(&self, socket: TcpStream) -> Result<(Stream, DeviceId), Error> {
-        let name = ServerName::try_from("bulkferry").expect("a valid name");
-        let stream = self.connector.connect(name, socket).await.map_err(Error::lost)?;
+        let stream = self.open(socket).await?;
         let id = other_side(stream.get_ref().1)?;
+        Ok((stream, id))
+    }
+
+    /// `None` if the other side has not proven who it is
+    pub async fn accept_web(&self, socket: TcpStream) -> Result<(Stream, Option<DeviceId>), Error> {
+        let stream = self.acceptor.accept(socket).await.map_err(Error::lost)?;
+        let id = certificate(stream.get_ref().1);
         Ok((stream.into(), id))
     }
+
+    pub async fn connect_web(&self, socket: TcpStream) -> Result<(Stream, DeviceId), Error> {
+        let stream = self.open(socket).await?;
+        let id = certificate(stream.get_ref().1).ok_or_else(|| Error::protocol("no certificate"))?;
+        Ok((stream, id))
+    }
+
+    async fn open(&self, socket: TcpStream) -> Result<Stream, Error> {
+        let name = ServerName::try_from("bulkferry").expect("a valid name");
+        let stream = self.connector.connect(name, socket).await.map_err(Error::lost)?;
+        Ok(stream.into())
+    }
+}
+
+fn certificate(connection: &CommonState) -> Option<DeviceId> {
+    connection.peer_certificates()?.first().map(device_id)
 }
 
 fn other_side(connection: &CommonState) -> Result<DeviceId, Error> {
     if connection.alpn_protocol() != Some(ALPN) {
         return Err(Error::protocol("this is not Bulkferry"));
     }
-    match connection.peer_certificates() {
-        Some([certificate, ..]) => Ok(device_id(certificate)),
-        _ => Err(Error::protocol("no certificate")),
-    }
+    certificate(connection).ok_or_else(|| Error::protocol("no certificate"))
 }

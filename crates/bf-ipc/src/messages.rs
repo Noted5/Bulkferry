@@ -205,6 +205,8 @@ pub struct State {
     pub menu: bool,
     /// Why the shortcut for copied files does not work.
     pub shortcut_problem: Option<String>,
+    /// Why phones with LocalSend cannot send here.
+    pub localsend_problem: Option<String>,
     pub guest: Option<Guest>,
     pub check: Option<Check>,
     pub update: Update,

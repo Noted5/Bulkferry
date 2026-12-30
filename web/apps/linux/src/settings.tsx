@@ -327,7 +327,7 @@ const THEMES = [["system", "System"], ["light", "Light"], ["dark", "Dark"]] as c
 
 export function General() {
   const { agent, expanded } = useModel();
-  const { autostart, menu, settings, version, update, addresses, transfers } = agent;
+  const { autostart, menu, settings, version, update, addresses, transfers, localsend_problem } = agent;
   const running = transfers.some((transfer) => !isOver(transfer.stage) && transfer.stage !== "Waiting");
   return (
     <Page
@@ -343,6 +343,7 @@ export function General() {
       <Group>
         <Toggle title="Start with the system" detail="So that others can always reach you" on={autostart} onChange={(on) => now({ Autostart: on })} />
         <Toggle title="Right-click menu" detail="In Files, Dolphin, Nemo and Thunar. Files shows it after you sign in again" on={menu} onChange={(on) => now({ Menu: on })} />
+        <Toggle title="Phones with LocalSend" detail={localsend_problem ?? "They can send files here. Switch it off to use the LocalSend app on this computer"} on={settings.localsend} onChange={(localsend) => change({ localsend })} />
       </Group>
       <Group>
         <Fact

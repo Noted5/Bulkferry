@@ -47,6 +47,8 @@ pub struct Options {
     pub listen: Listen,
     /// Find other devices, and be found.
     pub discovery: bool,
+    /// The port for devices with LocalSend. `None` leaves them out.
+    pub localsend: Option<u16>,
     /// Where new versions come from, if this copy can update itself.
     pub updates: Option<Arc<dyn Updates>>,
 }
@@ -152,6 +154,7 @@ struct Agent<H> {
     guest: Option<(Invitation, Guest)>,
     check: Option<Check>,
     shortcut_problem: Option<String>,
+    localsend_problem: Option<String>,
     update: Update,
     look_at: tokio::time::Instant,
     servers: Vec<Online>,
@@ -217,6 +220,7 @@ pub async fn start(options: Options, host: impl Host) -> Result<Handle, Problem>
         guest: None,
         check: None,
         shortcut_problem: None,
+        localsend_problem: None,
         update: Update::None,
         look_at: tokio::time::Instant::now() + FIRST_LOOK,
         servers: Vec::new(),
@@ -514,6 +518,10 @@ impl<H: Host> Agent<H> {
                     device: device.clone(),
                     result: None,
                 });
+                if target.localsend {
+                    self.check = None;
+                    return Err("This works only between two devices with Bulkferry".into());
+                }
                 let (check, inputs) = (self.node.check(target), self.inputs.clone());
                 tokio::spawn(async move { inputs.send(Input::Checked(device, check.await)) });
             }
@@ -663,6 +671,19 @@ impl<H: Host> Agent<H> {
         } else if let Some(discovery) = &self.discovery {
             discovery.silence();
         }
+        self.go_localsend(online).await;
+    }
+
+    async fn go_localsend(&mut self, online: bool) {
+        let wanted = online && self.settings.localsend;
+        let (listen, port) = match self.options.localsend {
+            Some(port) if wanted => (self.options.listen, port),
+            _ => (Listen::Off, 0),
+        };
+        let started = self.node.localsend(listen, port, self.options.discovery).await;
+        self.localsend_problem = started.err().map(text);
+        // They come back by themselves.
+        self.nearby.retain(|_, near| !near.target.localsend);
     }
 
     /// Before the first screen was seen, nothing may touch the network: Windows would ask about its firewall.
@@ -681,7 +702,9 @@ impl<H: Host> Agent<H> {
 
     /// Searches for devices, but only while a window can show them or files wait for one.
     fn look_around(&mut self) {
-        if self.windows.is_empty() && self.waiting.is_empty() {
+        let wanted = !self.windows.is_empty() || !self.waiting.is_empty();
+        self.node.search(wanted);
+        if !wanted {
             self.search = None;
             return;
         }
@@ -820,10 +843,13 @@ impl<H: Host> Agent<H> {
         let old = std::mem::replace(&mut self.settings, new.clone());
         let network = |settings: &Settings| (settings.online, settings.welcomed, settings.port);
         let changed = network(&old) != network(&new);
+        let localsend = old.localsend != new.localsend;
         self.node.set_settings(new);
         if changed {
             self.go().await;
             self.look_around();
+        } else if localsend {
+            self.go_localsend(self.settings.online && self.settings.welcomed).await;
         }
         self.greet_servers();
         Ok(())
@@ -932,6 +958,7 @@ impl<H: Host> Agent<H> {
         let target = Target {
             addresses: device.addresses,
             id: Some(id.to_string()),
+            localsend: device.localsend,
         };
         Ok((person, target, true))
     }
@@ -1357,6 +1384,8 @@ impl<H: Host> Agent<H> {
                     self.open(Show::Offer(id), Place::Quiet);
                 }
             }
+            Event::Near(peer) => _ = self.met(&peer),
+            Event::Gone(id) => _ = self.nearby.remove(&id.short()),
             Event::OfferGone { transfer } => {
                 let id = transfer.to_string();
                 self.host.withdraw(&id);
@@ -1567,6 +1596,7 @@ impl<H: Host> Agent<H> {
             autostart: self.host.autostart(),
             menu: self.host.menu(),
             shortcut_problem: self.shortcut_problem.clone(),
+            localsend_problem: self.localsend_problem.clone(),
             guest: self.guest.as_ref().map(|(_, guest)| guest.clone()),
             check: self.check.clone(),
             update: self.update.clone(),

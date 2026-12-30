@@ -95,8 +95,8 @@ pub async fn run(options: Options) -> Result<bool, Problem> {
             },
             event = events.recv() => match event {
                 None => return Ok(false),
-                // The command line invites nobody.
-                Some(Event::Guest(_)) => {}
+                // The command line invites nobody, and has nothing to do with LocalSend.
+                Some(Event::Guest(_) | Event::Near(_) | Event::Gone(_)) => {}
                 Some(Event::Offer(offer)) if options.yes => {
                     _ = offer.answer.send(Answer::Accept { files: None, folder: None, replace: false });
                 }

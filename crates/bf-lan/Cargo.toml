@@ -12,7 +12,7 @@ publish.workspace = true
 base64.workspace = true
 blake3.workspace = true
 bf-core.workspace = true
-hyper = { version = "1.13", features = ["http1", "server"] }
+hyper = { version = "1.13", features = ["client", "http1", "server"] }
 hyper-util = { version = "0.1.22", features = ["tokio"] }
 if-addrs = "0.15"
 mdns-sd = { version = "0.23", default-features = false, features = ["async"] }
@@ -20,7 +20,7 @@ rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
 rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs"] }
 serde.workspace = true
 serde_json.workspace = true
-socket2 = "0.6"
+socket2 = { version = "0.6", features = ["all"] }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }
 tokio-util.workspace = true
@@ -41,6 +41,7 @@ xattr = "1.7"
 [dev-dependencies]
 proptest = "1.12"
 tempfile.workspace = true
+tokio = { workspace = true, features = ["process"] }
 
 [lints]
 workspace = true

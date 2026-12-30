@@ -7,7 +7,7 @@ use crate::journal;
 use crate::limiter::Limiter;
 use crate::message::{Accept, Hello, Hex, LARGE, MAX_TEXT, Message, Offer, Reason, SMALL, TransferId};
 use crate::tls::{Stream, Tls};
-use crate::{Check, Error, GuestNews, Invitation, Outgoing, What, adapters, check, data, guest, platform};
+use crate::{Check, Error, GuestNews, Invitation, Outgoing, What, adapters, check, data, guest, localsend, platform};
 use base64::prelude::{BASE64_STANDARD, Engine as _};
 use bf_core::devices::{DeviceId, Devices, Standing, Trust};
 use bf_core::filename::SafePath;
@@ -97,6 +97,10 @@ pub struct Peer {
     pub guest: bool,
     /// Through a server, and whether they are in the same network as the server
     pub server: Option<bool>,
+    /// It has the LocalSend app instead of Bulkferry.
+    pub(crate) localsend: bool,
+    /// Its ID is made up, so nobody can trust or remember it.
+    pub(crate) nameless: bool,
     pub(crate) addresses: Vec<SocketAddr>,
     /// Hardware addresses, if this device may wake it.
     pub(crate) wake: Vec<String>,
@@ -110,6 +114,7 @@ impl Peer {
         Target {
             addresses: self.addresses.clone(),
             id: Some(self.id.to_string()),
+            localsend: self.localsend,
         }
     }
 }
@@ -119,6 +124,8 @@ impl Peer {
 pub struct Target {
     pub addresses: Vec<SocketAddr>,
     pub id: Option<String>,
+    /// It has the LocalSend app instead of Bulkferry.
+    pub localsend: bool,
 }
 
 impl Target {
@@ -141,7 +148,10 @@ impl Target {
                 .map_err(|_| Error::Local(format!("There is no device called {text}")))?
                 .collect()
         };
-        Ok(Self { addresses, id: None })
+        Ok(Self {
+            addresses,
+            ..Self::default()
+        })
     }
 }
 
@@ -262,11 +272,16 @@ pub enum Event {
     },
     /// Something changed for the browser that was invited.
     Guest(GuestNews),
+    /// A device with LocalSend is there, or still there.
+    Near(Peer),
+    /// It does not answer any more.
+    Gone(DeviceId),
 }
 
 pub(crate) struct Inner {
     identity: Identity,
     tls: Tls,
+    pub(crate) localsend: localsend::Shared,
     settings: Mutex<Settings>,
     devices: Mutex<Devices>,
     history: Mutex<History>,
@@ -296,6 +311,8 @@ pub struct Node {
     inner: Arc<Inner>,
     /// Ends the current listener.
     stop: Mutex<CancellationToken>,
+    localsend: Mutex<Option<localsend::Service>>,
+    searching: AtomicBool,
 }
 
 impl Drop for Node {
@@ -318,13 +335,16 @@ impl Node {
         } = config;
         let local = |error: std::io::Error| Error::Local(bf_core::text::reason(&error));
         let identity = Identity::load_or_create(&data_dir).map_err(local)?;
-        let tls = Tls::new(&identity).map_err(|error| Error::Local(error.to_string()))?;
+        let broken = |error: rustls::Error| Error::Local(error.to_string());
+        let tls = Tls::new(&identity).map_err(broken)?;
+        let localsend = localsend::Shared::new(Tls::web(&identity).map_err(broken)?);
         let listener = listen.open(settings.port)?;
         let (events, receiver) = mpsc::unbounded_channel();
         let limiter = Limiter::default();
         limiter.set(settings.speed_limit);
         let inner = Arc::new(Inner {
             tls,
+            localsend,
             identity,
             settings: Mutex::new(settings),
             devices: Mutex::new(Devices::load(data_dir.join("devices.json")).map_err(local)?),
@@ -347,6 +367,8 @@ impl Node {
         let node = Self {
             inner,
             stop: Mutex::default(),
+            localsend: Mutex::default(),
+            searching: AtomicBool::new(false),
         };
         let old = node.inner.clone();
         // Also while offline, or half files of a forgotten transfer would stay for ever.
@@ -368,17 +390,31 @@ impl Node {
         std::mem::take(&mut *self.stop.lock().unwrap()).cancel();
         self.inner.port.store(0, Ordering::Relaxed);
         let port = self.inner.settings.lock().unwrap().port;
-        // The old listener needs a moment to let go of the port.
-        let mut tries = 0;
-        let listener = loop {
-            match listen.open(port) {
-                Err(_) if tries < 20 => tries += 1,
-                result => break result?,
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        };
+        let listener = open_soon(listen, port).await?;
         listener.into_iter().for_each(|listener| self.serve(listener));
         Ok(())
+    }
+
+    /// Lets devices with the LocalSend app send to this one, or stops that. `find` also looks for them.
+    pub async fn localsend(&self, listen: Listen, port: u16, find: bool) -> Result<(), Error> {
+        *self.localsend.lock().unwrap() = None;
+        let listener = open_soon(listen, port).await.map_err(|_| {
+            Error::Local(format!(
+                "Port {port} is in use, probably by the LocalSend app on this computer. Close it and switch this on again"
+            ))
+        })?;
+        let searching = self.searching.load(Ordering::Relaxed);
+        let start = |listener| localsend::Service::start(self.inner.clone(), listener, find, searching);
+        *self.localsend.lock().unwrap() = listener.map(start);
+        Ok(())
+    }
+
+    /// Whether somebody looks at the list of devices. Only then does it matter who comes and goes.
+    pub fn search(&self, on: bool) {
+        self.searching.store(on, Ordering::Relaxed);
+        if let Some(service) = &*self.localsend.lock().unwrap() {
+            service.search(on);
+        }
     }
 
     /// Takes over new settings. A new port counts from the next [`Node::listen`].
@@ -501,6 +537,18 @@ impl Node {
     }
 }
 
+/// The old listener needs a moment to let go of the port.
+async fn open_soon(listen: Listen, port: u16) -> Result<Option<TcpListener>, Error> {
+    let mut tries = 0;
+    loop {
+        match listen.open(port) {
+            Err(_) if tries < 20 => tries += 1,
+            result => return result,
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
 /// Listens at the first address that works. An open IPv6 address also covers IPv4,
 /// so the second one is only needed on systems without IPv6.
 pub(crate) fn bind(addresses: &[IpAddr], port: u16) -> Result<TcpListener, Error> {
@@ -563,9 +611,38 @@ impl<K: std::hash::Hash + Eq + Copy> Drop for Counted<'_, K> {
 
 impl Inner {
     async fn look(self: &Arc<Self>, target: &Target) -> Result<Peer, Error> {
-        let (control, peer, _) = self.open_control(target).await?;
-        control.close().await;
-        Ok(peer)
+        if target.localsend {
+            return localsend::send::register(self, target).await;
+        }
+        let error = match self.open_control(target).await {
+            Ok((control, peer, _)) => {
+                control.close().await;
+                return Ok(peer);
+            }
+            Err(error) => error,
+        };
+        // Somebody typed an address, and it can be that of a phone.
+        if target.id.is_none() && matches!(error, Error::Unreachable(_)) {
+            let mut other = target.clone();
+            other.localsend = true;
+            for address in &mut other.addresses {
+                if address.port() == bf_core::settings::DEFAULT_PORT {
+                    address.set_port(localsend::PORT);
+                }
+            }
+            if let Ok(peer) = localsend::send::register(self, &other).await {
+                return Ok(peer);
+            }
+        }
+        Err(error)
+    }
+
+    pub(crate) fn id(&self) -> DeviceId {
+        self.identity.id
+    }
+
+    pub(crate) fn standing(&self, id: DeviceId, name: &str) -> Standing {
+        self.devices().standing(id, name)
     }
 
     fn devices(&self) -> MutexGuard<'_, Devices> {
@@ -585,7 +662,7 @@ impl Inner {
     }
 
     pub(crate) fn remember(&self, peer: &Peer) {
-        if peer.guest {
+        if peer.nameless {
             return;
         }
         // The list is a convenience here, so a full disk must not stop the transfer.
@@ -596,7 +673,7 @@ impl Inner {
     /// How to reach a known device when it does not show up by itself.
     fn note_place(&self, peer: &Peer) {
         if !peer.addresses.is_empty() {
-            _ = self.devices().met(peer.id, &peer.addresses, &peer.wake);
+            _ = self.devices().met(peer.id, &peer.addresses, &peer.wake, peer.localsend);
         }
     }
 
@@ -734,6 +811,8 @@ impl Inner {
             id,
             guest: false,
             server: None,
+            localsend: false,
+            nameless: false,
             standing: self.devices().standing(id, &name),
             picture: hello.shown_picture().map(Arc::from),
             name,
@@ -866,7 +945,7 @@ impl Inner {
     }
 
     /// Nobody can bury the owner in texts.
-    fn may_send_text(&self, id: DeviceId) -> bool {
+    pub(crate) fn may_send_text(&self, id: DeviceId) -> bool {
         let mut texts = self.texts.lock().unwrap();
         texts.retain(|(_, time)| time.elapsed() < Duration::from_secs(60));
         let same = texts.iter().filter(|(other, _)| *other == id).count();

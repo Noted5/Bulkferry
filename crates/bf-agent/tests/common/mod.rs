@@ -197,6 +197,7 @@ pub fn options(home: &Path) -> Options {
         data_dir: home.into(),
         listen: Listen::Only(IpAddr::V4(Ipv4Addr::LOCALHOST)),
         discovery: false,
+        localsend: None,
         updates: None,
     }
 }

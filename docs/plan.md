@@ -10,6 +10,8 @@ What gets built, in which order, and how we know a step is finished. The full sp
 
 **M5 is built:** the app makes links on a server, uses the home address first, and takes files from the website. It was tested on one PC, also with a rebuilt relay. Its extra features are built too: messages to Discord, Slack, ntfy, Gotify and webhooks (F11), uploads from ShareX (F21), warnings about the server (F51) and the notice about new versions (F52). It was tested with a real relay at Oracle and a real home server: 5 GB arrived unchanged, also with a restart of the relay in the middle. See the [results of M5](m5-results.md).
 
+**M9 has begun.** Phones with LocalSend (F26) are built, but not released. See the [results of M9](m9-results.md).
+
 **M8, the first release, is published,** as BulkShare 1.0.0. See the [results of M8](m8-results.md). More languages (F53) moved to version 1.1.
 
 **M7, the macOS app, is built and tested** on a Mac with Apple silicon, together with Windows and Linux. See the [results of M7](m7-results.md).

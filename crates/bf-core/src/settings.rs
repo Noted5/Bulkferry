@@ -41,6 +41,8 @@ pub struct Settings {
     pub quiet: bool,
     /// Opens the window with what was copied. `None` switches it off.
     pub shortcut: Option<Shortcut>,
+    /// Phones and computers with the LocalSend app can send to this device, and get files from it.
+    pub localsend: bool,
     /// Looks for a new version once a day.
     pub updates: bool,
     /// The ID of this computer on the server that got the last link. The next one goes there too.
@@ -67,6 +69,7 @@ impl Default for Settings {
             notifications: Events::default(),
             quiet: true,
             shortcut: Some(Shortcut::default()),
+            localsend: true,
             updates: true,
             link_server: String::new(),
         }

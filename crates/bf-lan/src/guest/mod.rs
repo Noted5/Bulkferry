@@ -5,10 +5,7 @@
 //! the same checks and the same code as files of any other device. The connection is plain HTTP, because browsers
 //! would refuse a certificate that nobody has signed. See section 12 of `docs/protocol-lan.md`.
 
-mod body;
-
-use crate::blocks::BLOCK;
-use crate::data::Header;
+use crate::body::{Out, SILENCE, collect, drain, store};
 use crate::incoming::{Incoming, random_token};
 use crate::message::{File, Hex, MAX_FILES, Offer, TransferId};
 use crate::node::{Event, Inner, bind};
@@ -17,7 +14,6 @@ use bf_core::devices::{DeviceId, Standing, Trust, to_hex};
 use bf_core::filename::{local_name, wire_name};
 use bf_core::history::{Direction, Entry};
 use bf_core::sources::Source;
-use body::{Out, next};
 use hyper::header::{self, HeaderValue};
 use hyper::{Method, Request, Response, StatusCode, body::Incoming as Body};
 use hyper_util::rt::{TokioIo, TokioTimer};
@@ -29,15 +25,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
-use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
 /// The next one after the port for devices, if it is free.
 const PORT: u16 = bf_core::settings::DEFAULT_PORT + 1;
 const MAX_CONNECTIONS: usize = 32;
 const MAX_LIST: usize = 4 << 20;
-/// A phone that goes to sleep stops sending.
-const SILENCE: Duration = Duration::from_secs(120);
 
 const PAGE: &str = include_str!("page.html");
 const STYLE: &str = include_str!("style.css");
@@ -124,6 +117,8 @@ pub(crate) fn invite(
         picture: None,
         guest: true,
         server: None,
+        localsend: false,
+        nameless: true,
         addresses: Vec::new(),
         wake: Vec::new(),
         folder: None,
@@ -171,10 +166,8 @@ fn plain(status: StatusCode) -> Answer {
     answer
 }
 
-/// A browser misses an answer that comes before it has sent everything, so the rest is read first. Not for long.
 async fn refuse(mut body: Body, status: StatusCode) -> Answer {
-    let rest = async { while let Some(Ok(_)) = next(&mut body).await {} };
-    _ = timeout(Duration::from_secs(2), rest).await;
+    drain(&mut body).await;
     plain(status)
 }
 
@@ -486,13 +479,9 @@ impl Room {
 
     /// The list comes first. Nothing is written before the person here says yes.
     async fn offer(self: &Arc<Self>, mut body: Body) -> Answer {
-        let mut list = Vec::new();
-        while let Ok(Some(Ok(part))) = timeout(SILENCE, next(&mut body)).await {
-            list.extend_from_slice(&part);
-            if list.len() > MAX_LIST {
-                return plain(StatusCode::PAYLOAD_TOO_LARGE);
-            }
-        }
+        let Some(list) = collect(&mut body, MAX_LIST).await else {
+            return plain(StatusCode::PAYLOAD_TOO_LARGE);
+        };
         let Ok(wanted) = serde_json::from_slice::<Vec<Wanted>>(&list) else {
             return plain(StatusCode::BAD_REQUEST);
         };
@@ -622,42 +611,8 @@ impl Room {
         let Some(size) = incoming.offer.files.get(file as usize).and_then(|file| file.size) else {
             return refuse(body, StatusCode::NOT_FOUND).await;
         };
-        let (mut block, mut offset, mut open) = (Vec::with_capacity(BLOCK), 0_u64, true);
-        while open {
-            let mut part = match timeout(SILENCE, next(&mut body)).await {
-                Ok(Some(Ok(part))) => part,
-                Ok(None) => {
-                    open = false;
-                    Default::default()
-                }
-                // The browser can send the same file again.
-                _ => return plain(StatusCode::BAD_REQUEST),
-            };
-            if offset + (block.len() + part.len()) as u64 > size {
-                return refuse(body, StatusCode::PAYLOAD_TOO_LARGE).await;
-            }
-            while !part.is_empty() || (!open && !block.is_empty()) {
-                block.extend_from_slice(&part.split_to(part.len().min(BLOCK - block.len())));
-                if open && block.len() < BLOCK {
-                    break;
-                }
-                let data = std::mem::replace(&mut block, Vec::with_capacity(BLOCK));
-                let header = Header {
-                    file,
-                    offset,
-                    length: data.len() as u32,
-                    hash: blake3::hash(&data).into(),
-                };
-                offset += data.len() as u64;
-                let to = incoming.clone();
-                let stored = tokio::task::spawn_blocking(move || to.store(&header, &data)).await;
-                if !matches!(stored, Ok(Ok(()))) {
-                    return refuse(body, StatusCode::BAD_REQUEST).await;
-                }
-            }
-        }
-        if offset != size {
-            return plain(StatusCode::BAD_REQUEST);
+        if let Err(status) = store(&incoming, file, size, &mut body, None).await {
+            return refuse(body, status).await;
         }
         self.settle(&incoming);
         plain(StatusCode::NO_CONTENT)

@@ -174,6 +174,7 @@ async fn start(data_dir: PathBuf, tell: bool) {
         data_dir,
         listen: Listen::Everywhere,
         discovery: true,
+        localsend: Some(bf_lan::LOCALSEND_PORT),
     };
     if tell {
         notify::show(&crate::release::installed());

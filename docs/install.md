@@ -79,6 +79,18 @@ Received files, and the settings with the list of known devices. To delete the s
 | macOS | `~/Library/Application Support/Bulkferry` |
 | Linux | `~/.local/share/bulkferry` |
 
+## Phones with LocalSend
+
+From version 1.1, phones can send files to Bulkferry and get them from it, with the free app [LocalSend](https://localsend.org) for Android and iPhone. Bulkferry has no phone app of its own.
+
+1. Install LocalSend on the phone, and connect it to the same Wi-Fi.
+2. Open it. The computer appears there under **Send**, and the phone appears in Bulkferry under **Nearby**.
+3. Send in either direction. The other side is asked first.
+
+- Encryption has to stay switched on in the settings of LocalSend. That is the standard.
+- Both programs use the same port. If you want to use the LocalSend app on this computer too, switch off **Phones with LocalSend** in Bulkferry, under **Settings, General**.
+- A phone that sleeps or shows another app may disappear from the list. Open LocalSend again.
+
 ## Nobody shows up under "nearby"
 
 - Both computers have to be in the same network. Guest networks often keep devices apart.

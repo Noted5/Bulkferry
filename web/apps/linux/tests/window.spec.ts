@@ -184,9 +184,10 @@ test("settings are saved at once", async ({ page }) => {
   await button(page, "Dark").click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await page.getByRole("switch", { name: "Right-click menu" }).click();
+  await page.getByRole("switch", { name: "Phones with LocalSend" }).click();
   const commands = await agent.commands();
   const saved = asked(commands, "Save") as State["settings"][];
-  expect(saved.at(-1)).toMatchObject({ speed_limit: 7_500_000, sort: "date", kind_folders: { picture: "/home/alex/Pictures/From others" }, theme: "dark", port: 16979 });
+  expect(saved.at(-1)).toMatchObject({ speed_limit: 7_500_000, sort: "date", kind_folders: { picture: "/home/alex/Pictures/From others" }, theme: "dark", port: 16979, localsend: false });
   expect(asked(commands, "Menu")).toEqual([false]);
 });
 
