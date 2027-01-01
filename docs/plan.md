@@ -10,7 +10,7 @@ What gets built, in which order, and how we know a step is finished. The full sp
 
 **M5 is built:** the app makes links on a server, uses the home address first, and takes files from the website. It was tested on one PC, also with a rebuilt relay. Its extra features are built too: messages to Discord, Slack, ntfy, Gotify and webhooks (F11), uploads from ShareX (F21), warnings about the server (F51) and the notice about new versions (F52). It was tested with a real relay at Oracle and a real home server: 5 GB arrived unchanged, also with a restart of the relay in the middle. See the [results of M5](m5-results.md).
 
-**M9 is version 1.1:** phones with LocalSend (F26), the virus scan (F17), and fixes from a review of everything. The rest of M9 moved to version 1.2, so the fixes do not have to wait. See the [results of M9](m9-results.md).
+**M9 is version 1.1:** phones with LocalSend (F26), the virus scan (F17), and fixes from a review of everything. The rest of M9 moved to later versions, so the fixes do not have to wait. See the [results of M9](m9-results.md).
 
 **M8, the first release, is published,** as BulkShare 1.0.0. See the [results of M8](m8-results.md). More languages (F53) moved to a later version.
 
@@ -69,7 +69,8 @@ What gets built, in which order, and how we know a step is finished. The full sp
 | **M7** | macOS app | Transfers with Windows and Linux work both ways |
 | **M8** | Release 1.0 | A new user installs app and server from the README alone |
 | **M9** | Version 1.1 | F26, F17. F16 is done |
-| **M10** | Version 1.2 | F44, F9, F53, F25, F49, and anything moved here |
+| **M10** | Version 1.2 | F49, F9, F25, and a trial for F44 |
+| **M11** | Version 1.3 | F44, F53, and anything moved here |
 
 M2 and M4 stop twice: once when the core works, and once when their extra features are done.
 
@@ -94,6 +95,41 @@ Every step ends with passing tests on Windows, Linux and macOS.
 
 With the first dependencies, `cargo audit` and `cargo deny` join the checks.
 
+## Versions 1.2 and 1.3 in steps
+
+Steps 1 to 5 are version 1.2, and steps 6 and 7 are version 1.3. The server part is then useful early, and the two largest risks do not hold it up. Every step ends with passing tests, real evidence and a stop.
+
+| # | Step | Size | Proof |
+| --- | --- | --- | --- |
+| 1 | **Repairs.** The time limit of the virus scan in `compose.yml` goes from 10 to 50 minutes. Full tests for the limits of LocalSend lists, email codes and password guesses. Look at all components for new versions and security problems | S | Tests. A file that needs longer than 10 minutes is checked to the end |
+| 2 | **Trial for F44,** without building the feature: size and memory of the app with `iroh`, and how often two computers in different networks find a direct way | S | Numbers, and a decision to build it or not |
+| 3 | **More previews (F49)** | M | Real files of each type on a computer and a phone, also in encrypted links |
+| 4 | **Phone share menu (F9)** | M | Photos and a large video from the share menu of an Android phone become a link |
+| 5 | **Shared rooms (F25).** The rules first, then the code | L | Three people add and load files at the same time, and everybody sees it at once |
+| 6 | **Direct over the internet (F44),** if the trial was good | L | 5 GB between two homes, with a broken connection in between, and nothing passes the relay |
+| 7 | **More languages (F53).** Last, because every other step brings new texts | L | A person who speaks the language has read every text |
+
+### What the steps build on
+
+- **F49 in the browser, not on the server.** The specification wants a separate, limited process for these files. The browser of the visitor is one already, and today the server never opens a picture of a stranger. It should stay like that.
+  - Camera RAW: almost every file has a finished JPEG inside. The page loads only that part.
+  - PSD: the finished picture that Photoshop stores in the file. Without one, there is no preview.
+  - AI: most files are a PDF inside, and are shown as one.
+  - HEIC: only Safari can show it. The free decoders have licences that do not fit, or are large C libraries for strangers' files. Other browsers say why there is no preview.
+- **F9** needs HTTPS and the website installed as an app. Only Chrome and its relatives on Android can do it, not Firefox and not the iPhone, so the hint shows up only there. The website has no manifest yet. A large video goes through a helper in the browser first. The first thing to find out is how large it may be.
+- **F25** reuses links, limits, the virus scan and the live news. Proposed rules: the owner makes a room with a link, a password and an end date. Everybody with the link gives a name, sees everything, and adds files. Everybody can delete only their own files, and the owner can delete all of them. Files count for the storage of the owner. Rooms have no end-to-end encryption at first.
+- **F44** uses `iroh` 1.7. The app asks a relay only to find the other computer. Files go out only when `iroh` reports a direct way, otherwise the app says so and offers a link. The public relays of `iroh` are made for tests, so an own one has to be possible in the settings. On the cloud relay, port 443 is taken by `frp`, so it needs other ports there. The app contacts a relay only after somebody has switched this on, and the README has to say so.
+- **F53** is larger than it looks: about 1,000 texts on the website, and several hundred more in the apps, which have no language file yet. That comes first, and then the languages.
+
+### What the owner decides
+
+| Before step | Question |
+| --- | --- |
+| 4 | Is there an Android phone for the test? |
+| 5 | Are the rules for rooms right? May people without an account add files? |
+| 6 | Is a second network there for the test, such as the hotspot of a phone? |
+| 7 | Which languages, and who reads them? |
+
 ## What M0 changed for later milestones
 
 - **M2:** test a clean Windows without the runtime first. Leave Mica off. Hand over the foreground explicitly. Build the window in the style of [decision 0007](decisions/0007-native-window-in-arc-style.md).
@@ -108,7 +144,7 @@ With the first dependencies, `cargo audit` and `cargo deny` join the checks.
 | `windows-reactor` is a preview and may change | Pin the version. The window only shows state, so replacing it does not touch the engine |
 | SignPath may not sign the identity package | The classic menu entry is the normal state and has to be good enough alone |
 | macOS updates may need paid signing | They work without it, with our own signature. See [decision 0003](decisions/0003-sign-updates-ourselves.md) |
-| 40 extra features are more work than the core | The core of each milestone comes first. Features that threaten it move to M10 |
+| 40 extra features are more work than the core | The core of each milestone comes first. Features that threaten it move to a later version |
 | Oracle may take back the server | Links use an own address, so a new relay needs only a new DNS entry |
 
 ## Folders
