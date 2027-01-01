@@ -4,6 +4,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Security
+
+- **Linux app:** a newer `zbus`, the library for messages between programs. With the old one, the icon in the tray could stop answering when it was clicked in an unlucky moment, until Bulkferry started again ([RUSTSEC-2026-0752](https://rustsec.org/advisories/RUSTSEC-2026-0752)).
+
 ## [1.1.0] - 2026-12-30
 
 Phones with LocalSend, a virus scan for your server, and fixes from a review of the whole code. Update the app on all your computers: two of the fixes protect it from other devices.
