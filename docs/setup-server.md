@@ -229,7 +229,7 @@ Press **Apply**, and wait until the log of ClamAV says `socket found, clamd star
 - **Bridge,** as in the template: leave ClamAV on **Bridge** with its port 3310. The address is that of your Unraid server, such as `192.168.1.10:3310`. Do not open this port to the internet.
 - **A network of your own:** choose the same one for ClamAV, and remove its port. The address is `clamav:3310`, and nobody else reaches it.
 
-Then add a variable to the Bulkferry container, with the key `BULKFERRY_SCANNER` and that address as its value. **Apply** starts Bulkferry again, so do it while nobody is uploading.
+Enter that address in the Bulkferry container as **Virus scanner**, under **Show more settings**. An older installation may not have this field: add a variable with the key `BULKFERRY_SCANNER` instead. **Apply** starts Bulkferry again, so do it while nobody is uploading.
 
 **3. Switch it on.** In Bulkferry, open **Settings, Security** and switch on **Check uploads for viruses**. It shows **On** with the date of the definitions as soon as it reaches ClamAV.
 
