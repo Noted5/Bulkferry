@@ -16,14 +16,15 @@ self.addEventListener("message", (event) => {
 async function find(slug: string, id: string): Promise<{ job: Job; page: Client } | undefined> {
   const pages = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
   const ask = (page: Client) =>
-    new Promise<{ job: Job; page: Client } | undefined>((resolve) => {
+    new Promise<{ job: Job; page: Client }>((resolve, reject) => {
       const { port1, port2 } = new MessageChannel();
-      port1.onmessage = ({ data }) => resolve(data ? { job: data, page } : undefined);
-      setTimeout(resolve, 5000);
+      port1.onmessage = ({ data }) => (data ? resolve({ job: data, page }) : reject());
+      setTimeout(reject, 5000);
       page.postMessage({ ask: id }, [port2]);
     });
+  // A PDF inside the page counts as one too, and a tab that sleeps does not answer. Nobody waits for them.
   const open = pages.filter((page) => new URL(page.url).pathname.split("/")[2] === slug);
-  return (await Promise.all(open.map(ask))).find(Boolean);
+  return Promise.any(open.map(ask)).catch(() => undefined);
 }
 
 self.addEventListener("fetch", (event) => {

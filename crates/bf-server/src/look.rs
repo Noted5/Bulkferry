@@ -44,6 +44,7 @@ pub fn copy(app: &App, from: &str, to: &str) -> std::io::Result<()> {
 async fn own(app: &App, user: &User, id: &str) -> Result<Share> {
     let share = Share::by_id(app, id).await?;
     share.check_owner(user, Scope::Manage)?;
+    share.check_link()?;
     if !share.is_live() || share.offer.is_some() {
         return Err(Fail::conflict("over", "This link is over, so it cannot be changed"));
     }

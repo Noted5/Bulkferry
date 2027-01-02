@@ -423,6 +423,64 @@ async fn letters_wait_for_a_mail_server_that_is_busy() {
 }
 
 #[tokio::test]
+async fn codes_for_an_address_cannot_be_guessed_or_sent_without_end() {
+    let (_root, _, post, server, stranger, admin) = start().await;
+    post.set_up(&server, &admin).await;
+    let invite = admin.post("/api/v1/admin/invites", json!({ "limits": {} })).await.ok();
+    let accept = json!({ "token": invite["token"], "name": "Kim", "password": client::PASSWORD });
+    let kim = stranger.signed_in(&stranger.post("/api/v1/invites/accept", accept).await);
+    let own = "/api/v1/account/mail";
+    let ask = json!({ "address": "me@example.com" });
+    let with = |code: &str| json!({ "address": "me@example.com", "code": code });
+
+    // One letter and nine guesses, and then also the right code comes too late.
+    admin.post(own, ask.clone()).await.ok();
+    let code = post.all()[0].code();
+    assert_eq!(kim.post(own, with(&code)).await.code(), "invalid", "it belongs to Alex");
+    for _ in 0..9 {
+        assert_eq!(admin.post(own, with("aaaaa-aaaaa")).await.code(), "invalid");
+    }
+    for body in [with(&code), ask.clone()] {
+        let answer = admin.post(own, body).await;
+        assert_eq!((answer.status, answer.code().as_str()), (429, "too_many"));
+    }
+    assert_eq!(admin.get("/api/v1/account").await.ok()["mail"], Value::Null);
+    assert_eq!(post.all().len(), 1);
+
+    // Kim always enters the right code, which allows the next guesses, but not more than 20 letters a day.
+    for sent in 2..22 {
+        kim.post(own, ask.clone()).await.ok();
+        let all = post.all();
+        assert_eq!(all.len(), sent);
+        kim.post(own, with(&all[sent - 1].code())).await.ok();
+    }
+    let answer = kim.post(own, ask).await;
+    let wait: u64 = answer.header("retry-after").unwrap().parse().unwrap();
+    assert!(answer.status == 429 && wait > 23 * 60 * 60, "{wait}");
+    let text = answer.json()["error"]["message"].as_str().unwrap().to_owned();
+    assert!(text.contains("Wait 24 hours"), "{text}");
+    assert_eq!(post.all().len(), 21);
+
+    // A code works in the hour when it was made and in the next one, as the letter says.
+    let id: String = sqlx::query_scalar("SELECT id FROM users WHERE name = 'Kim'")
+        .fetch_one(&server.app.db)
+        .await
+        .unwrap();
+    let made = |hours: i64| {
+        let hour = bf_core::now_ms() / (60 * 60_000) - hours;
+        let sign = server
+            .app
+            .key
+            .sign("mail address", &format!("{id} me@example.com {hour}"));
+        let letter = |byte: u8| char::from(b"abcdefghijkmnpqrstuvwxyz23456789"[usize::from(byte) % 32]);
+        sign.bytes().take(10).map(letter).collect::<String>()
+    };
+    assert_eq!(kim.post(own, with(&made(2))).await.code(), "invalid");
+    kim.post(own, with(&made(1))).await.ok();
+    stop(server).await;
+}
+
+#[tokio::test]
 async fn people_hear_about_links_that_end() {
     let (_root, _, post, server, _, admin) = start().await;
     let own = "/api/v1/account/mail";
@@ -478,6 +536,27 @@ async fn people_hear_about_links_that_end() {
     }
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(post.all().len(), 2, "once is enough");
+
+    // At the end of a room, the files of everybody in it are gone.
+    let wish = json!({ "title": "Trip to the sea", "lifetime": 7 * DAY });
+    let room = admin.post("/api/v1/rooms", wish).await.ok();
+    tidy::round(app).await.unwrap();
+    sqlx::query("UPDATE rooms SET expires = ? WHERE id = ?")
+        .bind(bf_core::now_ms() + DAY - 60_000)
+        .bind(room["id"].as_str().unwrap())
+        .execute(&app.db)
+        .await
+        .unwrap();
+    for _ in 0..3 {
+        tidy::round(app).await.unwrap();
+    }
+    let text = post.wait_for(3).await[2].text();
+    assert!(
+        text.contains("Your room \"Trip to the sea\" ends soon") && text.contains("Trip to the sea: until "),
+        "{text}"
+    );
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(post.all().len(), 3, "once is enough");
 
     admin.send("DELETE", own, b"").await.ok();
     assert_eq!(admin.get("/api/v1/account").await.ok()["mail"], Value::Null);

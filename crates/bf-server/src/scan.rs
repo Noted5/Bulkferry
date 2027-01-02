@@ -472,12 +472,13 @@ async fn tell(app: &App, mut shares: Vec<String>) -> Result<()> {
     shares.dedup();
     for id in shares {
         app.hub.changed(&id);
-        let devices: Option<(Option<String>, Option<String>)> =
-            sqlx::query_as("SELECT device_id, deliver FROM shares WHERE id = ?")
+        let others: Option<(Option<String>, Option<String>, Option<String>)> =
+            sqlx::query_as("SELECT device_id, deliver, room_id FROM shares WHERE id = ?")
                 .bind(&id)
                 .fetch_optional(&app.db)
                 .await?;
-        let (device, deliver) = devices.unwrap_or_default();
+        let (device, deliver, room) = others.unwrap_or_default();
+        room.iter().for_each(|room| app.hub.changed(room));
         device
             .iter()
             .chain(&deliver)
@@ -681,6 +682,16 @@ mod tests {
         assert_eq!((version.as_str(), made), ("1.5.5", Some(1_796_113_451_000)));
         assert_eq!(read_version("ClamAV 1.5.5"), Some(("1.5.5".into(), None)));
         assert_eq!(read_version("SSH-2.0"), None);
+    }
+
+    #[test]
+    fn the_server_waits_longer_than_the_scanner_may_take() {
+        let compose = include_str!("../../../docker/compose.yml");
+        let limit = compose.split("MaxScanTime ").nth(1).unwrap().split('"').next().unwrap();
+        let limit = Duration::from_millis(limit.parse().unwrap());
+        assert_eq!(limit, Duration::from_secs(50 * 60));
+        // Sending the file takes a while too.
+        assert!(limit + Duration::from_secs(10 * 60) <= THINKING);
     }
 
     #[test]

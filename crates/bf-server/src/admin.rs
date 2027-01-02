@@ -355,6 +355,7 @@ pub async fn hold_back(
         app.hub.cut(&share.id);
     }
     app.hub.changed(&share.id);
+    crate::rooms::changed(&app, &share);
     app.audit(&admin, &visitor, action, &id, reason.as_deref().unwrap_or_default())
         .await?;
     Ok(Json(json!({ "ok": true })))

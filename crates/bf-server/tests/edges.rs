@@ -270,3 +270,27 @@ async fn a_backup_that_is_switched_off_while_it_runs_stays_off() {
     }
     stop(server).await;
 }
+
+#[tokio::test]
+async fn what_a_phone_shares_never_lands_on_the_server() {
+    let root = tempfile::tempdir().unwrap();
+    let (server, stranger, _) = ready(config(root.path())).await;
+    // Chrome sends the form without a sender. Everywhere else, that is refused.
+    let phone = stranger
+        .with("Origin", "null")
+        .with("Content-Type", "multipart/form-data; boundary=x");
+    let form = b"--x\r\nContent-Disposition: form-data; name=\"files\"; filename=\"a.jpg\"\r\n\r\nphoto\r\n--x--\r\n";
+    let answer = phone.send("POST", "/shared", form).await;
+    assert_eq!((answer.status, answer.header("location")), (303, Some("/?shared")));
+    assert_eq!(phone.send("POST", "/api/v1/shares", form).await.status, 403);
+    assert_eq!(stranger.get("/shared").await.header("location"), Some("/"));
+    assert_eq!(std::fs::read_dir(root.path().join("files")).unwrap().count(), 0);
+
+    let mut settings = (*server.app.settings()).clone();
+    settings.name = "Our \"house\"".into();
+    assert!(server.app.save_settings(settings).await.is_ok());
+    let manifest = stranger.get("/manifest.webmanifest").await;
+    assert_eq!(manifest.header("content-type"), Some("application/manifest+json"));
+    assert_eq!(manifest.json()["name"], "Our \"house\"");
+    stop(server).await;
+}

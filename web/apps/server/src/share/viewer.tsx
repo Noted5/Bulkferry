@@ -7,6 +7,7 @@ import { Icon } from "@/components/arc/lib/icons";
 import { motionTokensV2 as motionTokens } from "@/components/arc/lib/motion-tokens";
 import { bytes, t } from "@/lang";
 import type { Door } from "~/secret/open";
+import { fromAddress, NoPicture, pictureInside } from "./inside";
 import { Save } from "./save";
 import styles from "./viewer.module.css";
 
@@ -97,11 +98,17 @@ export default function Viewer({ door, files, start, onClose }: { door: Door; fi
 }
 
 function Preview({ source, file }: { source: string; file: SharedFile }) {
-  const [failed, setFailed] = useState(false);
-  const fail = () => setFailed(true);
-  if (failed) return <p className={styles.note}>{t("viewer.failed")}</p>;
+  const [failed, setFailed] = useState<Trouble>();
+  const fail = () => setFailed(file.view === "heic" ? "viewer.heic" : "viewer.failed");
+  if (failed) return <p className={styles.note}>{t(failed)}</p>;
   switch (file.view) {
+    case "raw":
+    case "psd":
+      return <Inside source={source} file={file} onFail={setFailed} />;
+    case "ai":
+      return <Illustrator source={source} file={file} onFail={setFailed} />;
     case "image":
+    case "heic":
       return <img className={styles.media} src={source} alt={nameOf(file)} onError={fail} />;
     case "video":
       // Subtitles, if there are any, are inside the file.
@@ -111,17 +118,61 @@ function Preview({ source, file }: { source: string; file: SharedFile }) {
       // oxlint-disable-next-line jsx-a11y/media-has-caption
       return <audio className={styles.audio} src={source} controls preload="metadata" onError={fail} />;
     case "pdf":
-      // Phones show a PDF only on a page of its own.
-      return navigator.pdfViewerEnabled && !matchMedia("(pointer: coarse)").matches ? (
-        <iframe className={styles.paper} src={source} title={nameOf(file)} />
-      ) : (
-        <a className={styles.link} href={source} target="_blank" rel="noreferrer">
-          {t("viewer.open")}
-        </a>
-      );
+      return <Paper source={source} file={file} />;
     default:
       return <Text source={source} size={file.size} onFail={fail} />;
   }
+}
+
+type Trouble = "viewer.failed" | "viewer.heic" | "viewer.empty" | "viewer.large";
+
+const Loading = () => (
+  <p className={styles.note} role="status">
+    {t("common.loading")}
+  </p>
+);
+
+function Paper({ source, file }: { source: string; file: SharedFile }) {
+  // Phones show a PDF only on a page of its own.
+  return navigator.pdfViewerEnabled && !matchMedia("(pointer: coarse)").matches ? (
+    <iframe className={styles.paper} src={source} title={nameOf(file)} />
+  ) : (
+    <a className={styles.link} href={source} target="_blank" rel="noreferrer">
+      {t("viewer.open")}
+    </a>
+  );
+}
+
+/** Loads something out of a file, and stops when nobody looks at it any more. */
+function usePiece<T>(source: string, file: SharedFile, onFail: (trouble: Trouble) => void, work: (read: ReturnType<typeof fromAddress>) => Promise<T>): T | undefined {
+  const [piece, setPiece] = useState<T>();
+  const latest = useRef({ onFail, work });
+  useEffect(() => {
+    const stop = new AbortController();
+    const { onFail, work } = latest.current;
+    work(fromAddress(source, file.size, stop.signal)).then(
+      (found) => stop.signal.aborted || setPiece(() => found),
+      (error) => stop.signal.aborted || onFail(!(error instanceof NoPicture) ? "viewer.failed" : error.why === "large" ? "viewer.large" : "viewer.empty"),
+    );
+    return () => stop.abort();
+  }, [source, file.size]);
+  return piece;
+}
+
+/** The finished picture that cameras and Photoshop put into their files */
+function Inside({ source, file, onFail }: { source: string; file: SharedFile; onFail: (trouble: Trouble) => void }) {
+  const address = usePiece(source, file, onFail, async (read) => URL.createObjectURL(await pictureInside(file.view!, read, file.size)));
+  useEffect(() => () => void (address && URL.revokeObjectURL(address)), [address]);
+  return address ? <img className={styles.media} src={address} alt={nameOf(file)} onError={() => onFail("viewer.failed")} /> : <Loading />;
+}
+
+/** Illustrator puts a PDF into its files, unless somebody switched that off. */
+function Illustrator({ source, file, onFail }: { source: string; file: SharedFile; onFail: (trouble: Trouble) => void }) {
+  const fine = usePiece(source, file, onFail, async (read) => {
+    if (!new TextDecoder("latin1").decode(await read(0, 1024)).includes("%PDF-")) throw new NoPicture();
+    return true;
+  });
+  return fine ? <Paper source={source} file={file} /> : <Loading />;
 }
 
 const START = 200_000;

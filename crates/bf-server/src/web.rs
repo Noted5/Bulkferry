@@ -170,7 +170,9 @@ pub async fn guard(app: S, ConnectInfo(peer): ConnectInfo<SocketAddr>, mut reque
     if app.is_blocked(visitor.ip) {
         return Fail::forbidden("Your address is blocked on this server").into_response();
     }
-    if changes_something(request.method()) && !own_page(request.headers(), &visitor) {
+    // What a phone shares can come without a sender, and this address changes nothing, see `pages::shared`.
+    let harmless = request.uri().path() == "/shared";
+    if changes_something(request.method()) && !harmless && !own_page(request.headers(), &visitor) {
         return Fail::forbidden("Another website sent this request").into_response();
     }
     let place = match app.crowd.enter(crate::limit::who(visitor.ip)) {

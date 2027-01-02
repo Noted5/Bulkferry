@@ -22,6 +22,7 @@ import { leave } from "~/upload/store";
 import styles from "./account.module.css";
 import { ComputersSection } from "./computers";
 import { longEnough, NewPassword } from "./enter";
+import { InstallRow } from "./install";
 import { OwnMail } from "./mail";
 
 type Overview = {
@@ -107,6 +108,7 @@ export function AccountPage() {
             <Row title={t("account.theme")} stack>
               <Theme />
             </Row>
+            <InstallRow />
           </section>
 
           <section className="section" aria-labelledby="security">

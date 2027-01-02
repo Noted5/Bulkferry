@@ -256,6 +256,68 @@ async fn nobody_gets_a_file_before_it_was_checked() {
 }
 
 #[tokio::test]
+async fn files_in_a_room_wait_too() {
+    let (root, clam) = (tempfile::tempdir().unwrap(), Clam::new().await);
+    let (server, stranger, admin) = clam.server(root.path()).await;
+    on(&admin).await;
+    clam.slow(true);
+    let made = admin.post("/api/v1/rooms", json!({ "title": "Trip" })).await.ok();
+    let room = slug(&made);
+    let files: [(&str, &[u8]); 2] = [("tool.exe", BAD), ("notes.txt", b"fine")];
+    let list: Vec<Value> = files
+        .iter()
+        .map(|(path, data)| json!({ "path": path, "size": data.len() }))
+        .collect();
+    let wish = json!({ "files": list, "sender": "Sam" });
+    let share = stranger.post(&format!("/api/v1/rooms/{room}/shares"), wish).await.ok();
+    finish(&stranger.token(&share["upload_token"]), &share, &files).await;
+
+    let path = format!("/api/v1/rooms/{room}");
+    let view = stranger.get(&path).await.ok();
+    assert_eq!(view["files"][0]["scanning"], true, "{view:#}");
+    let id = |n: usize| share["files"][n]["id"].as_str().unwrap();
+    for way in [format!("file/{}", id(1)), "zip".into()] {
+        let answer = stranger.get(&format!("/room/{room}/{way}")).await;
+        assert_eq!((answer.status, answer.code().as_str()), (409, "scanning"), "{way}");
+    }
+    assert_eq!(stranger.get(&format!("/room/{room}/view/{}", id(1))).await.status, 404);
+
+    // Everybody who looks at the room hears of the result.
+    let live = stranger.clone();
+    let events = format!("{path}/events");
+    let live = tokio::spawn(async move { live.get(&events).await });
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    clam.slow(false);
+    until(&stranger, &path, |view| {
+        let waits = |file: &Value| file["scanning"] == true;
+        !view["files"].as_array().unwrap().iter().any(waits)
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let made = format!("/api/v1/rooms/{}", made["id"].as_str().unwrap());
+    let bad = stranger.get(&format!("/room/{room}/file/{}", id(0))).await;
+    assert_eq!((bad.status, bad.code().as_str()), (403, "virus"));
+    assert_eq!(
+        stranger.get(&format!("/room/{room}/file/{}", id(1))).await.body,
+        b"fine"
+    );
+    let zip = stranger.get(&format!("/room/{room}/zip")).await;
+    assert!(zip.status == 200 && !String::from_utf8_lossy(&zip.body).contains("tool.exe"));
+    admin.send("DELETE", &made, b"").await.ok();
+    let live = tokio::time::timeout(Duration::from_secs(20), live)
+        .await
+        .unwrap()
+        .unwrap();
+    let text = String::from_utf8(live.body).unwrap();
+    let rooms: Vec<&str> = text.lines().filter(|line| line.contains("\"title\"")).collect();
+    assert!(
+        rooms[0].contains("\"scanning\":true") && !rooms.last().unwrap().contains("\"scanning\":true"),
+        "{text}"
+    );
+    stop(server).await;
+}
+
+#[tokio::test]
 async fn a_virus_is_held_back_and_can_be_let_go() {
     let (root, clam) = (tempfile::tempdir().unwrap(), Clam::new().await);
     let (server, stranger, admin) = clam.server(root.path()).await;

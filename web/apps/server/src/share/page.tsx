@@ -1,12 +1,11 @@
 import { ArrowRight01Icon, Download04Icon, Notification01Icon } from "@hugeicons/core-free-icons";
-import { type FormEvent, lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useState } from "react";
 import { api, type Closed, explain, get, type OwnLook, type Share, type SharedFile, type State } from "@/api";
 import { Alert } from "@/components/arc/alert/alert";
 import { Button } from "@/components/arc/button/button";
 import { Icon } from "@/components/arc/lib/icons";
 import { PasswordField } from "@/components/arc/password-field/password-field";
 import { Progress } from "@/components/arc/progress/progress";
-import SegmentedControl from "@/components/arc/segmented-control/segmented-control";
 import { Skeleton } from "@/components/arc/skeleton/skeleton";
 import { bytes, count, date, duration, has, t } from "@/lang";
 import { FileList } from "@/parts/file-list";
@@ -14,6 +13,7 @@ import { Backdrop, Brand, Panel, Swap } from "@/parts/panel";
 import { useAction, useAgain } from "@/use";
 import { type Door, downloadSize, type Saving, useOpened, useSavings } from "~/secret/open";
 import { BACK } from "~/state";
+import { Files } from "./files";
 import { useShare } from "./live";
 import styles from "./page.module.css";
 import { useReminder } from "./remind";
@@ -208,21 +208,11 @@ function useItems(files: SharedFile[]) {
   return useMemo(() => files.map((file) => ({ ...file, key: file.id })), [files]);
 }
 
-/** Loaded with the first look at a file, because most visitors only download. */
-const Viewer = lazy(() => import("./viewer"));
-
-const isPicture = (file: SharedFile) => file.view === "image" && !file.held_back && (file.thumb || file.size < 3_000_000);
-
 function Ready({ share, door }: { share: Share; door: Door }) {
-  const items = useItems(share.files);
   const free = share.files.filter((file) => !file.held_back);
   const single = share.files.length === 1 && !share.as_zip;
   const size = useMemo(() => downloadSize(share), [share]);
   const savings = useSavings();
-  const pictures = share.as_zip ? [] : share.files.filter(isPicture);
-  const [gallery, setGallery] = useState(pictures.length > 0 && pictures.length === share.files.length);
-  const [open, setOpen] = useState<string>();
-  const lookable = share.as_zip ? [] : share.files.filter((file) => file.view && !file.held_back);
   return (
     <>
       <header className="lines">
@@ -239,40 +229,15 @@ function Ready({ share, door }: { share: Share; door: Door }) {
         </Alert>
       )}
       <Message text={share.message} />
-      {pictures.length > 0 && pictures.length < share.files.length && (
-        <SegmentedControl
-          fullWidth
-          label={t("share.look")}
-          value={gallery ? "gallery" : "list"}
-          onValueChange={(value) => setGallery(value === "gallery")}
-          options={[
-            { value: "list", label: t("share.list") },
-            { value: "gallery", label: t("share.gallery") },
-          ]}
-        />
-      )}
-      {gallery ? (
-        <ul className={styles.gallery} data-one={pictures.length === 1 || undefined} aria-label={t("share.gallery")}>
-          {pictures.map((file) => (
-            <li key={file.id}>
-              <button type="button" className={styles.picture} aria-label={t("share.preview", { name: file.path })} onClick={() => setOpen(file.id)}>
-                <img src={door.picture(file)} alt="" loading="lazy" decoding="async" />
-              </button>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <FileList
-          items={items}
-          note={(file) => (file.scanning ? t("scan.now") : file.held_back ? t("share.heldBack") : undefined)}
-          look={(file) => (file.view && !file.held_back && !share.as_zip ? () => setOpen(file.id) : undefined)}
-          end={(file, name) =>
-            !share.as_zip && !single && !file.held_back ? (
-              <Save door={door} file={file} className={styles.download} label={t("share.downloadFile", { name })} />
-            ) : null
-          }
-        />
-      )}
+      <Files
+        files={share.files}
+        door={door}
+        closed={share.as_zip}
+        note={(file) => (file.scanning ? t("scan.now") : file.held_back ? t("share.heldBack") : undefined)}
+        end={(file, name) =>
+          !share.as_zip && !single && !file.held_back ? <Save door={door} file={file} className={styles.download} label={t("share.downloadFile", { name })} /> : null
+        }
+      />
       <div className="lines">
         <Button size="lg" disabled={free.length === 0 || share.scanning} onClick={door.saveAll}>
           <Icon icon={Download04Icon} />
@@ -283,11 +248,6 @@ function Ready({ share, door }: { share: Share; door: Door }) {
         {share.encrypted && savings.length === 0 && <p className={`quiet small ${styles.center}`}>{t("secret.visitor")}</p>}
       </div>
       <Savings list={savings} />
-      {open && (
-        <Suspense>
-          <Viewer door={door} files={gallery ? pictures : lookable} start={open} onClose={() => setOpen(undefined)} />
-        </Suspense>
-      )}
     </>
   );
 }

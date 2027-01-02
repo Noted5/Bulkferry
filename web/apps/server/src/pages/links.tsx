@@ -21,6 +21,7 @@ import { CollectionPage, Collections } from "./collections";
 import { LinkPage } from "./link";
 import styles from "./links.module.css";
 import { RequestedPage, Requests } from "./requests";
+import { Rooms } from "./rooms";
 
 export type Listed = {
   id: string;
@@ -57,7 +58,7 @@ export function nameOf(link: Pick<Listed, "id" | "title" | "first" | "files" | "
   return link.files > 1 && !link.first?.includes("/") ? t("links.andMore", { name: first, n: link.files - 1 }) : first;
 }
 
-const VIEWS = ["links", "collections", "requests"] as const;
+const VIEWS = ["links", "collections", "requests", "rooms"] as const;
 
 /** The lists, or one thing out of them */
 export function LinksPage({ path }: { path: string }) {
@@ -86,7 +87,7 @@ export function LinksPage({ path }: { path: string }) {
                 options={VIEWS.map((view) => ({ value: view, label: t(`links.view.${view}`) }))}
               />
             </div>
-            {view === "requests" ? <Requests /> : view === "collections" ? <Collections /> : <List />}
+            {view === "rooms" ? <Rooms /> : view === "requests" ? <Requests /> : view === "collections" ? <Collections /> : <List />}
           </>
         )}
       </Swap>

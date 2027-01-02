@@ -17,6 +17,7 @@ import { LegalPage } from "./pages/legal";
 import { RequestPage } from "./pages/request";
 import { Invite, Reset, SignIn } from "./pages/enter";
 import { LinksPage } from "./pages/links";
+import { RoomPage } from "./pages/room";
 import { SettingsPage } from "./pages/settings";
 import { Setup } from "./pages/setup";
 import { UploadPage, useSheets } from "./pages/upload";
@@ -65,7 +66,7 @@ export function App() {
     if (!who) return;
     const back = sessionStorage.getItem(BACK);
     sessionStorage.removeItem(BACK);
-    if (back && /^\/s\/\w+(#[\w-]*)?$/.test(back)) location.replace(back);
+    if (back && /^\/(s|room)\/\w+(#[\w-]*)?$/.test(back)) location.replace(back);
   }, [who]);
   useEffect(() => forgetAll, [who]);
   const page = usePath();
@@ -123,6 +124,7 @@ function Pages() {
   if (state.setup_needed || (path === "/setup" && state.user?.role === "admin")) return frame("setup", <Setup />);
   if (path.startsWith("/legal/")) return frame(path, <LegalPage which={path.endsWith("privacy") ? "privacy" : "imprint"} />, true);
   if (path.startsWith("/r/")) return frame("request", <RequestPage slug={path.split("/")[2] ?? ""} />);
+  if (path.startsWith("/room/")) return frame("room", <RoomPage slug={path.split("/")[2] ?? ""} />, true);
   if (path === "/invite") return frame("invite", <Invite />);
   if (path === "/reset") return frame("reset", <Reset />);
   const open = state.uploaders === "anyone" && path === "/";

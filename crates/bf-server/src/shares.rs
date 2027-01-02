@@ -8,6 +8,7 @@ use crate::devices::{self, Offer};
 use crate::error::{Fail, Result};
 use crate::limit;
 use crate::log::Category;
+use crate::rooms::{Member, Room};
 use crate::settings::{self, Accent, DAY, LONGEST, Uploaders};
 use crate::storage::{self, At, Home};
 use crate::uploads::PART_UNIT;
@@ -32,7 +33,7 @@ use std::time::Duration;
 
 const MOST_FILES: usize = 20_000;
 /// An upload without a sign of life for this long is shown as interrupted.
-const STALLED_AFTER: i64 = 60_000;
+pub const STALLED_AFTER: i64 = 60_000;
 const SHORTEST: i64 = 60_000;
 /// Longer lists come with the first and the last event only.
 const FILES_IN_EVENTS: usize = 100;
@@ -85,9 +86,19 @@ pub struct Share {
     pub deliver: Option<String>,
     /// Only the link has the key.
     pub encrypted: bool,
+    /// It is no link, but what somebody added to this room.
+    pub room_id: Option<String>,
 }
 
-#[derive(Clone, sqlx::FromRow)]
+/// The columns of a file. Until the scanner has looked at it, nobody gets it.
+pub const FILE: &str = "files.id, files.path, files.size, files.modified, files.crc, files.downloads, files.scan,
+    coalesce(files.scan = 'waiting', 0) AS scanning,
+    CASE WHEN files.scan = 'waiting' THEN 'It is being checked for viruses' ELSE files.quarantine END AS quarantine,
+    files.thumb, files.replaced, files.place, files.folder, files.object,
+    CASE WHEN files.crc IS NOT NULL THEN files.size
+         ELSE coalesce((SELECT sum(size) FROM parts WHERE file_id = files.id), 0) END AS stored";
+
+#[derive(Clone, Default, sqlx::FromRow)]
 pub struct File {
     pub id: String,
     pub path: String,
@@ -127,12 +138,14 @@ impl Share {
         share.ok_or_else(Fail::not_found)
     }
 
-    /// For visitors. A link that is over says so, but nothing about what was in it.
+    /// For visitors. A link that is over says so, but nothing about what was in it. What lies in a room is no link:
+    /// there is only one way in, and it asks for the password of the room.
     pub async fn by_slug(app: &App, slug: &str) -> Result<Self> {
-        let share: Option<Self> = sqlx::query_as("SELECT * FROM shares WHERE slug = ? AND offer IS NULL")
-            .bind(slug)
-            .fetch_optional(&app.db)
-            .await?;
+        let share: Option<Self> =
+            sqlx::query_as("SELECT * FROM shares WHERE slug = ? AND offer IS NULL AND room_id IS NULL")
+                .bind(slug)
+                .fetch_optional(&app.db)
+                .await?;
         let share = share.ok_or_else(|| {
             Fail::new(
                 StatusCode::NOT_FOUND,
@@ -186,12 +199,7 @@ impl Share {
             Which::Old => "replaced IS NOT NULL",
         };
         let sql = format!(
-            "SELECT id, path, size, modified, crc, downloads, scan, coalesce(scan = 'waiting', 0) AS scanning,
-                    CASE WHEN scan = 'waiting' THEN 'It is being checked for viruses' ELSE quarantine END AS quarantine,
-                    thumb, replaced, place, folder, object,
-                    CASE WHEN crc IS NOT NULL THEN size
-                         ELSE coalesce((SELECT sum(size) FROM parts WHERE file_id = files.id), 0) END AS stored
-             FROM files WHERE share_id = ?1 AND (?2 IS NULL OR id = ?2) AND {which} ORDER BY position"
+            "SELECT {FILE} FROM files WHERE share_id = ?1 AND (?2 IS NULL OR id = ?2) AND {which} ORDER BY position"
         );
         Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(&self.id)
@@ -229,6 +237,17 @@ impl Share {
             return Ok(());
         }
         self.check_owner(user.ok_or_else(Fail::sign_in)?, Scope::Upload)
+    }
+
+    /// Files in a room have no password, time or look of their own.
+    pub fn check_link(&self) -> Result<()> {
+        if self.room_id.is_some() {
+            return Err(Fail::conflict(
+                "in_room",
+                "These files belong to a shared room. Change them there",
+            ));
+        }
+        Ok(())
     }
 
     /// Nothing is sent to a computer before somebody there says yes.
@@ -286,6 +305,10 @@ pub struct New {
 }
 
 impl New {
+    pub fn sender(&self) -> &str {
+        &self.sender
+    }
+
     pub fn without_target(self) -> Self {
         Self { device: None, ..self }
     }
@@ -542,23 +565,31 @@ pub async fn create(
         devices::check_target(&app, user.as_ref().ok_or_else(Fail::sign_in)?, device).await?;
     }
     let device = new.device.clone();
-    let answer = reserve(&app, &visitor, user.as_ref(), new, None).await?;
+    let answer = reserve(&app, &visitor, user.as_ref(), new, To::Link).await?;
     if let Some(device) = &device {
         app.devices.tell(device);
     }
     Ok((StatusCode::CREATED, Json(answer)))
 }
 
-/// Who may upload was decided before. With a `request`, a stranger sends files to its owner.
-pub async fn reserve(
-    app: &App,
-    visitor: &Visitor,
-    owner: Option<&User>,
-    new: New,
-    request: Option<&crate::requests::Request>,
-) -> Result<Value> {
+/// Where new files go. With a request or a room, somebody else sends them to its owner.
+pub enum To<'a> {
+    /// Or to a computer
+    Link,
+    Request(&'a crate::requests::Request),
+    Room(&'a Room, &'a Member),
+}
+
+/// Who may upload was decided before.
+pub async fn reserve(app: &App, visitor: &Visitor, owner: Option<&User>, new: New, to: To<'_>) -> Result<Value> {
+    let (request, room) = match &to {
+        To::Link => (None, None),
+        To::Request(request) => (Some(*request), None),
+        To::Room(room, member) => (None, Some((*room, *member))),
+    };
     let named = web::line(&new.sender, 60);
     let sender = match owner {
+        _ if room.is_some() => room.map(|(_, member)| member.name.clone()).unwrap_or_default(),
         // Somebody decides by this name whether to accept, so nobody can choose another one.
         Some(user) if new.device.is_some() => user.name.clone(),
         _ if new.anonymous => "Anonymous".into(),
@@ -566,12 +597,12 @@ pub async fn reserve(
         Some(user) if request.is_none() => user.name.clone(),
         _ => "Anonymous".into(),
     };
-    if sender == "Anonymous" && !app.settings().anonymous {
+    if sender == "Anonymous" && room.is_none() && !app.settings().anonymous {
         let message = "This server does not allow anonymous uploads. Add your name";
         return Err(Fail::forbidden(message));
     }
     if let Some(sealed) = &new.sealed {
-        if new.device.is_some() || request.is_some() {
+        if new.device.is_some() || request.is_some() || room.is_some() {
             return Err(Fail::invalid("Only a link can be encrypted"));
         }
         let paths: Vec<&str> = new.files.iter().map(|file| file.path.as_str()).collect();
@@ -584,7 +615,7 @@ pub async fn reserve(
         files.iter_mut().for_each(|file| file.home.goal = None);
     }
     check_size(app, owner, request.and_then(|r| r.max_size), size)?;
-    let is_link = request.is_none() && new.device.is_none();
+    let is_link = request.is_none() && room.is_none() && new.device.is_none();
     let audience = if is_link { new.audience } else { Audience::Anyone };
     if audience != Audience::Anyone && owner.is_none() {
         return Err(Fail::sign_in());
@@ -593,6 +624,8 @@ pub async fn reserve(
     let opens = visit::opening(app, owner, new.opens.filter(|_| is_link))?;
     let (title, lifetime, password) = match request {
         Some(request) => (request.title.clone(), request.keep, None),
+        // They end together with the room.
+        None if room.is_some() => (String::new(), None, None),
         // Long enough for a computer that loses its connection
         None if new.device.is_some() => (String::new(), Some(DAY), None),
         None => {
@@ -615,13 +648,17 @@ pub async fn reserve(
     if let Some(request) = request {
         request.check_open(app).await?;
     }
+    if let Some((room, _)) = room {
+        room.check_room(app, owner, files.len(), size).await?;
+    }
     let owner = owner.map(|u| u.id.as_str());
     let (id, slug, token, now) = (crypt::id(), crypt::id(), crypt::token("bsu_"), now_ms());
     let mut tx = db::write(&app.db).await?;
     sqlx::query(
         "INSERT INTO shares (id, slug, owner, status, title, message, sender, password, as_zip, card, size, upload_token,
-                             created, active, lifetime, request_id, device_id, offer, near, opens, audience, deliver, encrypted)
-         VALUES (?, ?, ?, 'uploading', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                             created, active, lifetime, request_id, device_id, offer, near, opens, audience, deliver, encrypted,
+                             room_id, member_id, member)
+         VALUES (?, ?, ?, 'uploading', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(&slug)
@@ -630,8 +667,8 @@ pub async fn reserve(
     .bind(message(&new.message))
     .bind(sender)
     .bind(password)
-    .bind(new.as_zip && request.is_none())
-    .bind(new.card && request.is_none())
+    .bind(new.as_zip && request.is_none() && room.is_none())
+    .bind(new.card && request.is_none() && room.is_none())
     .bind(size)
     .bind(crypt::fingerprint(&token))
     .bind(now)
@@ -645,6 +682,9 @@ pub async fn reserve(
     .bind(audience)
     .bind(request.and_then(|r| r.device_id.as_ref()))
     .bind(new.sealed.is_some())
+    .bind(room.map(|(room, _)| &room.id))
+    .bind(room.and_then(|(_, member)| member.user.as_ref()))
+    .bind(room.and_then(|(_, member)| member.key.as_ref()))
     .execute(&mut *tx)
     .await?;
     visit::set_guests(&mut tx, &id, &guests).await?;
@@ -662,6 +702,8 @@ pub async fn reserve(
     }
     let what = if request.is_some() {
         "Somebody is sending files"
+    } else if room.is_some() {
+        "Somebody is adding files to a room"
     } else if new.device.is_some() {
         "Files were offered to a computer"
     } else {
@@ -915,8 +957,12 @@ pub async fn details(app: &App, visitor: &Visitor, share: &Share) -> Result<Valu
     view["card"] = share.card.into();
     view["purge"] = share.purge.into();
     view["received_files"] = share.request_id.is_some().into();
+    view["in_room"] = share.room_id.is_some().into();
     view["audience"] = json!(share.audience);
     view["guests"] = visit::guest_names(app, &share.id).await?.into();
+    if share.room_id.is_some() {
+        view.as_object_mut().map(|view| view.remove("url"));
+    }
     if let Some(offer) = share.offer {
         view["offer"] = json!(offer);
         view.as_object_mut().map(|view| view.remove("url"));
@@ -963,7 +1009,8 @@ pub async fn show_own(
 /// Whoever sent files to a request learns nothing about the link that the owner got.
 async fn answer(app: &App, visitor: &Visitor, user: Option<&User>, share: &Share) -> Result<Json<Value>> {
     let mut view = details(app, visitor, share).await?;
-    if share.request_id.is_some() && user.is_none_or(|user| share.check_owner(user, Scope::Read).is_err()) {
+    let of_others = share.request_id.is_some() || share.room_id.is_some();
+    if of_others && user.is_none_or(|user| share.check_owner(user, Scope::Read).is_err()) {
         for secret in [
             "url",
             "downloads",
@@ -1057,7 +1104,7 @@ pub async fn list(app: S, user: User, visitor: Visitor, Query(search): Query<Sea
                 (SELECT path FROM files WHERE share_id = s.id AND replaced IS NULL ORDER BY position LIMIT 1) AS first,
                 CASE s.status WHEN 'uploading' THEN (SELECT coalesce(sum(p.size), 0) FROM parts p JOIN files f ON f.id = p.file_id WHERE f.share_id = s.id) ELSE s.size END AS stored
          FROM shares s LEFT JOIN users u ON u.id = s.owner
-         WHERE (?1 OR s.owner = ?2) AND s.deleted IS NULL AND s.offer IS NULL AND (s.status <> 'revoked' OR s.purge IS NOT NULL) AND s.created < ?3
+         WHERE (?1 OR s.owner = ?2) AND s.deleted IS NULL AND s.offer IS NULL AND s.room_id IS NULL AND (s.status <> 'revoked' OR s.purge IS NOT NULL) AND s.created < ?3
            AND (?4 = '[]' OR EXISTS (SELECT 1 FROM json_each(?4) WHERE instr(lower(s.title), value) OR instr(s.slug, value)
                 OR EXISTS (SELECT 1 FROM files WHERE share_id = s.id AND instr(lower(path), value))))
            AND (?5 IS NULL OR s.request_id = ?5) AND (?6 IS NULL OR s.owner = ?6) {only}
@@ -1124,6 +1171,7 @@ pub async fn change(
 ) -> Result<Json<Value>> {
     let share = Share::by_id(&app, &id).await?;
     share.check_owner(&user, Scope::Manage)?;
+    share.check_link()?;
     if change.title.is_some() || change.message.is_some() {
         share.check_readable()?;
     }
@@ -1324,6 +1372,7 @@ async fn end(
         share.check_owner(user.ok_or_else(Fail::sign_in)?, Scope::Manage)?;
     }
     let now = now_ms();
+    let at_once = at_once || share.room_id.is_some();
     let purge = (share.status == Status::Ready && share.offer.is_none() && !at_once).then_some(now + UNDO_FOR);
     let done = sqlx::query(
         "UPDATE shares SET status = 'revoked', ended = coalesce(ended, ?1), purge = ?2 WHERE id = ?3 AND deleted IS NULL
@@ -1338,6 +1387,7 @@ async fn end(
     if done.rows_affected() == 1 {
         app.hub.end(id);
         app.tidy.notify_one();
+        crate::rooms::changed(app, &share);
         if let Some(device) = &share.device_id {
             app.devices.tell(device);
         }
@@ -1431,6 +1481,7 @@ pub async fn conclude(app: &App, share: &Share, files: &[File], visitor: &Visito
     app.work.notify_waiters();
     app.scanner.wake.notify_one();
     app.hub.changed(&share.id);
+    crate::rooms::changed(app, share);
     if let Some(device) = share.device_id.as_ref().or(share.deliver.as_ref()) {
         app.devices.tell(device);
     }
@@ -1446,7 +1497,10 @@ pub async fn conclude(app: &App, share: &Share, files: &[File], visitor: &Visito
             .await?;
         let owner = owner.unwrap_or_else(|| "Somebody without an account".into());
         let what = format!("{}, {}", count(files.len(), "file"), bytes(size));
-        if share.request_id.is_some() {
+        if share.room_id.is_some() {
+            let text = format!("{what} were added to a room of {owner}.");
+            app.tell(Event::Received, "New files in a shared room", &text).await;
+        } else if share.request_id.is_some() {
             app.tell(
                 Event::Received,
                 "New files have arrived",

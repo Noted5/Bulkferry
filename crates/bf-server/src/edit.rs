@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 async fn live(app: &App, user: &User, id: &str) -> Result<Share> {
     let share = Share::by_id(app, id).await?;
     share.check_owner(user, Scope::Manage)?;
+    share.check_link()?;
     let ready = share.status == Status::Ready && share.offer.is_none();
     if !ready || share.expires.is_some_and(|end| end <= now_ms()) {
         return Err(Fail::conflict("over", "This works only with a link that is ready"));

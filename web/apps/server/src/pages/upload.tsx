@@ -22,12 +22,15 @@ import { Qr } from "@/parts/qr";
 import { Sheet } from "@/parts/sheet";
 import { useAction, useMedia } from "@/use";
 import { AccessFields, aboutAccess, isComplete, OPEN } from "~/access";
+import { type Incoming, useIncoming } from "~/incoming/incoming";
+import { release } from "~/incoming/shelf";
 import { Lifetime, Row, smallest } from "~/parts";
 import { canEncrypt } from "~/secret/format";
 import { useServer } from "~/state";
 import { add, fromDrop, fromInput, type Picked } from "~/upload/files";
 import { begin, cancel, clear, discard, goOn, missing, openFiles, sendToComputer, type Unfinished, unfinished, type Upload, useUpload } from "~/upload/store";
 import { option, takers, useComputers } from "./computers";
+import { InstallHint } from "./install";
 import { MailLink } from "./mail";
 import styles from "./upload.module.css";
 
@@ -59,11 +62,21 @@ export function useSheets() {
 export function UploadPage() {
   const upload = useUpload();
   const files = usePicked();
-  const face = upload && upload.kind !== "request" ? (upload.phase === "done" || upload.phase === "failed" ? upload.phase : "running") : files.length ? "chosen" : "empty";
+  const [incoming, seen] = useIncoming((files) => setPicked(add(picked, fromInput(files))));
+  const taking = incoming?.phase === "taking" ? incoming : undefined;
+  const over = upload?.phase === "done" || upload?.phase === "failed" ? upload.phase : undefined;
+  // One that goes into a room is shown there. As long as it runs, a new one here would stop it.
+  const face = upload && upload.kind !== "request" && !(upload.kind === "room" && over) ? (over ?? "running") : taking ? "taking" : files.length ? "chosen" : "empty";
+  const sent = upload?.phase === "done" && files.length === 0;
+  useEffect(() => {
+    // The copies from the share menu only take room now.
+    if (sent) release().catch(() => {});
+  }, [sent]);
   return (
     <div className={styles.flush}>
       <Swap id={face}>
-        {face === "empty" && <Empty />}
+        {face === "empty" && <Empty problem={incoming?.phase === "failed" ? incoming.why : undefined} onChoose={seen} />}
+        {taking && face === "taking" && <Taking incoming={taking} />}
         {face === "chosen" && <Chosen files={files} />}
         {upload && face === "running" && <Running upload={upload} />}
         {upload && face === "done" && <Done upload={upload} />}
@@ -164,14 +177,35 @@ export function useDrop(onFiles: (files: { path: string; file: File }[]) => void
   return over;
 }
 
-function Empty() {
+/** Files from the share menu of the phone are on their way into this page. */
+function Taking({ incoming }: { incoming: Extract<Incoming, { phase: "taking" }> }) {
+  return (
+    <>
+      <h1>{t("incoming.title")}</h1>
+      <p className="quiet numbers" role="status">
+        {incoming.files ? t("upload.total", { files: count("files", incoming.files), size: bytes(incoming.size) }) : t("common.loading")}
+      </p>
+      <p className="quiet small">{t("incoming.hint")}</p>
+    </>
+  );
+}
+
+function Empty({ problem, onChoose }: { problem?: "room" | "broken" | "lost"; onChoose: () => void }) {
   const { state } = useServer();
   const most = smallest(state.max_share_size, state.user?.limits.share_limit);
   return (
     <>
       <h1>{t("upload.title")}</h1>
-      <DropArea most={most} onFiles={(files) => setPicked(add([], files))} />
+      {problem && <Alert tone="warning" title={t(`incoming.${problem}`)} />}
+      <DropArea
+        most={most}
+        onFiles={(files) => {
+          onChoose();
+          setPicked(add([], files));
+        }}
+      />
       <UnfinishedUploads />
+      <InstallHint />
     </>
   );
 }
@@ -230,13 +264,15 @@ export function PickedList({ files, onChange }: { files: Picked[]; onChange: (fi
   );
 }
 
-export function UnfinishedUploads() {
+/** `only`: what a room is waiting for. Without it, everything that does not belong to a room */
+export function UnfinishedUploads({ only }: { only?: string[] }) {
   const [open, setOpen] = useState<Unfinished[]>([]);
   const load = () => {
     unfinished().then(setOpen);
   };
   useEffect(load, []);
-  return open.map((one) => <UnfinishedUpload key={one.id} one={one} onGone={load} />);
+  const shown = open.filter((one) => (only ? only.includes(one.id) : !one.share.in_room));
+  return shown.map((one) => <UnfinishedUpload key={one.id} one={one} onGone={load} />);
 }
 
 function UnfinishedUpload({ one, onGone }: { one: Unfinished; onGone: () => void }) {
@@ -487,9 +523,9 @@ function Running({ upload }: { upload: Upload }) {
     <>
       <header className="lines">
         <h1>{t("upload.running", { files: count("files", upload.files) })}</h1>
-        <p className="quiet">{t("upload.runningHint")}</p>
+        <p className="quiet">{t(upload.kind === "room" ? "upload.runningRoom" : "upload.runningHint")}</p>
       </header>
-      <LinkBox url={upload.url} mail={upload.encrypted ? undefined : upload.id} />
+      {upload.kind !== "room" && <LinkBox url={upload.url} mail={upload.encrypted ? undefined : upload.id} />}
       <Sending upload={upload} />
     </>
   );

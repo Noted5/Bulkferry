@@ -23,6 +23,7 @@ mod mover;
 mod pages;
 mod passkeys;
 mod requests;
+mod rooms;
 mod s3;
 mod scan;
 mod sealed;
@@ -44,7 +45,7 @@ mod zip;
 
 pub use app::App;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, State};
-use axum::routing::{delete, get, patch, post, put};
+use axum::routing::{any, delete, get, patch, post, put};
 use axum::{Extension, Json, Router, middleware};
 pub use config::Config;
 use error::Fail;
@@ -164,6 +165,18 @@ fn router(app: Arc<App>) -> Router {
             "/requests/{id}/shares",
             post(requests::send).layer(DefaultBodyLimit::max(16 << 20)),
         )
+        .route("/rooms", get(rooms::list).post(rooms::create))
+        .route(
+            "/rooms/{id}",
+            get(rooms::show).patch(rooms::change).delete(rooms::close),
+        )
+        .route("/rooms/{id}/unlock", post(rooms::unlock))
+        .route("/rooms/{id}/events", get(rooms::events))
+        .route(
+            "/rooms/{id}/shares",
+            post(rooms::add).layer(DefaultBodyLimit::max(16 << 20)),
+        )
+        .route("/rooms/{id}/files/{file}", delete(rooms::remove_file))
         .route("/files", post(simple::upload))
         .route("/uploads/{file}", get(uploads::stored))
         .route("/uploads/{file}/same", post(twins::same))
@@ -234,6 +247,13 @@ fn router(app: Arc<App>) -> Router {
         .route("/s/{slug}", get(pages::share))
         .route("/c/{slug}", get(pages::collection))
         .route("/r/{slug}", get(pages::request))
+        .route("/room/{slug}", get(pages::room))
+        .route("/room/{slug}/file/{id}", get(downloads::room_file))
+        .route("/room/{slug}/view/{id}", get(downloads::room_view))
+        .route("/room/{slug}/thumb/{id}", get(downloads::room_thumb))
+        .route("/room/{slug}/zip", get(downloads::room_all))
+        .route("/manifest.webmanifest", get(pages::manifest))
+        .route("/shared", any(pages::shared))
         .fallback(pages::other)
         .layer(middleware::from_fn_with_state(app.clone(), web::guard))
         .with_state(app)

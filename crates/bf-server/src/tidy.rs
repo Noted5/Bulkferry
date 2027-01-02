@@ -39,6 +39,7 @@ pub async fn run(app: &App) {
 
 pub async fn round(app: &App) -> Result<()> {
     let now = now_ms();
+    crate::rooms::tidy(app, now).await?;
     let expired: Vec<String> = sqlx::query_scalar(
         "UPDATE shares SET status = 'expired', ended = ?1 WHERE status = 'ready' AND expires <= ?1 RETURNING id",
     )

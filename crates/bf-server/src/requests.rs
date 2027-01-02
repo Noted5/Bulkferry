@@ -310,6 +310,6 @@ pub async fn send(
     let In(new) = In::<New>::from_request(asked, &app).await?;
     // Strangers cannot choose a computer.
     let new = new.without_target();
-    let answer = shares::reserve(&app, &visitor, Some(&owner), new, Some(&request)).await?;
+    let answer = shares::reserve(&app, &visitor, Some(&owner), new, shares::To::Request(&request)).await?;
     Ok((StatusCode::CREATED, Json(answer)))
 }

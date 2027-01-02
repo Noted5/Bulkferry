@@ -61,7 +61,7 @@ services:
         printf '%s\n' "Foreground yes" "TCPSocket 3310" "TCPAddr 0.0.0.0" "EnableShutdownCommand no" \
           "DatabaseDirectory /var/lib/clamav" "TemporaryDirectory /var/lib/clamav/tmp" \
           "ConcurrentDatabaseReload no" "MaxThreads 4" "StreamMaxLength 2000M" "MaxFileSize 2000M" \
-          "MaxScanSize 2000M" "MaxScanTime 600000" "AlertExceedsMax yes" > /tmp/clamd.conf
+          "MaxScanSize 2000M" "MaxScanTime 3000000" "AlertExceedsMax yes" > /tmp/clamd.conf
         trap 'kill $$scanner 2>/dev/null; exit 0' TERM INT
         while true; do
           if [ ! -e /scanner/on ]; then say off; sleep 3; continue; fi

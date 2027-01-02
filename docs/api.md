@@ -66,6 +66,14 @@ A link that is over answers 410 with the code `expired`, `revoked`, `failed` or 
 
 `POST /requests` makes a link where others send files. They use `POST /requests/{last part of the link}/shares` instead of `POST /shares`, and get an upload token but no link. What they send appears in `GET /shares` of the owner with `received_files`.
 
+## Shared rooms
+
+In a room, several people add files, and everybody sees and loads all of them. `POST /rooms` makes one. All calls below `/rooms/{id}` use the last part of its link, and only `PATCH` and `DELETE` use the `id` of the room.
+
+- `POST /rooms/{id}/shares` reserves an upload, like `POST /shares`. Without an account, it needs a name in `sender`, and sets a cookie. Whoever sends this cookie again can delete these files with `DELETE /rooms/{id}/files/{file}`. Send the parts and call `complete` as usual. The files appear for everybody when all of them are there.
+- `GET /rooms/{id}` shows what is in it, and `GET /rooms/{id}/events` every change. The files are at `/room/{id}/file/{file}`, and all of them at `/room/{id}/zip`.
+- An upload into a room is a share without a link of its own. Calls that need one, such as `look` or `PATCH`, answer `in_room`.
+
 ## Computers
 
 **Encrypted links:** `POST /shares` with `sealed` makes a link that the server cannot read. The files are then called `1`, `2`, `3`, and `title` and `message` stay empty. [Encrypted links](encrypted-links.md) describes the format. Downloads with `?quiet=true` are not counted, for the second and later files of a zip.
@@ -92,7 +100,7 @@ A link that is over answers 410 with the code `expired`, `revoked`, `failed` or 
 ## Previews
 
 - `PUT /uploads/{file}/thumb` takes a small picture that the sender made. The server never opens pictures itself.
-- `GET /s/{…}/view/{id}` shows a file in the page. `view` in the list of files says how: `image`, `video`, `audio`, `pdf` or `text`. HTML and SVG come as plain text.
+- `GET /s/{…}/view/{id}` shows a file in the page. `view` in the list of files says how: `image`, `heic`, `video`, `audio`, `pdf`, `ai` or `text`. HTML and SVG come as plain text. `raw` and `psd` are files of cameras and Photoshop: the page reads the finished picture out of them, and the server hands them out as they are.
 
 ## Messages to a program of your own
 

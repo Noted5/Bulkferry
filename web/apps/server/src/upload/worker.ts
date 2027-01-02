@@ -2,6 +2,8 @@
 // Sends the files of one upload. It runs beside the page, so hashing never makes the page stutter.
 import { createBLAKE3 } from "hash-wasm";
 import { fileKey, INSIDE, PIECE as SEALED, sealedSize, sealPiece } from "~/secret/format";
+import { fromFile, pictureInside } from "~/share/inside";
+import { viewerOf } from "~/share/kinds";
 
 /** `n` is the number of a file in an encrypted link, and `secret` what encrypts it. */
 export type Start = { share: string; token: string; files: { id: string; file: File; n?: number; known?: boolean }[]; resume: boolean; secret?: string };
@@ -238,7 +240,7 @@ async function lane(number: number, queue: AsyncGenerator<Part>) {
   }
 }
 
-const PICTURE = /\.(jpe?g|png|webp|gif|avif|bmp)$/i;
+const PICTURE = /\.(jpe?g|png|webp|gif|avif|bmp|hei[cf])$/i;
 const PREVIEW = 640;
 
 /**
@@ -248,9 +250,10 @@ const PREVIEW = 640;
 async function thumbs(files: Start["files"]) {
   if (typeof OffscreenCanvas === "undefined") return;
   for (const { id, file } of files) {
-    if (!PICTURE.test(file.name) || file.size > 60 * MIB) continue;
+    const inside = ["raw", "psd"].find((kind) => kind === viewerOf(file.name)?.[0]);
+    if (!inside && (!PICTURE.test(file.name) || file.size > 60 * MIB)) continue;
     try {
-      const picture = await createImageBitmap(file);
+      const picture = await createImageBitmap(inside ? await pictureInside(inside, fromFile(file), file.size) : file);
       const scale = Math.min(1, PREVIEW / Math.max(picture.width, picture.height));
       const canvas = new OffscreenCanvas(Math.max(1, Math.round(picture.width * scale)), Math.max(1, Math.round(picture.height * scale)));
       const context = canvas.getContext("2d");

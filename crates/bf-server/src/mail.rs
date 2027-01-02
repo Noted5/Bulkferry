@@ -8,6 +8,7 @@ use crate::error::{Fail, Result};
 use crate::health::{note, set_note};
 use crate::limit;
 use crate::log::Category;
+use crate::rooms::Room;
 use crate::settings::{DAY, HOUR};
 use crate::shares::{Share, Status, bytes};
 use crate::users::{Admin, Scope, User};
@@ -487,6 +488,7 @@ pub async fn share(
     user.session()?;
     let share = Share::by_id(&app, &id).await?;
     share.check_owner(&user, Scope::Manage)?;
+    share.check_link()?;
     let works = matches!(share.status, Status::Uploading | Status::Ready) && share.offer.is_none();
     if !works || share.expires.is_some_and(|end| end <= now_ms()) {
         return Err(Fail::conflict("over", "This link does not work any more"));
@@ -620,16 +622,19 @@ async fn of_share(app: &App, share: &str) -> Result<Value> {
 /// One letter for each person, with everything that ends within two days.
 pub async fn warn(app: &App) -> Result<()> {
     let now = now_ms();
-    sqlx::query("UPDATE shares SET far = 1 WHERE far = 0 AND status = 'ready' AND expires > ?")
-        .bind(now + 2 * DAY)
-        .execute(&app.db)
-        .await?;
+    for sql in [
+        "UPDATE shares SET far = 1 WHERE far = 0 AND status = 'ready' AND expires > ?",
+        "UPDATE rooms SET far = 1 WHERE far = 0 AND closed IS NULL AND expires > ?",
+    ] {
+        sqlx::query(sql).bind(now + 2 * DAY).execute(&app.db).await?;
+    }
     if app.mail().is_none() {
         return Ok(());
     }
     let people: Vec<(String, String)> = sqlx::query_as(
-        "SELECT DISTINCT u.id, u.mail FROM shares s JOIN users u ON u.id = s.owner
-         WHERE s.far = 1 AND s.status = 'ready' AND s.expires <= ? AND u.mail IS NOT NULL AND u.active",
+        "SELECT u.id, u.mail FROM users u WHERE u.mail IS NOT NULL AND u.active
+         AND (EXISTS (SELECT 1 FROM shares WHERE owner = u.id AND far = 1 AND status = 'ready' AND expires <= ?1)
+              OR EXISTS (SELECT 1 FROM rooms WHERE owner = u.id AND far = 1 AND closed IS NULL AND expires <= ?1))",
     )
     .bind(now + DAY)
     .fetch_all(&app.db)
@@ -642,21 +647,31 @@ pub async fn warn(app: &App) -> Result<()> {
         .bind(now + 2 * DAY)
         .fetch_all(&app.db)
         .await?;
+        let rooms: Vec<Room> = sqlx::query_as(
+            "SELECT * FROM rooms WHERE owner = ? AND far = 1 AND closed IS NULL AND expires <= ? ORDER BY expires",
+        )
+        .bind(&user)
+        .bind(now + 2 * DAY)
+        .fetch_all(&app.db)
+        .await?;
+        let until = |end: Option<i64>| format!("until {}", end.map(date).unwrap_or_default());
         let mut facts = Vec::new();
         for link in &links {
-            facts.push((
-                name_of(app, link).await?,
-                format!("until {}", link.expires.map(date).unwrap_or_default()),
-            ));
+            facts.push((name_of(app, link).await?, until(link.expires)));
+        }
+        for room in &rooms {
+            facts.push((room.title.clone(), until(room.expires)));
         }
         let settings = app.settings();
         let base = settings.public_url.as_ref().or(settings.lan_url.as_ref());
-        let (title, page) = match links.as_slice() {
-            [link] => (
+        let (title, page) = match (links.as_slice(), rooms.as_slice()) {
+            ([link], []) => (
                 format!("Your link \"{}\" ends soon", facts[0].0),
                 format!("/links/{}", link.id),
             ),
-            all => (format!("{} of your links end soon", all.len()), "/links".into()),
+            ([], [_]) => (format!("Your room \"{}\" ends soon", facts[0].0), "/links/rooms".into()),
+            ([], rooms) => (format!("{} of your rooms end soon", rooms.len()), "/links/rooms".into()),
+            _ => (format!("{} of your links end soon", facts.len()), "/links".into()),
         };
         let letter = Letter {
             subject: title.clone(),
@@ -675,6 +690,12 @@ pub async fn warn(app: &App) -> Result<()> {
                 .execute(&mut *tx)
                 .await?;
         }
+        for room in &rooms {
+            sqlx::query("UPDATE rooms SET far = 0 WHERE id = ?")
+                .bind(&room.id)
+                .execute(&mut *tx)
+                .await?;
+        }
         tx.commit().await?;
         app.letters.notify_one();
     }
@@ -688,6 +709,14 @@ pub async fn virus(app: &App, share: &Share, to: &str, virus: &str) -> Result<()
     }
     let settings = app.settings();
     let base = settings.public_url.as_ref().or(settings.lan_url.as_ref());
+    let room: Option<String> = sqlx::query_scalar("SELECT slug FROM rooms WHERE id = ?")
+        .bind(&share.room_id)
+        .fetch_optional(&app.db)
+        .await?;
+    let page = match &room {
+        Some(slug) => format!("/room/{slug}"),
+        None => format!("/links/{}", share.id),
+    };
     let letter = Letter {
         subject: "A virus was found in one of your files".into(),
         title: "A virus was found in one of your files".into(),
@@ -695,7 +724,7 @@ pub async fn virus(app: &App, share: &Share, to: &str, virus: &str) -> Result<()
             "Nobody can load this file any more. The other files of the link are not affected.".into(),
             "Check the computer that it comes from. If you are sure that this is a mistake, ask an admin of the server to let the file go.".into(),
         ],
-        button: base.map(|base| ("Look at the link".into(), format!("{base}/links/{}", share.id))),
+        button: base.map(|base| ("Look at the link".into(), format!("{base}{page}"))),
         facts: vec![(name_of(app, share).await?, virus.to_owned())],
         automatic: true,
         ..Letter::default()

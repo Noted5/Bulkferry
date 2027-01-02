@@ -110,7 +110,35 @@ pub async fn file(
     if share.as_zip && !share.encrypted {
         return Err(Fail::not_found());
     }
-    let file = share.file(&app, &id).await?;
+    one(app, user, visitor, method, share, &id, how.quiet, &headers).await
+}
+
+/// The same for a file in a shared room
+pub async fn room_file(
+    app: S,
+    Anybody(user): Anybody,
+    visitor: Visitor,
+    method: Method,
+    Path((slug, id)): Path<(String, String)>,
+    Query(how): Query<How>,
+    headers: HeaderMap,
+) -> Result<Response> {
+    let share = crate::rooms::open(&app, &slug, &id, user.as_ref(), &headers).await?;
+    one(app, user, visitor, method, share, &id, how.quiet, &headers).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn one(
+    app: S,
+    user: Option<User>,
+    visitor: Visitor,
+    method: Method,
+    share: Share,
+    id: &str,
+    quiet: bool,
+    headers: &HeaderMap,
+) -> Result<Response> {
+    let file = share.file(&app, id).await?;
     file.check_free()?;
     let name = file.path.rsplit('/').next().unwrap_or_default().to_owned();
     let pieces = vec![Piece::File {
@@ -121,14 +149,55 @@ pub async fn file(
     let answer = Answer {
         app: app.0,
         own: user.is_some_and(|user| share.owner == Some(user.id)),
-        share,
+        live: share.id.clone(),
+        share: Some(share),
         visitor,
         method,
         name,
         etag: format!("\"{}\"", file.id),
         pieces,
         file: Some(file.id),
-        quiet: how.quiet,
+        quiet,
+        view: None,
+    };
+    answer.send(headers).await
+}
+
+/// Everything in a shared room as one zip
+pub async fn room_all(
+    app: S,
+    Anybody(user): Anybody,
+    visitor: Visitor,
+    method: Method,
+    Path(slug): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response> {
+    let (room, files) = crate::rooms::open_all(&app, &slug, user.as_ref(), &headers).await?;
+    if files.iter().any(|one| one.file.scanning) {
+        return Err(being_checked());
+    }
+    let free = files.iter().filter(|one| one.file.quarantine.is_none());
+    let entries = free.map(|one| entry(&app, &one.share_id, &one.file, one.brought));
+    let entries: Vec<zip::Entry> = entries.collect::<Result<_>>()?;
+    if entries.is_empty() {
+        return Err(Fail::conflict("empty", "There is nothing in this room yet"));
+    }
+    let mut version = blake3::Hasher::new();
+    entries
+        .iter()
+        .for_each(|one| _ = version.update(one.data.id.as_bytes()));
+    let answer = Answer {
+        app: app.0,
+        own: user.is_some_and(|user| room.owner == user.id),
+        live: room.id,
+        share: None,
+        visitor,
+        method,
+        name: format!("{}.zip", bf_core::filename::local_name(&room.title)),
+        etag: format!("\"{}\"", &version.finalize().to_hex()[..32]),
+        pieces: zip::layout(entries),
+        file: None,
+        quiet: false,
         view: None,
     };
     answer.send(&headers).await
@@ -166,7 +235,8 @@ pub async fn all(
     let answer = Answer {
         app: app.0,
         own: user.is_some_and(|user| share.owner == Some(user.id)),
-        share,
+        live: share.id.clone(),
+        share: Some(share),
         visitor,
         method,
         name: format!("{title}.zip"),
@@ -179,16 +249,18 @@ pub async fn all(
     answer.send(&headers).await
 }
 
+fn entry(app: &App, share: &str, file: &File, created: i64) -> Result<zip::Entry> {
+    Ok(zip::Entry {
+        data: file.data(app, share)?,
+        name: file.path.clone(),
+        size: file.size as u64,
+        crc: file.crc.unwrap_or_default() as u32,
+        modified: file.modified.unwrap_or(created),
+    })
+}
+
 fn entries(app: &App, share: &Share, files: &[File]) -> Result<Vec<zip::Entry>> {
-    let entry = |file: &File| -> Result<zip::Entry> {
-        Ok(zip::Entry {
-            data: file.data(app, &share.id)?,
-            name: file.path.clone(),
-            size: file.size as u64,
-            crc: file.crc.unwrap_or_default() as u32,
-            modified: file.modified.unwrap_or(share.created),
-        })
-    };
+    let entry = |file| entry(app, &share.id, file, share.created);
     files.iter().map(entry).collect()
 }
 
@@ -209,6 +281,15 @@ pub fn viewer(path: &str) -> Option<(&'static str, &'static str)> {
         "webp" => ("image", "image/webp"),
         "avif" => ("image", "image/avif"),
         "bmp" => ("image", "image/bmp"),
+        // Only Safari shows these.
+        "heic" | "heif" => ("heic", "image/heic"),
+        // The page takes the finished picture out of them. Nobody here opens them.
+        "cr2" | "cr3" | "nef" | "arw" | "raf" | "orf" | "rw2" | "rwl" | "pef" | "srw" | "dng" => {
+            ("raw", "application/octet-stream")
+        }
+        "psd" | "psb" => ("psd", "application/octet-stream"),
+        // Almost all of them are a PDF inside.
+        "ai" => ("ai", "application/pdf"),
         "mp4" | "m4v" | "mov" => ("video", "video/mp4"),
         "webm" => ("video", "video/webm"),
         "mp3" => ("audio", "audio/mpeg"),
@@ -236,7 +317,31 @@ pub async fn view(
     headers: HeaderMap,
 ) -> Result<Response> {
     let share = open(&app, &slug, user.as_ref(), &headers).await?;
-    let file = share.file(&app, &id).await?;
+    look(app, user, visitor, method, share, &id, &headers).await
+}
+
+pub async fn room_view(
+    app: S,
+    Anybody(user): Anybody,
+    visitor: Visitor,
+    method: Method,
+    Path((slug, id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Result<Response> {
+    let share = crate::rooms::open(&app, &slug, &id, user.as_ref(), &headers).await?;
+    look(app, user, visitor, method, share, &id, &headers).await
+}
+
+async fn look(
+    app: S,
+    user: Option<User>,
+    visitor: Visitor,
+    method: Method,
+    share: Share,
+    id: &str,
+    headers: &HeaderMap,
+) -> Result<Response> {
+    let file = share.file(&app, id).await?;
     let Some((_, kind)) = viewer(&file.path).filter(|_| !share.as_zip && file.quarantine.is_none()) else {
         return Err(Fail::not_found());
     };
@@ -249,7 +354,8 @@ pub async fn view(
     let answer = Answer {
         app: app.0,
         own: user.is_some_and(|user| share.owner == Some(user.id)),
-        share,
+        live: share.id.clone(),
+        share: Some(share),
         visitor,
         method,
         name: String::new(),
@@ -259,7 +365,7 @@ pub async fn view(
         quiet: false,
         view: Some(kind),
     };
-    answer.send(&headers).await
+    answer.send(headers).await
 }
 
 /// The small picture that the sender made
@@ -271,11 +377,25 @@ pub async fn thumb(
 ) -> Result<Response> {
     let share = Share::by_slug(&app, &slug).await?;
     share.check_visit(&app, user.as_ref(), &headers).await?;
-    let file = share.file(&app, &id).await?;
+    small(&app, &share, &id).await
+}
+
+pub async fn room_thumb(
+    app: S,
+    Anybody(user): Anybody,
+    Path((slug, id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Result<Response> {
+    let share = crate::rooms::open(&app, &slug, &id, user.as_ref(), &headers).await?;
+    small(&app, &share, &id).await
+}
+
+async fn small(app: &App, share: &Share, id: &str) -> Result<Response> {
+    let file = share.file(app, id).await?;
     if !file.thumb || share.as_zip || file.quarantine.is_some() {
         return Err(Fail::not_found());
     }
-    let path = app.thumb(&file.at, &share.id, &id)?;
+    let path = app.thumb(&file.at, &share.id, id)?;
     let bytes = tokio::fs::read(path).await.map_err(|_| Fail::not_found())?;
     Response::builder()
         .header(
@@ -289,7 +409,10 @@ pub async fn thumb(
 
 struct Answer {
     app: Arc<App>,
-    share: Share,
+    /// Ends the download when this ends
+    live: String,
+    /// Missing: a whole room
+    share: Option<Share>,
     visitor: Visitor,
     method: Method,
     name: String,
@@ -357,7 +480,7 @@ impl Answer {
             self.count().await?;
         }
         let pieces = zip::cut(self.pieces, start, end).into();
-        let cut = self.app.hub.downloading(&self.share.id);
+        let cut = self.app.hub.downloading(&self.live);
         let far = (!bf_core::net::is_near(self.visitor.ip)).then(|| Arc::new(Far::new(&self.app)));
         response
             .body(stream(self.app, pieces, cut, far))
@@ -365,8 +488,9 @@ impl Answer {
     }
 
     async fn count(&self) -> Result<()> {
+        let id = self.share.as_ref().map(|share| &share.id);
         sqlx::query("UPDATE shares SET downloads = downloads + 1 WHERE id = ?")
-            .bind(&self.share.id)
+            .bind(id)
             .execute(&self.app.db)
             .await?;
         if let Some(file) = &self.file {
@@ -375,8 +499,9 @@ impl Answer {
                 .execute(&self.app.db)
                 .await?;
         }
-        if !self.own {
-            tell_owner(&self.app, &self.share).await?;
+        // In a room, everybody loads everything all the time. That is no news.
+        if let Some(share) = self.share.as_ref().filter(|share| !self.own && share.room_id.is_none()) {
+            tell_owner(&self.app, share).await?;
         }
         crate::stats::count(&self.app, "downloads", 1).await?;
         let what = if self.file.is_some() {
@@ -384,11 +509,11 @@ impl Answer {
         } else {
             "Download of everything started"
         };
-        self.app
-            .log(Category::Download, what)
-            .share(&self.share.id)
-            .ip(self.visitor.ip)
-            .await;
+        let entry = self.app.log(Category::Download, what).ip(self.visitor.ip);
+        match id {
+            Some(id) => entry.share(id).await,
+            None => entry.await,
+        }
         Ok(())
     }
 }

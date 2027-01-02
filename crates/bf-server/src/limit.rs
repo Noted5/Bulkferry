@@ -157,6 +157,43 @@ mod tests {
     }
 
     #[test]
+    fn after_the_time_it_starts_again() {
+        let limits = Limits::default();
+        let earlier = |time: Duration| {
+            for (start, ..) in limits.0.lock().unwrap().values_mut() {
+                *start -= time;
+            }
+        };
+        for _ in 0..10 {
+            limits.count(LOGIN, "a").unwrap();
+        }
+        earlier(QUARTER - Duration::from_secs(90));
+        let refused = limits.count(LOGIN, "a").unwrap_err();
+        assert!(refused.message.contains("Wait 2 minutes"), "{}", refused.message);
+        // Being refused does not make it longer.
+        earlier(Duration::from_secs(90));
+        for _ in 0..10 {
+            limits.count(LOGIN, "a").unwrap();
+        }
+        limits.count(LOGIN, "a").unwrap_err();
+    }
+
+    #[test]
+    fn a_try_that_was_no_guess_is_given_back() {
+        let limits = Limits::default();
+        for _ in 0..3 {
+            limits.give_back(SHARE, "a");
+        }
+        for _ in 0..10 {
+            limits.count(SHARE, "a").unwrap();
+        }
+        limits.count(SHARE, "a").unwrap_err();
+        limits.give_back(SHARE, "a");
+        limits.count(SHARE, "a").unwrap();
+        limits.count(SHARE, "a").unwrap_err();
+    }
+
+    #[test]
     fn a_limit_for_a_day_outlives_the_short_ones() {
         let limits = Limits::default();
         limits.count(LOGIN, "a").unwrap();

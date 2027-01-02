@@ -104,11 +104,9 @@ pub async fn same(
     let hash = blake3::Hash::from_hex(&same.hash).map_err(|_| Fail::invalid("The hash is wrong"))?;
     let no = Ok(Json(json!({ "same": false, "pending": false })));
     // A stranger who sends files to somebody must not learn what is there already.
-    let Some(owner) = share
-        .owner
-        .as_ref()
-        .filter(|_| share.request_id.is_none() && share.offer.is_none() && target.size >= SMALLEST)
-    else {
+    let Some(owner) = share.owner.as_ref().filter(|_| {
+        share.request_id.is_none() && share.room_id.is_none() && share.offer.is_none() && target.size >= SMALLEST
+    }) else {
         return no;
     };
     if target.shared {

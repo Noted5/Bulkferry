@@ -18,7 +18,7 @@ type Folder<T> = { name: string; path: string; size: number; folders: Map<string
 type Row<T> = { depth: number; name: string } & ({ folder: Folder<T>; open: boolean } | { item: T });
 
 const KINDS = [
-  [/\.(jpe?g|png|gif|webp|avif|heic|svg|bmp|tiff?|raw|dng|psd)$/i, FileImageIcon],
+  [/\.(jpe?g|png|gif|webp|avif|hei[cf]|svg|bmp|tiff?|raw|dng|cr[23]|nef|arw|raf|orf|rw[2l]|pef|srw|ps[db]|ai)$/i, FileImageIcon],
   [/\.(mp4|mov|mkv|webm|avi|m4v)$/i, FileVideoIcon],
   [/\.(zip|rar|7z|t?gz|tar|xz|bz2)$/i, FileZipIcon],
   [/\.(txt|md|pdf|docx?|odt|rtf|csv|xlsx?|pptx?)$/i, FileTextIcon],
@@ -63,10 +63,12 @@ type Props<T> = {
   end?: (item: T, name: string) => ReactNode;
   /** Makes the name a button, for files that can be looked at */
   look?: (item: T) => (() => void) | undefined;
+  /** On a phone, the note goes below the name, because both are long. */
+  below?: boolean;
 };
 
 /** Files with their folders. Only the rows in sight exist, so ten thousand files are no problem. */
-export function FileList<T extends Item>({ items, note, end, look }: Props<T>) {
+export function FileList<T extends Item>({ items, note, end, look, below }: Props<T>) {
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [top, setTop] = useState(0);
   const root = useMemo(() => tree(items), [items]);
@@ -113,7 +115,7 @@ export function FileList<T extends Item>({ items, note, end, look }: Props<T>) {
           }
           const { item, name } = row;
           return (
-            <li key={item.key} className={styles.row} style={place} aria-setsize={all.length} aria-posinset={first + i + 1}>
+            <li key={item.key} className={styles.row} data-below={below || undefined} style={place} aria-setsize={all.length} aria-posinset={first + i + 1}>
               <span className={styles.icon}>
                 <Icon icon={icon(name)} size={18} />
               </span>

@@ -13,7 +13,7 @@ COPY assets/sounds /src/assets/sounds
 COPY web ./
 RUN npm run build
 
-FROM --platform=$BUILDPLATFORM rust:1.100-alpine AS build
+FROM --platform=$BUILDPLATFORM rust:1.101-alpine AS build
 COPY --from=xx / /
 RUN apk add --no-cache clang lld
 ARG TARGETPLATFORM

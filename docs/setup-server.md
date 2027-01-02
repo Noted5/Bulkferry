@@ -129,6 +129,27 @@ docker compose -f compose.relay.yml up -d
 
 From then on, "Get a link" stands next to "Send to someone nearby", and the website can send files to this computer. "My links" and "Receive files" appear on the main page of the app. More servers can be connected in the same place.
 
+## Share from an Android phone
+
+1. Open the `https://` address of your server in Chrome on the phone or tablet, and sign in.
+2. On the upload page, choose **Install** under **Bulkferry in the share menu**. The same button is in your **Account**.
+3. In any app, share photos, videos or other files, and choose Bulkferry. The upload page opens with them.
+
+- The phone keeps a copy until the upload is done, so it needs as much free storage as the files have.
+- It does not work without HTTPS, in Firefox and on iPhones. There, open the website and add the files.
+- If something is still uploading in the app, wait before you share the next files. Each share opens the page anew.
+
+## Shared rooms
+
+In a room, several people collect files, for example the photos of a trip. Make one under **Links**, **Rooms**, and send its link to everybody.
+
+- Everybody with the link sees and downloads all files, and can add their own. They need no account, only a name. In a room for people with an account, others can only look and download.
+- Everybody can delete their own files, and you can delete all of them. Without an account, the browser counts as the person. On another device or after the cookies are deleted, somebody cannot delete their earlier files any more.
+- All files count for your storage. You can set the largest size of a room.
+- At the end date, or when you close the room, **all files in it are deleted for everybody and cannot come back.** With an email address in your account, you get a message one day before.
+- Names are not checked. Only people with an account have a mark next to their name. For a room that only some people should enter, set a password.
+- The server can read the files. Rooms have no end-to-end encryption.
+
 ## Screenshots from ShareX, and scripts
 
 On the website, open **Account** and create an API key that may upload files. Then choose **Save file for ShareX** and open that file with ShareX. From then on, a screenshot becomes a link. The file contains the key, so do not pass it on.
@@ -239,9 +260,11 @@ Any other ClamAV that listens on a port works too. It needs the same settings in
 
 ### Time for large files
 
-ClamAV stops after a while, and Bulkferry then lets the file through as too large to check. The limit is `MaxScanTime`, in milliseconds: `3000000` is 50 minutes. In our `compose.yml`, it is `600000`, so 10 minutes. On a slow computer, raise it there and run `docker compose up -d`. Do not go over 50 minutes, because Bulkferry itself waits for one hour.
+ClamAV stops after a while, and Bulkferry then lets the file through as too large to check. The limit is `MaxScanTime`, in milliseconds: `3000000` is 50 minutes. Do not go over that, because Bulkferry itself waits for one hour.
 
-A higher limit means that links with large files open later.
+A `compose.yml` from version 1.1.0 still has `600000`, so 10 minutes. Load the new one, or change the number there, and run `docker compose up -d`. Updating only the image does not change it.
+
+A higher limit means that links with large files can open later on a slow computer.
 
 ## When something breaks
 

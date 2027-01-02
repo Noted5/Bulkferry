@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { ApiError, api, type OwnShare, send } from "@/api";
 import type { Access } from "~/access";
+import { empty } from "~/incoming/shelf";
 import { type Info, newSecret, sealedSize, sealInfo } from "~/secret/format";
 import { forgetAll, remember } from "~/secret/keys";
 import { loadInfo, reveal } from "~/secret/reveal";
@@ -12,8 +13,8 @@ export type Upload = {
   id: string;
   /** Empty when somebody else gets the files */
   url: string;
-  /** What is being sent: a new link, more files for one, or files for somebody who asked */
-  kind: "link" | "add" | "request" | "computer";
+  /** What is being sent: a new link, more files for one, files for somebody who asked, or for everybody in a room */
+  kind: "link" | "add" | "request" | "room" | "computer";
   /** The name of the computer */
   to?: string;
   /** The key is only in the link. */
@@ -157,6 +158,9 @@ export const addTo = (share: OwnShare, files: Picked[]) => start("add", `/shares
 export const sendTo = (slug: string, title: string, files: Picked[], options: { message: string; sender: string }) =>
   start("request", `/requests/${slug}/shares`, title, files, options);
 
+/** Everybody in the room sees them, once all of them are there. */
+export const addToRoom = (slug: string, title: string, files: Picked[], sender: string) => start("room", `/rooms/${slug}/shares`, title, files, { sender });
+
 const details = ({ id, token }: Kept) =>
   send("GET", `/shares/${id}/details`, { headers: token ? { authorization: `Bearer ${token}` } : {} }).then((r) => r.json() as Promise<OwnShare>);
 
@@ -205,6 +209,9 @@ export async function sendToComputer(files: Picked[], device: { id: string; name
 export const openFiles = (share: OwnShare) =>
   share.status === "uploading" || share.status === "stalled" ? share.files : (share.adding ?? []);
 
+/** Whether this browser has sent it, and can go on with it */
+export const isFromHere = (id: string) => kept().some((one) => one.id === id);
+
 export async function unfinished(): Promise<Unfinished[]> {
   const open: Unfinished[] = [];
   for (const one of kept()) {
@@ -244,7 +251,7 @@ export function missing({ share }: Unfinished, chosen: Picked[]): { found: Start
 export function goOn(one: Unfinished, files: Start["files"]) {
   const { share } = one;
   const open = openFiles(share);
-  const kind = share.offer ? "computer" : share.status === "ready" ? "add" : share.url ? "link" : "request";
+  const kind = share.offer ? "computer" : share.in_room ? "room" : share.status === "ready" ? "add" : share.url ? "link" : "request";
   const { secret } = one;
   const sent = open.reduce((sum, file) => sum + (file.received ?? 0), 0);
   const size = secret ? open.reduce((sum, file) => sum + sealedSize(file.size), 0) : total(open);
@@ -281,6 +288,7 @@ export function leave() {
   stop();
   change(undefined);
   forgetAll();
+  empty().catch(() => {});
 }
 
 export const isRunning = () => !!worker;

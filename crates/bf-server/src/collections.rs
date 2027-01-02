@@ -178,6 +178,7 @@ impl Wish {
                 return Err(Fail::not_found());
             }
             share.check_readable()?;
+            share.check_link()?;
         }
         Ok(())
     }

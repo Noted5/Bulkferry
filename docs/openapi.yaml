@@ -804,6 +804,123 @@ paths:
       responses:
         "201": { description: Done }
         default: { $ref: "#/components/responses/Error" }
+  /rooms:
+    get:
+      summary: Own shared rooms
+      parameters:
+        - { name: all, in: query, schema: { type: boolean }, description: "Those of everybody, only for admins" }
+      security: [{ session: [] }, { bearer: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      summary: Make a room where several people add and load files
+      security: [{ session: [] }, { bearer: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title: { type: string }
+                message: { type: string }
+                password: { type: [string, "null"] }
+                adders: { type: string, enum: [anyone, users], description: Who can add files }
+                max_size: { type: [integer, "null"], description: Bytes of all files together }
+                lifetime: { type: [integer, "null"], description: Milliseconds from now. Null means no end }
+      responses:
+        "201": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /rooms/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      summary: What everybody in the room sees. Here, id is the last part of the link
+      security: []
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      summary: Change it. What is missing stays as it is
+      security: [{ session: [] }, { bearer: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: string }
+                message: { type: string }
+                password: { type: [string, "null"] }
+                adders: { type: string, enum: [anyone, users], description: Who can add files }
+                max_size: { type: [integer, "null"], description: Bytes of all files together }
+                lifetime: { type: [integer, "null"], description: Milliseconds from now. Null means no end }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Close it. All files in it are deleted
+      security: [{ session: [] }, { bearer: [] }]
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /rooms/{id}/unlock:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Enter its password. Sets a cookie
+      security: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: { type: string }
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /rooms/{id}/events:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      summary: The room as it changes, as Server-Sent Events
+      description: "`room` is the whole room, `adding` what others are sending right now, and `over` the last one."
+      security: []
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /rooms/{id}/shares:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Reserve an upload into the room
+      description: The answer has a token, but no link. Without an account it also sets a cookie. Only with that cookie can the same person delete the files later.
+      security: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [files]
+              properties:
+                files: { type: array, items: { $ref: "#/components/schemas/NewFile" } }
+                sender: { type: string, description: Needed without an account }
+      responses:
+        "201": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+  /rooms/{id}/files/{file}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: file, in: path, required: true, schema: { type: string } }
+    delete:
+      summary: Delete a file. Only its sender and the owner of the room can
+      security: []
+      responses:
+        "200": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
   /files:
     post:
       summary: One file in one request, for ShareX and scripts

@@ -4,6 +4,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **More previews on the share page:** photos in the raw formats of Canon, Nikon, Sony, Fujifilm, Olympus, Panasonic, Pentax, Leica and Samsung, and DNG files, if the camera has put a finished picture inside. Also files of Photoshop and Illustrator, and HEIC in Safari. The browser of the visitor does it, and loads only the picture instead of the whole file. It works in encrypted links too.
+- **The gallery and the card of a link** also show camera and Photoshop files that were sent on the website. For those from the app or from before, only the preview works.
+- **Shared rooms:** several people add files to one place, and everybody sees and downloads all of them. New files appear for everybody at once. Guests need only the link and a name, and can delete their own files. A room can have a password, a largest size and an end date, and can be limited to people with an account. Make one under Links, Rooms.
+- **Bulkferry in the share menu of Android:** the upload page offers to install the website on a phone or tablet. After that, photos, videos and all other files can be shared from any app straight to it, also large ones. This needs HTTPS and Chrome. iPhones do not allow it.
+
+### Changed
+
+- **Virus scan with `compose.yml`:** ClamAV may now check one file for 50 minutes instead of 10. Before, large files on a slow computer could go through without a complete check. For this, take the new `compose.yml`.
+
+### Fixed
+
+- **Encrypted links:** the next preview after a PDF took five seconds.
+
 ### Security
 
 - **Linux app:** a newer `zbus`, the library for messages between programs. With the old one, the icon in the tray could stop answering when it was clicked in an unlucky moment, until Bulkferry started again ([RUSTSEC-2026-0752](https://rustsec.org/advisories/RUSTSEC-2026-0752)).

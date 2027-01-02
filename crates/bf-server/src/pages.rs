@@ -11,7 +11,7 @@ use axum::Json;
 use axum::body::{Body, Bytes};
 use axum::extract::Path;
 use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
-use axum::response::Response;
+use axum::response::{Redirect, Response};
 use qrcodegen::{QrCode, QrCodeEcc};
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -61,8 +61,8 @@ fn page(app: &App, name: &str, status: StatusCode, headers: &HeaderMap, card: &s
         .header(header::CACHE_CONTROL, cache)
         .header(header::VARY, "accept-encoding");
     if name.starts_with("assets/") && name.ends_with(".js") {
-        // The helper that decrypts downloads lies there, but works for the pages of links.
-        response = response.header("service-worker-allowed", "/s/");
+        // Two helpers lie there: one decrypts downloads for the pages below `/s/`, one takes files for `/shared`.
+        response = response.header("service-worker-allowed", "/s");
     }
     if let Some(encoding) = encoding {
         response = response.header(header::CONTENT_ENCODING, encoding);
@@ -205,11 +205,63 @@ pub async fn request(app: S, visitor: Visitor, Path(slug): Path<String>, headers
     page(&app, "index.html", status, &headers, &card, None)
 }
 
+/// The page of a room where several people share files
+pub async fn room(app: S, visitor: Visitor, Path(slug): Path<String>, headers: HeaderMap) -> Response {
+    let (status, card) = match crate::rooms::card(&app, &slug).await {
+        Ok(Some((owner, title))) => {
+            let text = format!("A shared room of {owner}");
+            (StatusCode::OK, card(&app, &visitor, &title, &text, None))
+        }
+        Ok(None) => (
+            StatusCode::OK,
+            card(&app, &visitor, "Shared room", "This link needs a password", None),
+        ),
+        Err(fail) => (fail.status, String::new()),
+    };
+    page(&app, "index.html", status, &headers, &card, None)
+}
+
+/// What a phone needs to install the website, and to show it in its share menu.
+pub async fn manifest(app: S) -> Response {
+    let name = app.settings().name.clone();
+    let icon = |size: u16, purpose: &str| json!({ "src": format!("/icon-{size}.png"), "sizes": format!("{size}x{size}"), "type": "image/png", "purpose": purpose });
+    let manifest = json!({
+        "id": "/",
+        "name": name,
+        "short_name": name,
+        "description": "Share files of any size with a link",
+        "start_url": "/",
+        "scope": "/",
+        "display": "standalone",
+        "background_color": "#ffffff",
+        // The picture fills its square, so phones can cut it into any shape.
+        "icons": [icon(192, "any"), icon(512, "any"), icon(192, "maskable"), icon(512, "maskable")],
+        "share_target": {
+            "action": "/shared",
+            "method": "POST",
+            "enctype": "multipart/form-data",
+            // Without a place for texts, they come as a small file.
+            "params": { "files": [{ "name": "files", "accept": ["*/*"] }] },
+        },
+    });
+    Response::builder()
+        .header(header::CONTENT_TYPE, "application/manifest+json")
+        .header(header::CACHE_CONTROL, "no-cache")
+        .body(Body::from(manifest.to_string()))
+        .expect("fixed headers")
+}
+
+/// Files from the share menu of a phone never get here: a helper in its browser takes them. Without the helper, for
+/// example after somebody has cleared the browser, the page says what to do, and brings the helper back.
+pub async fn shared(method: Method) -> Redirect {
+    Redirect::to(if method == Method::POST { "/?shared" } else { "/" })
+}
+
 /// Files of the website, its other addresses, and everything unknown.
 pub async fn other(app: S, method: Method, uri: Uri, headers: HeaderMap) -> Result<Response> {
     let path = uri.path().trim_matches('/');
     let first = path.split('/').next().unwrap_or_default();
-    if first == "api" || matches!(first, "s" | "r" | "c") || !matches!(method, Method::GET | Method::HEAD) {
+    if first == "api" || matches!(first, "s" | "r" | "c" | "room") || !matches!(method, Method::GET | Method::HEAD) {
         return Err(Fail::new(
             StatusCode::NOT_FOUND,
             "no_such_page",

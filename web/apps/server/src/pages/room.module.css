@@ -1,0 +1,13 @@
+/* The faces inside bring their own space. */
+.flush { margin: calc(-1 * clamp(18px, 5vw, 28px)); }
+.message { overflow-y: auto; max-height: 160px; overflow-wrap: anywhere; white-space: pre-line; }
+.join { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.coming { display: grid; margin: 0; padding: 0; gap: var(--space-3); list-style: none; }
+.coming li { display: flex; align-items: end; gap: 8px; }
+.coming li > :first-child { flex: 1; }
+.by { display: inline-flex; min-width: 0; max-width: 100%; align-items: center; gap: 5px; }
+.by > :last-child { flex: none; margin-left: 7px; }
+.badge { display: inline-grid; flex: none; color: var(--accent); }
+.ends { display: flex; flex: none; justify-content: flex-end; }
+.button { display: grid; flex: none; width: 44px; height: 44px; border: 0; border-radius: var(--radius-control); padding: 0; background: transparent; color: var(--text-secondary); cursor: pointer; place-items: center; transition: background-color var(--duration-fast) var(--ease-standard); }
+.button:hover { background: var(--surface-muted); color: var(--foreground); }

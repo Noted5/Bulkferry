@@ -18,6 +18,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::Duration;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
 
@@ -283,7 +284,7 @@ impl Phone {
         }
     }
 
-    async fn line(&self, port: u16, shows: bool) -> (hyper::client::conn::http1::SendRequest<Whole>, DeviceId) {
+    async fn stream(&self, port: u16, shows: bool) -> tokio_rustls::client::TlsStream<TcpStream> {
         let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let config = rustls::ClientConfig::builder_with_provider(provider.clone())
             .with_protocol_versions(&[&rustls::version::TLS13])
@@ -300,7 +301,11 @@ impl Phone {
         };
         let socket = TcpStream::connect((HERE, port)).await.unwrap();
         let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
-        let stream = connector.connect(ServerName::from(HERE), socket).await.unwrap();
+        connector.connect(ServerName::from(HERE), socket).await.unwrap()
+    }
+
+    async fn line(&self, port: u16, shows: bool) -> (hyper::client::conn::http1::SendRequest<Whole>, DeviceId) {
+        let stream = self.stream(port, shows).await;
         let id = DeviceId(aws_digest(&stream.get_ref().1.peer_certificates().unwrap()[0]));
         let (send, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
             .await
@@ -325,6 +330,25 @@ impl Phone {
 
     async fn call(&self, port: u16, path: &str, body: Value, shows: bool) -> (u16, Value) {
         self.raw(port, path, body.to_string().into_bytes(), shows).await
+    }
+
+    /// Asks without waiting for the answer.
+    fn ask(self: &Arc<Self>, port: u16, list: Vec<u8>, shows: bool) -> tokio::task::JoinHandle<(u16, Value)> {
+        let phone = self.clone();
+        tokio::spawn(async move { phone.raw(port, "prepare-upload", list, shows).await })
+    }
+
+    /// Begins to send a list and then says nothing more. `size` is how long the list will be, if the phone tells it.
+    async fn fall_asleep(&self, port: u16, size: Option<usize>) -> tokio_rustls::client::TlsStream<TcpStream> {
+        let mut stream = self.stream(port, true).await;
+        let (size, start) = match size {
+            Some(size) => (format!("content-length: {size}"), "{"),
+            None => ("transfer-encoding: chunked".into(), "1\r\n{\r\n"),
+        };
+        let head = format!("POST /api/localsend/v2/prepare-upload HTTP/1.1\r\nhost: phone\r\n{size}\r\n\r\n{start}");
+        stream.write_all(head.as_bytes()).await.unwrap();
+        stream.flush().await.unwrap();
+        stream
     }
 
     fn wish(&self, files: &[(&str, &[u8])]) -> Value {
@@ -359,13 +383,18 @@ fn upload(yes: &Value, id: &str) -> String {
 async fn setup() -> (tempfile::TempDir, Device, Arc<Phone>, u16) {
     let dir = tempfile::tempdir().unwrap();
     let computer = Device::start(&dir.path().join("computer"), "Alex", 0).await;
-    let port = std::net::TcpListener::bind((HERE, 0))
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    computer.node.localsend(Listen::Only(HERE), port, false).await.unwrap();
-    (dir, computer, Phone::new().await, port)
+    for _ in 0..20 {
+        let port = std::net::TcpListener::bind((HERE, 0))
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        // Another test can take it at this moment.
+        if computer.node.localsend(Listen::Only(HERE), port, false).await.is_ok() {
+            return (dir, computer, Phone::new().await, port);
+        }
+    }
+    panic!("no free port");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -628,6 +657,177 @@ async fn bad_requests_do_no_harm() {
     let received = computer.received().await;
     assert_eq!((received.files, received.failed.len()), (1, 1));
     assert_eq!(list(&computer.downloads()).len(), 1);
+}
+
+async fn phones(count: usize) -> Vec<Arc<Phone>> {
+    let mut all = Vec::new();
+    for _ in 0..count {
+        all.push(Phone::new().await);
+    }
+    all
+}
+
+/// Fills a list with spaces, which mean nothing there.
+fn stretch(list: &Value, size: usize) -> Vec<u8> {
+    let mut list = list.to_string().into_bytes();
+    assert!(list.len() <= size);
+    list.resize(size, b' ');
+    list
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn lists_up_to_the_limit_arrive_and_longer_ones_do_not() {
+    let (_dir, mut computer, phone, port) = setup().await;
+    let small = phone.wish(&[("a.jpg", b"a")]);
+    let ask = phone.ask(port, stretch(&small, 16 * MB), true);
+    _ = computer.offer().await.answer.send(Answer::Decline);
+    assert_eq!(ask.await.unwrap().0, 403, "the person said no");
+    let (status, _) = phone
+        .raw(port, "prepare-upload", stretch(&small, 16 * MB + 1), true)
+        .await;
+    assert_eq!(status, 413);
+
+    let many = |count: usize| {
+        let files = (0..count).map(|i| {
+            (
+                i.to_string(),
+                json!({"id": i.to_string(), "fileName": format!("{i}.jpg"), "size": 1}),
+            )
+        });
+        json!({"info": phone.info(), "files": files.collect::<serde_json::Map<_, _>>()})
+            .to_string()
+            .into_bytes()
+    };
+    let ask = phone.ask(port, many(100_000), true);
+    let offer = computer.offer().await;
+    assert_eq!((offer.files.len(), offer.total), (100_000, 100_000));
+    _ = offer.answer.send(Answer::Decline);
+    assert_eq!(ask.await.unwrap().0, 403);
+    let (status, words) = phone.raw(port, "prepare-upload", many(100_001), true).await;
+    assert_eq!((status, &words["message"]), (400, &json!("No files, or too many")));
+
+    // Saying hello needs far less.
+    let hello = phone.info();
+    assert_eq!(
+        phone.raw(port, "register", stretch(&hello, 64 << 10), true).await.0,
+        200
+    );
+    let (status, _) = phone.raw(port, "register", stretch(&hello, (64 << 10) + 1), true).await;
+    assert_eq!(status, 400);
+    assert!(list(&computer.downloads()).is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn phones_that_fall_asleep_do_not_block_others() {
+    let (_dir, mut computer, phone, port) = setup().await;
+    // Only three long lists are read at the same time. One of these phones does not say how long its list is.
+    let mut asleep = Vec::new();
+    for size in [Some(3 * MB), Some(16 * MB), None] {
+        asleep.push(phone.fall_asleep(port, size).await);
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let short = phone.wish(&[("short.jpg", b"a")]);
+    let ask = phone.ask(port, short.to_string().into(), true);
+    let asked = tokio::time::timeout(Duration::from_secs(5), computer.offer()).await;
+    _ = asked.expect("a short list does not wait").answer.send(Answer::Decline);
+    assert_eq!(ask.await.unwrap().0, 403);
+
+    let ask = phone.ask(port, stretch(&phone.wish(&[("long.jpg", b"a")]), 3 * MB), true);
+    let early = tokio::time::timeout(Duration::from_secs(1), computer.offer()).await;
+    assert!(early.is_err(), "a fourth long list waits");
+    drop(asleep);
+    let asked = tokio::time::timeout(Duration::from_secs(10), computer.offer()).await;
+    let offer = asked.expect("the place of a phone that is gone is free again");
+    assert_eq!(offer.files[0].path, "long.jpg");
+    _ = offer.answer.send(Answer::Decline);
+    assert_eq!(ask.await.unwrap().0, 403);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_list_that_never_ends_is_given_up() {
+    let (_dir, _computer, phone, port) = setup().await;
+    let start = std::time::Instant::now();
+    let mut asleep = phone.fall_asleep(port, Some(3 * MB)).await;
+    let mut answer = [0; 12];
+    let read = tokio::time::timeout(Duration::from_secs(45), asleep.read_exact(&mut answer)).await;
+    read.expect("it keeps its place for ever").unwrap();
+    assert_eq!(&answer, b"HTTP/1.1 413");
+    assert!(
+        start.elapsed() >= Duration::from_secs(30),
+        "slow networks get their time"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn phones_cannot_flood_the_owner_with_questions() {
+    let (_dir, mut computer, _, port) = setup().await;
+    let all = phones(8).await;
+    let list = |phone: &Phone| phone.wish(&[("a.jpg", b"a")]).to_string().into_bytes();
+    let busy = |answer: (u16, Value)| (answer.0, answer.1["message"] == "Too many open offers") == (409, true);
+    // Questions that nobody answers end by themselves, here after four seconds.
+    let mut open = Vec::new();
+    for phone in &all[..6] {
+        for _ in 0..3 {
+            open.push(phone.ask(port, list(phone), true));
+            std::mem::forget(computer.offer().await);
+        }
+        assert!(busy(phone.raw(port, "prepare-upload", list(phone), true).await));
+    }
+    // Two more, and the screen is full for everybody.
+    for _ in 0..2 {
+        open.push(all[6].ask(port, list(&all[6]), true));
+        std::mem::forget(computer.offer().await);
+    }
+    assert!(busy(all[6].raw(port, "prepare-upload", list(&all[6]), true).await));
+    assert!(busy(all[7].raw(port, "prepare-upload", list(&all[7]), true).await));
+    for ask in open {
+        assert_eq!(ask.await.unwrap().0, 403);
+    }
+
+    // Without a certificate, the address counts. Another name is no way around it.
+    let mut open = Vec::new();
+    for phone in &all[..3] {
+        open.push(phone.ask(port, list(phone), false));
+        std::mem::forget(computer.offer().await);
+    }
+    assert!(busy(all[3].raw(port, "prepare-upload", list(&all[3]), false).await));
+    let ask = all[3].ask(port, list(&all[3]), true);
+    _ = computer.offer().await.answer.send(Answer::Decline);
+    assert_eq!(ask.await.unwrap().0, 403, "whoever shows a certificate is not affected");
+    for ask in open {
+        ask.await.unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn phones_cannot_flood_the_owner_with_texts() {
+    let (_dir, mut computer, _, port) = setup().await;
+    let all = phones(4).await;
+    let text = |phone: &Phone| {
+        let mut wish = phone.wish(&[("x.txt", b"buy")]);
+        wish["files"]["x.txt"]["fileType"] = json!("text/plain");
+        wish["files"]["x.txt"]["preview"] = json!("buy");
+        wish
+    };
+    let send = async |phone: &Phone, shows| phone.call(port, "prepare-upload", text(phone), shows).await.0;
+    for phone in &all[..2] {
+        for _ in 0..10 {
+            assert_eq!(send(phone, true).await, 204);
+        }
+        assert_eq!(send(phone, true).await, 429);
+    }
+    // Without a certificate, two phones at one address are one.
+    for i in 0..10 {
+        assert_eq!(send(&all[i % 2], false).await, 204);
+    }
+    assert_eq!(send(&all[2], false).await, 429);
+    // That was enough for one minute, whoever asks.
+    assert_eq!(send(&all[3], true).await, 429);
+    let mut shown = 0;
+    while let Ok(event) = computer.events.try_recv() {
+        shown += usize::from(matches!(event, Event::Text { .. }));
+    }
+    assert_eq!(shown, 30);
 }
 
 #[tokio::test(flavor = "multi_thread")]

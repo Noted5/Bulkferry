@@ -42,7 +42,7 @@ pub async fn upload(app: S, request: Request) -> Result<(StatusCode, Json<Value>
             new["lifetime"] = lifetime.into();
         }
         let new = serde_json::from_value(new).map_err(Fail::internal)?;
-        let answer = shares::reserve(&app, &visitor, user.as_ref(), new, None).await?;
+        let answer = shares::reserve(&app, &visitor, user.as_ref(), new, shares::To::Link).await?;
         Ok((visitor, size, answer))
     };
     let (visitor, size, answer) = match ready.await {

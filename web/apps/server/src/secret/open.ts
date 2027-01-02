@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { Share, SharedFile } from "@/api";
+import { viewerOf } from "~/share/kinds";
 import { canEncrypt, type Info, isSecret } from "./format";
 import helperUrl from "./helper?worker&url";
-import { loadInfo, reveal, viewerOf } from "./reveal";
+import { loadInfo, reveal } from "./reveal";
 import { type Job, type Part, respond, sizeOf } from "./stream";
 
 /** What a browser without a helper can hold in its memory */
@@ -149,6 +150,15 @@ export const plainDoor = (slug: string, single?: string): Door => ({
   address: (file) => `/s/${slug}/file/${file.id}`,
   save: (file) => location.assign(`/s/${slug}/file/${file.id}`),
   saveAll: () => location.assign(single ? `/s/${slug}/file/${single}` : `/s/${slug}/zip`),
+});
+
+/** The same for files in a shared room */
+export const roomDoor = (slug: string): Door => ({
+  view: (file) => `/room/${slug}/view/${file.id}`,
+  picture: (file) => `/room/${slug}/${file.thumb ? "thumb" : "view"}/${file.id}`,
+  address: (file) => `/room/${slug}/file/${file.id}`,
+  save: (file) => location.assign(`/room/${slug}/file/${file.id}`),
+  saveAll: () => location.assign(`/room/${slug}/zip`),
 });
 
 export type Opened = { kind: "wait" } | { kind: "open"; share: Share; door: Door } | { kind: "missing" | "wrong" | "insecure" | "offline" };

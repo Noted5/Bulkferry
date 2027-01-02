@@ -31,7 +31,7 @@ export function RequestPage({ slug }: { slug: string }) {
       <Swap id={face}>
         {face === "loading" && <Skeleton label={t("common.loading")} lines={5} />}
         {face === "over" && <Over error={error} />}
-        {face === "locked" && <Locked slug={slug} onOpen={request.reload} />}
+        {face === "locked" && <Locked path={`/requests/${slug}`} onOpen={request.reload} />}
         {open && face === "empty" && (
           <>
             <Asked request={open} />
@@ -131,10 +131,11 @@ function Over({ error }: { error: unknown }) {
   );
 }
 
-function Locked({ slug, onOpen }: { slug: string; onOpen: () => void }) {
+/** `path`: of the link in the API */
+export function Locked({ path, onOpen }: { path: string; onOpen: () => void }) {
   const [password, setPassword] = useState("");
   const unlock = useAction(async () => {
-    await api("POST", `/requests/${slug}/unlock`, { password });
+    await api("POST", `${path}/unlock`, { password });
     onOpen();
   });
   const submit = (event: FormEvent) => {

@@ -86,7 +86,7 @@ Added after your first choices. Nothing here is ticked yet.
 | [ ] | F41. Watched folder | Everything you drop into a folder is sent or uploaded automatically | M | |
 | [*] | F42. Connection check | Shows the real speed to another PC and whether it uses cable or Wi-Fi. Useful when a transfer feels slow | S | Yes |
 | [*] | F43. Wake my PC | Wakes your own sleeping PC before sending, if its network card supports it | S | |
-| [*] | F44. Direct over the internet | PC to PC across the internet without storing the file on the server. Both must be online | L | |
+| [ ] | F44. Direct over the internet | PC to PC across the internet without storing the file on the server. Both must be online | L | |
 
 ### Links and share page
 
