@@ -90,6 +90,8 @@ test("without the helper, the page says what to do", async ({ ready: server, bro
   await page.evaluate(async () => (await navigator.serviceWorker.getRegistration("/shared"))!.unregister());
   await share(page, file("photo.jpg", 1000));
   await expect(page.getByText("The files did not arrive. Share them again, or add them here.")).toBeVisible();
+  // A page that still fades in has too little contrast.
+  await page.waitForTimeout(600);
   const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag22aa"]).analyze();
   expect(violations.map((v) => v.id)).toEqual([]);
   // It is back for the next time.
@@ -112,6 +114,8 @@ test("only phones with Android are asked to install, and only once", async ({ re
   const mobile = await phone(browser, server);
   expect(await offer(mobile)).toBe(true);
   await expect(mobile.getByRole("heading", { name: "Bulkferry in the share menu" })).toBeVisible();
+  // A page that still fades in has too little contrast.
+  await mobile.waitForTimeout(600);
   const { violations } = await new AxeBuilder({ page: mobile }).withTags(["wcag2a", "wcag2aa", "wcag22aa"]).analyze();
   expect(violations.map((v) => v.id)).toEqual([]);
   await mobile.getByRole("button", { name: "Not now" }).click();

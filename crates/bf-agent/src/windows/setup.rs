@@ -90,7 +90,10 @@ fn get_loader(data_dir: &Path) -> Result<(), String> {
         std::fs::create_dir_all(to.parent().unwrap_or(to))?;
         // It counts as there only when it is complete.
         let part = to.with_extension("part");
-        std::fs::write(&part, bytes)?;
+        let mut file = std::fs::File::create(&part)?;
+        std::io::Write::write_all(&mut file, &bytes)?;
+        file.sync_all()?;
+        drop(file);
         std::fs::rename(part, to)
     };
     save("license.txt", &path.with_extension("license.txt"))

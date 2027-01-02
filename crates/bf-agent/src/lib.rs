@@ -32,8 +32,9 @@ use std::path::Path;
 pub trait Host: Send + 'static {
     /// Starts the window program. It connects back by itself.
     /// `front` allows it to take the keyboard, because the person asked for it.
-    fn open_window(&mut self, _front: bool) -> Result<(), String> {
-        Ok(())
+    /// Returns `false` if something is missing first. Then the host sends [`bf_ipc::Command::Open`] when it is there.
+    fn open_window(&mut self, _front: bool) -> Result<bool, String> {
+        Ok(true)
     }
     /// Allows the window program to come to the front.
     fn hand_over(&mut self, _process: u32) {}

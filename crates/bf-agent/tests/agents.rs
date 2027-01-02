@@ -672,3 +672,24 @@ async fn the_port_for_phones_can_belong_to_somebody_else() {
     alex.ask(Command::Online(false)).await.unwrap();
     assert!(!answers(), "offline is offline for phones too");
 }
+
+/// Windows first has to get a part from Microsoft.
+struct NotYet(Sender<()>);
+
+impl Host for NotYet {
+    fn open_window(&mut self, _front: bool) -> Result<bool, String> {
+        _ = self.0.send(());
+        Ok(false)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_window_opens_as_soon_as_it_can() {
+    let dir = tempfile::tempdir().unwrap();
+    let (send, asked) = channel();
+    let agent = bf_agent::start(options(dir.path()), NotYet(send)).await.unwrap();
+    for _ in 0..2 {
+        agent.send(Command::Open(Show::Home, Place::Centre));
+        asked.recv_timeout(Duration::from_secs(4)).unwrap();
+    }
+}

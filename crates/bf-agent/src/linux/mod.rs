@@ -277,7 +277,7 @@ struct Linux {
 }
 
 impl Host for Linux {
-    fn open_window(&mut self, _front: bool) -> Result<(), String> {
+    fn open_window(&mut self, _front: bool) -> Result<bool, String> {
         let own = std::env::current_exe().map_err(|error| error.to_string())?;
         let program = own.with_file_name("bulkferry-window");
         let mut window = std::process::Command::new(&program);
@@ -305,7 +305,7 @@ impl Host for Linux {
                 }));
             }
         });
-        Ok(())
+        Ok(true)
     }
 
     fn changed(&mut self, state: &State) {

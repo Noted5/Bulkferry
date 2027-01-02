@@ -259,7 +259,7 @@ struct Mac {
 }
 
 impl Host for Mac {
-    fn open_window(&mut self, _front: bool) -> Result<(), String> {
+    fn open_window(&mut self, _front: bool) -> Result<bool, String> {
         let own = std::env::current_exe().map_err(|error| error.to_string())?;
         let program = own.with_file_name("bulkferry-macos");
         let mut window = std::process::Command::new(&program);
@@ -272,7 +272,7 @@ impl Host for Mac {
         })?;
         // Otherwise it would stay in the list of processes after its end.
         std::thread::spawn(move || _ = child.wait());
-        Ok(())
+        Ok(true)
     }
 
     fn changed(&mut self, state: &State) {

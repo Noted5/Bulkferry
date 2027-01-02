@@ -32,9 +32,9 @@ pub struct Ears(pub Sender<Heard>, pub Arc<AtomicBool>);
 pub static SECRETS: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
 
 impl Host for Ears {
-    fn open_window(&mut self, _front: bool) -> Result<(), String> {
+    fn open_window(&mut self, _front: bool) -> Result<bool, String> {
         _ = self.0.send(Heard::Window);
-        Ok(())
+        Ok(true)
     }
     fn notify(&mut self, note: Note) {
         _ = self.0.send(Heard::Note(note));

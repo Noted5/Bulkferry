@@ -231,7 +231,7 @@ struct Windows {
 }
 
 impl Host for Windows {
-    fn open_window(&mut self, front: bool) -> Result<(), String> {
+    fn open_window(&mut self, front: bool) -> Result<bool, String> {
         if !setup::window_can_open(&self.folder) {
             let (agent, folder) = (self.agent.clone(), self.folder.clone());
             std::thread::spawn(move || {
@@ -241,7 +241,7 @@ impl Host for Windows {
                     agent.send(Command::Open(Show::Home, Place::Centre));
                 }
             });
-            return Ok(());
+            return Ok(false);
         }
         let own = std::env::current_exe().map_err(|error| error.to_string())?;
         let program = own.with_file_name("bulkferry-ui.exe");
@@ -258,7 +258,7 @@ impl Host for Windows {
         if front {
             self.hand_over(child.id());
         }
-        Ok(())
+        Ok(true)
     }
 
     fn hand_over(&mut self, process: u32) {

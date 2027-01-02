@@ -64,5 +64,6 @@ Tested on 2 January 2027 on one PC, with three separate browsers. One of them ha
 Tested on 2 January 2027.
 
 - **Server:** data of 1.1.0 was opened with 1.2, after 1.1.0 was killed in the middle. The session, links, a password, an API key, a connected computer, the settings and the content of a file were still there, and a shared room could be made at once. A backup from 1.1.0 can be restored in 1.2. The other way round, 1.1.0 refuses the newer database and says so.
-- **App:** 200 MB went from 1.1.0 to 1.2 and back, unchanged. Its code is the same as in 1.1.0, except for `zbus` on Linux.
+- **App:** 200 MB went from 1.1.0 to 1.2 and back, unchanged. Its code is the same as in 1.1.0, except for `zbus` on Linux and the two repairs below.
+- **First start:** the finished setup was tried on a clean Windows 10 before publishing, and two old bugs showed up. With the power cut two seconds after the first start, `device.crt` was full of zeros and the app never started again. With the repair, the same cut leaves the identity whole, and the app starts with Windows. The window stayed away if only the small library for Windows 10 was missing, because the agent ignored the second order to open it. With the repair, it opens about one second after the library is there, twice out of two.
 - **Updates:** the update to 1.2 itself can only be tried once it is published.

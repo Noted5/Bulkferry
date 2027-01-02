@@ -20,8 +20,9 @@ impl Identity {
             (Err(a), Err(b)) if a.kind() == ErrorKind::NotFound && b.kind() == ErrorKind::NotFound => {
                 let (certificate, key) = create().map_err(Error::other)?;
                 std::fs::create_dir_all(folder)?;
+                // Half an identity after a power cut would keep the app from starting for ever.
                 write_private(&key_path, &key)?;
-                std::fs::write(&certificate_path, &certificate)?;
+                write_private(&certificate_path, &certificate)?;
                 Ok(Self::new(certificate, key))
             }
             // Never replace half an identity without asking: other devices would no longer know this one.
@@ -64,6 +65,7 @@ fn create() -> Result<(Vec<u8>, Vec<u8>), rcgen::Error> {
     Ok((params.self_signed(&key)?.der().to_vec(), key.serialize_der()))
 }
 
+/// Returns when the file is really on the disk.
 fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);

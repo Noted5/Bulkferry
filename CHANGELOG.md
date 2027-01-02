@@ -6,7 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [1.2.0] - 2027-01-02
 
-Shared rooms, more previews, and your website in the share menu of Android. Almost everything new is on the server and its website. The app has one repair for Linux, and otherwise works as before.
+Shared rooms, more previews, and your website in the share menu of Android. Almost everything new is on the server and its website. The app has three repairs, and otherwise works as before.
 
 **The server:** links, accounts, settings and connected computers stay as they are. Make a backup before the update, because version 1.1.0 cannot open the database any more afterwards.
 
@@ -24,6 +24,8 @@ Shared rooms, more previews, and your website in the share menu of Android. Almo
 ### Fixed
 
 - **Encrypted links:** the next preview after a PDF took five seconds.
+- **First start of the app:** if the computer lost power or froze a few seconds later, Bulkferry could not start any more and spoke of an "invalid peer certificate". If you see that, delete `device.crt` and `device.key` in `%LOCALAPPDATA%\Bulkferry Data`. Other devices then see this computer as a new one.
+- **Windows 10:** the window did not open if the missing part from Microsoft was there within eight seconds.
 
 ### Security
 

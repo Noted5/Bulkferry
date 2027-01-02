@@ -646,15 +646,17 @@ impl<H: Host> Agent<H> {
     }
 
     fn start_window(&mut self, place: Place) {
-        self.started = Some(Instant::now());
-        if let Err(problem) = self.host.open_window(place != Place::Quiet) {
-            (self.pending, self.started) = (None, None);
-            self.host.notify(Note {
-                id: "window".into(),
-                title: "The Bulkferry window does not open".into(),
-                body: problem,
-                buttons: Buttons::None,
-            });
+        match self.host.open_window(place != Place::Quiet) {
+            Ok(comes) => self.started = comes.then(Instant::now),
+            Err(problem) => {
+                (self.pending, self.started) = (None, None);
+                self.host.notify(Note {
+                    id: "window".into(),
+                    title: "The Bulkferry window does not open".into(),
+                    body: problem,
+                    buttons: Buttons::None,
+                });
+            }
         }
     }
 
