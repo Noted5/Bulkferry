@@ -25,8 +25,8 @@ RUN rustup toolchain install
 COPY . .
 # The website becomes part of the program.
 COPY --from=web /src/web/apps/server/dist web/apps/server/dist
-# The caches make the next build faster. Each platform has its own folder for results.
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
+# The caches make the next build faster. Each platform has its own, because both are built at the same time.
+RUN --mount=type=cache,target=/usr/local/cargo/registry,id=bulkferry-registry-$TARGETPLATFORM \
     --mount=type=cache,target=/target,id=bulkferry-$TARGETPLATFORM \
     xx-cargo build --release --locked -p bf-server --target-dir /target \
     && cp "/target/$(xx-cargo --print-target-triple)/release/bulkferry-server" /bulkferry-server \
