@@ -4,6 +4,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.2.0] - 2027-01-02
+
+Shared rooms, more previews, and your website in the share menu of Android. Almost everything new is on the server and its website. The app has one repair for Linux, and otherwise works as before.
+
+**The server:** links, accounts, settings and connected computers stay as they are. Make a backup before the update, because version 1.1.0 cannot open the database any more afterwards.
+
 ### Added
 
 - **More previews on the share page:** photos in the raw formats of Canon, Nikon, Sony, Fujifilm, Olympus, Panasonic, Pentax, Leica and Samsung, and DNG files, if the camera has put a finished picture inside. Also files of Photoshop and Illustrator, and HEIC in Safari. The browser of the visitor does it, and loads only the picture instead of the whole file. It works in encrypted links too.

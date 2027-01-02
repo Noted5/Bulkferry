@@ -10,6 +10,8 @@ What gets built, in which order, and how we know a step is finished. The full sp
 
 **M5 is built:** the app makes links on a server, uses the home address first, and takes files from the website. It was tested on one PC, also with a rebuilt relay. Its extra features are built too: messages to Discord, Slack, ntfy, Gotify and webhooks (F11), uploads from ShareX (F21), warnings about the server (F51) and the notice about new versions (F52). It was tested with a real relay at Oracle and a real home server: 5 GB arrived unchanged, also with a restart of the relay in the middle. See the [results of M5](m5-results.md).
 
+**M10 is version 1.2:** more previews (F49), the share menu of Android (F9), shared rooms (F25) and a trial for a direct way over the internet (F44), which is not built. See the [results of M10](m10-results.md).
+
 **M9 is version 1.1:** phones with LocalSend (F26), the virus scan (F17), and fixes from a review of everything. The rest of M9 moved to later versions, so the fixes do not have to wait. See the [results of M9](m9-results.md).
 
 **M8, the first release, is published,** as BulkShare 1.0.0. See the [results of M8](m8-results.md). More languages (F53) moved to a later version.
@@ -120,13 +122,15 @@ Steps 1 to 5 are version 1.2, and step 7 is version 1.3. The server part is then
 - **F25** reuses links, limits, the virus scan and the live news. The rules are in [0030](decisions/0030-shared-rooms.md). In short: the owner makes a room with a link, a password and an end date. Everybody with the link gives a name, sees everything, and adds files. Everybody can delete only their own files, and the owner can delete all of them. Files count for the storage of the owner. Rooms have no end-to-end encryption at first.
 - **F53** is larger than it looks: about 1,000 texts on the website, and several hundred more in the apps, which have no language file yet. That comes first, and then the languages.
 
-### Components, looked at on 1 January 2027
+### Components, looked at on 1 and 2 January 2027
 
-None of the versions in use has a known security problem. Almost every newer one was only a few days old, so nothing was changed except the image that builds the server. Before the release of 1.2, look again:
+None of the versions in use has a known security problem. Almost every newer one was only a few days old, so nothing was changed for 1.2 except the image that builds the server. Before the next release, look again:
 
 - **`ksni` 0.4.1:** repairs changes of the tray icon that could get lost on Linux.
 - **`motion` 15.1,** `tao`, `wry`, `ureq` and the small updates of the other libraries.
 - **`frp` 0.73:** faster and needs less memory, and has no security fix. Both ends of the relay should change together.
+- **`flate2` 1.2** brings two libraries that have existed only since October 2026, `sirocco` and `adler32furious`. Look at them closely before taking them.
+- **`tonistiigi/xx` 1.10:** only needed for building the image. Nothing in it concerns us.
 - **Tailscale 1.106.7** has no Docker image.
 - **`chrono`** has no maintainer any more. It is only in `Cargo.lock`, as an unused option of another library, and in none of the programs.
 

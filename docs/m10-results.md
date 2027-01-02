@@ -1,6 +1,6 @@
 # M10: results for version 1.2
 
-Steps 1 and 2 are in [the plan](plan.md) and in [experiment 8](experiments/08-iroh.md).
+What is in version 1.2, and how it was tested. Steps 1 and 2 are in [the plan](plan.md) and in [experiment 8](experiments/08-iroh.md).
 
 ## Step 3: more previews (F49)
 
@@ -58,3 +58,11 @@ Tested on 2 January 2027 on one PC, with three separate browsers. One of them ha
 | A room with 5,000 files | The page is there after 0.4 seconds. While somebody adds a file, the list is sent only when it changes |
 
 **Not tested:** real phones, Safari and Firefox, a real server over HTTPS, and more than three people at once.
+
+## From 1.1 to 1.2
+
+Tested on 2 January 2027.
+
+- **Server:** data of 1.1.0 was opened with 1.2, after 1.1.0 was killed in the middle. The session, links, a password, an API key, a connected computer, the settings and the content of a file were still there, and a shared room could be made at once. A backup from 1.1.0 can be restored in 1.2. The other way round, 1.1.0 refuses the newer database and says so.
+- **App:** 200 MB went from 1.1.0 to 1.2 and back, unchanged. Its code is the same as in 1.1.0, except for `zbus` on Linux.
+- **Updates:** the update to 1.2 itself can only be tried once it is published.

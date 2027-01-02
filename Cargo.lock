@@ -417,7 +417,7 @@ checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
 name = "bf-agent"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "arboard",
  "aws-lc-rs",
@@ -457,7 +457,7 @@ dependencies = [
 
 [[package]]
 name = "bf-cli"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "bf-core",
  "bf-lan",
@@ -472,7 +472,7 @@ dependencies = [
 
 [[package]]
 name = "bf-client"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "aws-lc-rs",
  "base64 0.22.1",
@@ -494,7 +494,7 @@ dependencies = [
 
 [[package]]
 name = "bf-core"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "blake3",
  "jiff 0.2.46",
@@ -509,7 +509,7 @@ dependencies = [
 
 [[package]]
 name = "bf-ipc"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "bf-core",
  "interprocess",
@@ -521,7 +521,7 @@ dependencies = [
 
 [[package]]
 name = "bf-lan"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "base64 0.22.1",
  "bf-core",
@@ -547,7 +547,7 @@ dependencies = [
 
 [[package]]
 name = "bf-server"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "argon2",
  "aws-lc-rs",
@@ -582,7 +582,7 @@ dependencies = [
 
 [[package]]
 name = "bf-shell-windows"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "bf-core",
  "bf-ipc",
@@ -593,7 +593,7 @@ dependencies = [
 
 [[package]]
 name = "bf-ui-linux"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "bf-core",
  "bf-ipc",
@@ -606,7 +606,7 @@ dependencies = [
 
 [[package]]
 name = "bf-ui-macos"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "bf-core",
  "bf-ipc",
@@ -623,7 +623,7 @@ dependencies = [
 
 [[package]]
 name = "bf-ui-windows"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "bf-core",
  "bf-ipc",
