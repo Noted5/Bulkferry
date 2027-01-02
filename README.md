@@ -30,7 +30,7 @@
 Bulkferry has two parts, and the second one is optional:
 
 - **The app** for Windows, macOS and Linux sits quietly in the tray. It sends files straight to other computers in your network, and to phones with the free LocalSend app, at full speed and without a server.
-- **The server** runs on your own computer or NAS with Docker. It adds links that work anywhere, with a password and an end date.
+- **The server** runs on your own computer or NAS with Docker. It adds links that work anywhere, with a password and an end date, and shared rooms where a group collects files.
 
 Nobody can put a file on your computer without you accepting it. Files are encrypted on their way. There is no account to make, and no statistics about you.
 
@@ -45,7 +45,9 @@ Choose the files, choose the person. The other side sees what is coming and take
 
 ## Or send a link
 
-You can pass the link on at once, while the upload is still running. Visitors need only a browser: they see how far it is, get a reminder when it is ready, and look at pictures before they download them.
+You can pass the link on at once, while the upload is still running. Visitors need only a browser: they see how far it is, get a reminder when it is ready, and look at pictures before they download them, also those of a camera or from Photoshop.
+
+For a group, open a [shared room](docs/setup-server.md#shared-rooms): everybody with the link sees all files and adds their own, for example after a trip.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/links-dark.webp">
@@ -73,7 +75,7 @@ Load the file for your system from the **[newest release](https://github.com/Not
 3. Choose **Send to someone nearby** and pick the other computer.
 4. On the other one, press **Accept**.
 
-A phone does not need Bulkferry: it appears under "Nearby" with the free [LocalSend](https://localsend.org) app. Or scan a QR code, and any browser in the same network can load the files.
+A phone does not need Bulkferry: it appears under "Nearby" with the free [LocalSend](https://localsend.org) app. Or scan a QR code, and any browser in the same network can load the files. With your own server, [Bulkferry can be in the share menu of Android](docs/setup-server.md#share-from-an-android-phone), too.
 
 ## Your own server, in five minutes
 
@@ -120,12 +122,14 @@ This works in your home network. [Set up Bulkferry Server](docs/setup-server.md)
 | --- | --- |
 | **Password, end and beginning** | A link can need a password, end by itself, and open later with a countdown |
 | **End-to-end encryption** | For links that not even the server can read. Visitors still need only their browser |
-| **Previews** | Pictures as a gallery, videos, sounds, PDF and text |
+| **Previews** | Pictures as a gallery, videos, sounds, PDF and text. Also camera raw files, Photoshop and Illustrator, and HEIC in Safari |
 | **Change it later** | Add or replace files while the link works, go back to an old version, or undo a withdrawal |
+| **Shared rooms** | Several people [add files to one place](docs/setup-server.md#shared-rooms), and everybody sees new ones at once. Guests need only the link and a name |
 | **Collections** | One page for several links, for example all albums of a trip |
 | **Only for some people** | Links that open only for people with an account, or for some of them |
 | **Own look** | A title, a message, a colour and a background for each link, and a QR code |
 | **Sent by email** | The server sends the link to others, and reminds you before it ends |
+| **From an Android phone** | [Install the website](docs/setup-server.md#share-from-an-android-phone), and share photos and videos from any app straight to it. Needs HTTPS and Chrome |
 | **Files to you** | Anybody with the link can send files to you, without an account and within your limits |
 
 ### On the server
@@ -159,6 +163,8 @@ The app is made for each system on its own: a native window on Windows, Liquid G
 | Exchange files with a phone | [Phones with LocalSend](docs/install.md#phones-with-localsend) |
 | Run my own server | [Set up Bulkferry Server](docs/setup-server.md) |
 | Put it online without a public address at home | [A relay in the Oracle Cloud](docs/setup-oracle-relay.md) |
+| Collect files with a group | [Shared rooms](docs/setup-server.md#shared-rooms) |
+| Share from an Android phone | [Share from an Android phone](docs/setup-server.md#share-from-an-android-phone) |
 | Check uploads for viruses | [Virus scan](docs/setup-server.md#virus-scan), also [on Unraid](docs/setup-server.md#clamav-on-unraid) |
 | Fix a problem with the server | [Help with problems](docs/setup-server.md#help-with-problems) |
 | Write a script or a program for it | [API of the server](docs/api.md) and its [OpenAPI file](docs/openapi.yaml) |
